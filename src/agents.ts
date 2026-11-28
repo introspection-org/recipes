@@ -53,7 +53,6 @@ export interface AgentRunSummary {
   usage?: AgentRunUsage;
 }
 
-
 const ACTIVITY_CHARS = 40;
 
 /**
