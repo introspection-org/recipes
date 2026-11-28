@@ -59,6 +59,34 @@ describe("send_message in a real child session", () => {
     expect(active).toContain("send_message");
     expect(active).toContain("bash");
   });
+
+  it("tells the run its own name and id in its system prompt", async () => {
+    const fixture = writeFixtureRecipe();
+    cleanups.push(fixture.cleanup);
+    const bus = new AgentMessageBus();
+    const inbox = new AgentInbox(async () => {});
+    bus.register({
+      id: "agent-run-2",
+      name: "counter-a",
+      inbox,
+      accepting: () => true,
+    });
+
+    const handle = await createIsolatedChildSession({
+      recipe: resolveRecipe({ recipeDir: fixture.recipeDir }),
+      agentName: "agent",
+      cwd: fixture.workspaceDir,
+      env: cleanEnv(),
+      credentials: await credentials(),
+      agentRunId: "agent-run-2",
+      messages: { bus, id: "agent-run-2", inbox },
+    });
+    handles.push(handle);
+
+    expect(handle.session.systemPrompt).toContain(
+      "You are run counter-a (agent-run-2); send_message's `to` names root or another run.",
+    );
+  });
 });
 
 describe("an agent wait with an inbox", () => {

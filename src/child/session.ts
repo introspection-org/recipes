@@ -88,6 +88,15 @@ export interface IsolatedChildSessionHandle extends RecipeSessionHandle {
   interrupt(): Promise<void>;
 }
 
+/** Appends the run's own name to its system prompt, once, so it can sign and address messages. */
+function introduceRun(messages: {
+  bus: AgentMessageBus;
+  id: string;
+}): (resolved: string) => string {
+  const line = messages.bus.introduce(messages.id);
+  return (resolved) => (resolved ? `${resolved}\n\n${line}` : line);
+}
+
 /**
  * Shared child-session primitive used by both the embedded and interactive Pi
  * controllers. It owns the child's private MCP state. A child below
@@ -162,6 +171,7 @@ export async function createIsolatedChildSession(
               opts.messages.bus,
               opts.messages.id,
             ),
+            transformSystemPrompt: introduceRun(opts.messages),
           }
         : {}),
       ...(delegates

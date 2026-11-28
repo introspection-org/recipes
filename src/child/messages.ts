@@ -157,6 +157,13 @@ export class AgentMessageBus {
     };
   }
 
+  /** The line a run's system prompt carries so it knows how it is addressed. */
+  introduce(id: string): string {
+    const name = this.byId.get(id)?.name;
+    const who = name ? `${name} (${id})` : id;
+    return `You are run ${who}; send_message's \`to\` names ${ROOT_AGENT} or another run.`;
+  }
+
   /** The name a sender signs a message with: its name, else its id. */
   nameOf(id: string): string {
     return this.byId.get(id)?.name ?? id;
