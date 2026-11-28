@@ -14,7 +14,7 @@ export interface RunUsage {
   cost: number;
 }
 
-export interface StreamingUsage {
+interface StreamingUsage {
   input: number;
   output: number;
   cacheRead: number;
