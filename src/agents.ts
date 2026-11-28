@@ -46,6 +46,8 @@ export interface AgentRunSummary {
   completed_at?: number;
   last_activity_at: number;
   current_tool?: string;
+  /** What the running tool is doing, for display: a bash call's command; the tool's name otherwise. */
+  current_activity?: string;
   nested_tools?: AgentNestedToolSummary[];
   output_preview?: string;
   output?: string;
@@ -95,7 +97,7 @@ export function runProgress(run: AgentRunSummary, now = Date.now()): string {
   }
   parts.push(elapsed((run.completed_at ?? now) - run.started_at));
   if (run.status === "running" && run.current_tool)
-    parts.push(run.current_tool);
+    parts.push(run.current_activity ?? run.current_tool);
   return parts.join(" · ");
 }
 

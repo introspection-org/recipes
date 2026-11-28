@@ -600,7 +600,7 @@ function controllerSummary(
   const running = [...run.toolCalls]
     .reverse()
     .find((call) => call.status === "running");
-  const currentTool = running && toolActivity(running.name, running.args);
+  const currentActivity = running && toolActivity(running.name, running.args);
   const usage = liveUsage(run.usage, streaming?.values() ?? []);
   return {
     agent_run_id: run.id,
@@ -619,7 +619,9 @@ function controllerSummary(
         : Number.isFinite(startedAt)
           ? startedAt
           : Date.now(),
-    ...(currentTool ? { current_tool: currentTool } : {}),
+    ...(running
+      ? { current_tool: running.name, current_activity: currentActivity }
+      : {}),
     nested_tools: run.toolCalls.map((call) => ({
       toolName: call.name,
       verb: call.name,

@@ -1936,6 +1936,23 @@ describe("Recipes extension for Pi", () => {
           async prompt() {
             opts.onToolEvent?.({
               type: "start",
+              id: "bash-1",
+              name: "bash",
+              args: { command: "npm test" },
+            });
+            opts.onToolEvent?.({
+              type: "end",
+              id: "bash-1",
+              name: "bash",
+              args: { command: "npm test" },
+              result: {
+                content: [{ type: "text", text: "ok" }],
+                details: undefined,
+              },
+              isError: false,
+            });
+            opts.onToolEvent?.({
+              type: "start",
               id: "read-a",
               name: "read",
               args: { path: "src/a.ts" },
@@ -2027,6 +2044,14 @@ describe("Recipes extension for Pi", () => {
           ),
         ),
       ).toBe(true);
+      // A bash call's displayed command is not a second tool.
+      expect(
+        updates.some((update) =>
+          update.details?.subtasks?.[0]?.nestedTools?.some(
+            (tool: { toolName: string }) => tool.toolName === "npm test",
+          ),
+        ),
+      ).toBe(false);
       expect(completed?.content[0]).toEqual(
         expect.objectContaining({
           text: expect.stringContaining("streamed output final"),
@@ -2037,6 +2062,7 @@ describe("Recipes extension for Pi", () => {
           prompt: "inspect auth flow",
           status: "completed",
           nested_tools: [
+            expect.objectContaining({ toolName: "bash", detail: "ok" }),
             expect.objectContaining({
               toolName: "read",
               detail: "file a",

@@ -20,6 +20,23 @@ const run = (overrides: Partial<AgentRunSummary> = {}): AgentRunSummary => ({
 });
 
 describe("runProgress", () => {
+  it("shows a bash call's activity while keeping its tool name", () => {
+    const run = {
+      agent_run_id: "agent-run-1",
+      invocation_name: "runner",
+      agent_name: "runner",
+      label: "runner",
+      prompt: "p",
+      status: "running" as const,
+      started_at: 0,
+      last_activity_at: 0,
+      current_tool: "bash",
+      current_activity: "npm test",
+    };
+    expect(runProgress(run, 5_000)).toBe("00:05 · npm test");
+    expect(run.current_tool).toBe("bash");
+  });
+
   it("marks a subscription's cost and leaves out a cost with no price", () => {
     const run = {
       agent_run_id: "agent-run-1",
