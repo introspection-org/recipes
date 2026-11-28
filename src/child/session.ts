@@ -158,9 +158,10 @@ export async function createIsolatedChildSession(
       sessionRole: "subagent",
       ...(opts.messages
         ? {
-            customTools: [
-              createSendMessageTool(opts.messages.bus, opts.messages.id),
-            ],
+            sendMessageTool: createSendMessageTool(
+              opts.messages.bus,
+              opts.messages.id,
+            ),
           }
         : {}),
       ...(delegates

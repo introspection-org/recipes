@@ -9,7 +9,11 @@ import {
   renderCompletionNotice,
   type ChildCompletionEnvelope,
 } from "./child/agent-completions.js";
-import { renderAgentMessage, type AgentInbox } from "./child/messages.js";
+import {
+  renderAgentMessage,
+  type AgentInbox,
+  type ReportedUsage,
+} from "./child/messages.js";
 import { elapsed } from "./skill-progress.js";
 
 /** Portable lifecycle contract for Recipe agent runs. */
@@ -43,6 +47,10 @@ export interface AgentRunSummary {
   completed_at?: number;
   last_activity_at: number;
   current_tool?: string;
+  /** The run's latest `send_message` status note, shown in place of its tool. */
+  status_text?: string;
+  /** The latest total it reported for work it ran elsewhere, apart from `usage`. */
+  reported_usage?: ReportedUsage;
   nested_tools?: AgentNestedToolSummary[];
   output_preview?: string;
   output?: string;
@@ -57,8 +65,8 @@ export function compactTokens(count: number): string {
 
 /**
  * A run's progress in one line: `↓ 2.3k tokens · $0.09 · 00:40 · edit`, its
- * output tokens, cost, its time on the footer's clock and, while it runs, the
- * tool it is in.
+ * output tokens, cost, its time on the footer's clock and, while it runs, its
+ * own status note if it sent one, else the tool it is in.
  */
 export function runProgress(run: AgentRunSummary, now = Date.now()): string {
   const parts: string[] = [];
@@ -66,9 +74,14 @@ export function runProgress(run: AgentRunSummary, now = Date.now()): string {
     parts.push(`↓ ${compactTokens(run.usage.output_tokens)} tokens`);
     parts.push(`$${run.usage.cost_usd.toFixed(2)}`);
   }
+  const reported = run.reported_usage;
+  if (reported)
+    parts.push(
+      `reported ↑${compactTokens(reported.input_tokens)} ↓${compactTokens(reported.output_tokens)} $${reported.cost_usd.toFixed(2)}`,
+    );
   parts.push(elapsed((run.completed_at ?? now) - run.started_at));
-  if (run.status === "running" && run.current_tool)
-    parts.push(run.current_tool);
+  const activity = run.status_text ?? run.current_tool;
+  if (run.status === "running" && activity) parts.push(activity);
   return parts.join(" · ");
 }
 
@@ -400,6 +413,8 @@ export function createAgentTool(
     const listening = new AbortController();
     const stopListening = () => listening.abort();
     signal?.addEventListener("abort", stopListening, { once: true });
+    // A listener added to an aborted signal never fires.
+    if (signal?.aborted) listening.abort();
     const message = opts.inbox?.next(listening.signal);
     let run: AgentRunSummary;
     try {

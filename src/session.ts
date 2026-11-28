@@ -369,6 +369,12 @@ export interface CreateAgentSessionInternalOptions extends CreateAgentSessionOpt
   sessionFactory?: (
     options: CreateAgentSessionInternalOptions,
   ) => Promise<RecipeSessionHandle>;
+  /**
+   * @internal A subagent's `send_message`, active whatever its agent's `tools`
+   * list says, as `agent` is. A host's `customTools` only implement tools the
+   * Recipe lists.
+   */
+  sendMessageTool?: ToolDefinition;
 }
 
 export interface RecipeSessionOtelOptions extends Omit<
@@ -1320,8 +1326,10 @@ async function createSessionForAgent(
         `Recipe tool name '${occupiedSearchTool.name}' is reserved by the session`,
       );
     }
+    const messaging = opts.sendMessageTool ? [opts.sendMessageTool] : [];
     const selectedToolNames = [
       ...tools,
+      ...messaging.map((tool) => tool.name),
       ...connectorLoadout.toolNames,
       ...mcpToolNames,
       ...toolSearchTools.map((tool) => tool.name),
@@ -1351,6 +1359,7 @@ async function createSessionForAgent(
     const customTools = [
       ...(environmentBash ? [environmentBash] : []),
       ...(opts.customTools ?? []).map((tool) => withExposure(tool, exposure)),
+      ...messaging,
       ...(wantsSubagents
         ? [createAgentTool(agentRuns, recipe.subagents, opts.agentToolOptions)]
         : []),

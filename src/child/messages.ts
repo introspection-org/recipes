@@ -15,7 +15,9 @@ import {
   defineTool,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import { Type, type Static } from "typebox";
+import type { TSchema } from "typebox";
+import type { SendMessageArguments } from "./arguments.js";
+import { SEND_MESSAGE_ARGUMENTS } from "./arguments.generated.js";
 
 /** Pi custom message type of a message delivered to the root agent. */
 export const AGENT_RUN_MESSAGE_TYPE = "agent_run_message";
@@ -40,6 +42,23 @@ export interface AgentRunMessage {
 
 /** The ways a message can reach an agent that is not waiting. */
 export type AgentMessageDelivery = "steer" | "followUp";
+
+/**
+ * A run's own progress note, from `send_message` with `deliver: "status"`: shown
+ * on its line for the person, never to an agent. `usage` is the running total
+ * of work it ran elsewhere, such as cloud trials, apart from its own model calls.
+ */
+export interface AgentStatusNote {
+  text: string;
+  usage?: ReportedUsage;
+}
+
+/** Usage a run reports for work it ran elsewhere; each report replaces the last. */
+export interface ReportedUsage {
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+}
 
 /** The model-facing text of a delivered message. */
 export function renderAgentMessage(message: AgentRunMessage): string {
@@ -103,6 +122,8 @@ export interface AgentMessageRecipient {
   inbox: AgentInbox;
   /** Whether it can take a message now: a settled run cannot. */
   accepting(): boolean;
+  /** Show the note on this agent's line, in place of the tool it is in. Root has none. */
+  setStatus?(note: AgentStatusNote): void;
 }
 
 /** Every agent of a session that can be messaged, by id and by name. */
@@ -141,6 +162,11 @@ export class AgentMessageBus {
     return this.byId.get(id)?.name ?? id;
   }
 
+  /** Set the agent `id`'s own status note; it reaches no other agent. */
+  setStatus(id: string, note: AgentStatusNote): void {
+    this.byId.get(id)?.setStatus?.(note);
+  }
+
   /** Send `text` from the agent `fromId` to `to`, a name or a run id. */
   async send(
     fromId: string,
@@ -176,19 +202,6 @@ export class AgentMessageBus {
   }
 }
 
-const SendMessageParams = Type.Object({
-  to: Type.String({
-    description: `Who to message: "${ROOT_AGENT}" for the agent that started this work, or another run's name or id.`,
-  }),
-  message: Type.String({ description: "What to tell them." }),
-  deliver: Type.Optional(
-    Type.Union([Type.Literal("steer"), Type.Literal("followUp")], {
-      description:
-        'How it reaches them if they are not waiting on their runs: "steer" (default) for something they should act on soon, "followUp" for an update that can wait until they finish their current work.',
-    }),
-  ),
-});
-
 /** The `send_message` tool of the agent `senderId`. */
 export function createSendMessageTool(
   bus: AgentMessageBus,
@@ -202,10 +215,32 @@ export function createSendMessageTool(
       "It arrives at once, even while they wait on you, so use it for what they need to know before you finish: a result that changes their plan, a failure, a question.",
       "Your final answer still reaches them when you finish; don't repeat it here.",
     ].join(" "),
-    parameters: SendMessageParams,
+    parameters: SEND_MESSAGE_ARGUMENTS as unknown as TSchema,
     async execute(_callId, rawParams) {
-      const params = rawParams as Static<typeof SendMessageParams>;
+      const params = rawParams as SendMessageArguments;
       try {
+        if (params.deliver === "status") {
+          bus.setStatus(senderId, {
+            text: params.message,
+            ...(params.usage
+              ? {
+                  usage: {
+                    input_tokens: params.usage.input,
+                    output_tokens: params.usage.output,
+                    cost_usd: params.usage.cost,
+                  },
+                }
+              : {}),
+          });
+          return {
+            content: [{ type: "text" as const, text: "Status set." }],
+            details: { to: params.to },
+          };
+        }
+        if (params.usage)
+          throw new Error(
+            'usage goes with deliver "status" only: it reports work you ran elsewhere, on your own line.',
+          );
         const to = await bus.send(
           senderId,
           params.to,

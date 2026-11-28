@@ -270,6 +270,140 @@ describe("send_message", () => {
     }
   });
 
+  it("shows a status on the sender's own line, reaching no one and ending no wait", async () => {
+    const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));
+    try {
+      const { pi, ctx, pool } = await session(root);
+      const a = await start(pi, ctx, "a");
+      await start(pi, ctx, "b");
+      const idA = a?.details?.agent?.agent_run_id as string;
+      let waited = false;
+      const waiting = agentTool(pi)
+        .execute(
+          "wait-a",
+          { action: "wait", id: idA },
+          undefined,
+          undefined,
+          ctx,
+        )
+        .then((result: any) => {
+          waited = true;
+          return result;
+        });
+
+      const set = await sendFrom(pool, 1).execute(
+        "status",
+        { to: "root", message: "7/24 series done", deliver: "status" },
+        undefined,
+        undefined,
+        ctx,
+      );
+      expect(set.isError).toBeUndefined();
+      await vi.waitFor(
+        () => {
+          const lines = ctx.ui.setWidget.mock.calls.at(-1)?.[1] as
+            string[] | undefined;
+          expect(lines?.find((line) => line.includes("(b)"))).toContain(
+            "7/24 series done",
+          );
+        },
+        { timeout: 3000 },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(waited).toBe(false);
+      expect(
+        pi.sentMessages.filter(
+          (m) => m.message?.customType === "agent_run_message",
+        ),
+      ).toHaveLength(0);
+      expect(pool.runs[0]!.steers).toHaveLength(0);
+      expect(pool.runs[0]!.followUps).toHaveLength(0);
+
+      pool.runs[0]!.finish("done");
+      await waiting;
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("shows reported usage beside the run's own, each report replacing the last", async () => {
+    const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));
+    try {
+      const { pi, ctx, pool } = await session(root);
+      await start(pi, ctx, "a");
+      const send = sendFrom(pool, 0);
+      const lineOfA = () =>
+        (ctx.ui.setWidget.mock.calls.at(-1)?.[1] as string[] | undefined)?.find(
+          (line) => line.includes("(a)"),
+        );
+
+      await send.execute(
+        "status-1",
+        {
+          to: "root",
+          message: "1/24 series",
+          deliver: "status",
+          usage: { input: 1200, output: 40, cost: 0.5 },
+        },
+        undefined,
+        undefined,
+        ctx,
+      );
+      await vi.waitFor(
+        () => expect(lineOfA()).toContain("reported ↑1.2k ↓40 $0.50 · "),
+        {
+          timeout: 3000,
+        },
+      );
+      await send.execute(
+        "status-2",
+        {
+          to: "root",
+          message: "2/24 series",
+          deliver: "status",
+          usage: { input: 2_400_000, output: 80_000, cost: 3.1 },
+        },
+        undefined,
+        undefined,
+        ctx,
+      );
+      await vi.waitFor(
+        () => {
+          expect(lineOfA()).toContain("reported ↑2400.0k ↓80.0k $3.10");
+          expect(lineOfA()).toContain("2/24 series");
+          expect(lineOfA()).not.toContain("$0.50");
+        },
+        { timeout: 3000 },
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses usage with any delivery but status", async () => {
+    const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));
+    try {
+      const { pi, ctx, pool } = await session(root);
+      await start(pi, ctx, "a");
+      const refused = await sendFrom(pool, 0).execute(
+        "steer-usage",
+        { to: "root", message: "hi", usage: { input: 1, output: 1, cost: 0 } },
+        undefined,
+        undefined,
+        ctx,
+      );
+      expect(refused.isError).toBe(true);
+      expect(text(refused)).toContain('usage goes with deliver "status" only');
+      expect(
+        pi.sentMessages.filter(
+          (m) => m.message?.customType === "agent_run_message",
+        ),
+      ).toHaveLength(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("names the valid recipients for an unknown one or the sender itself", async () => {
     const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));
     try {

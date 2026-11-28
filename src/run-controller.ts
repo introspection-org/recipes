@@ -303,6 +303,11 @@ export function createInProcessRunController(
           ...(input.label !== undefined ? { name: input.label } : {}),
           inbox,
           accepting: () => run.summary.status === "running",
+          setStatus: (note) =>
+            touch(run, {
+              status_text: note.text,
+              ...(note.usage ? { reported_usage: note.usage } : {}),
+            }),
         });
       }
       run.settled = executePrompt(run, input.prompt);

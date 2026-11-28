@@ -55,6 +55,7 @@ import {
   renderAgentMessage,
   ROOT_AGENT,
   type AgentRunMessage,
+  type AgentStatusNote,
 } from "./child/messages.js";
 import {
   AGENT_RUN_EVENT_ENTRY_TYPE,
@@ -232,6 +233,8 @@ interface ChildRun extends ChildRunSnapshot {
   notifyUpdate(): void;
   /** Take the run off the session's message bus. */
   unregisterMessages(): void;
+  /** Its latest `send_message` status note. */
+  statusNote?: AgentStatusNote;
 }
 
 interface RecipeLaunchState {
@@ -539,7 +542,7 @@ function addMessageUsage(run: ChildRunSnapshot, event: unknown): boolean {
 }
 
 function controllerSummary(
-  run: ChildRunSnapshot,
+  run: ChildRunSnapshot & { statusNote?: AgentStatusNote },
   status: AgentRunSummary["status"] = run.status,
 ): AgentRunSummary {
   const startedAt = Date.parse(run.startedAt);
@@ -565,6 +568,8 @@ function controllerSummary(
           ? startedAt
           : Date.now(),
     ...(currentTool ? { current_tool: currentTool } : {}),
+    ...(run.statusNote ? { status_text: run.statusNote.text } : {}),
+    ...(run.statusNote?.usage ? { reported_usage: run.statusNote.usage } : {}),
     nested_tools: run.toolCalls.map((call) => ({
       toolName: call.name,
       verb: call.name,
@@ -1819,6 +1824,13 @@ export function createRecipesExtension(
         ...(label !== undefined ? { name: label } : {}),
         inbox,
         accepting: () => run!.status === "running",
+        setStatus(note) {
+          const current = run as ChildRun;
+          // A note without usage keeps the last reported total.
+          const usage = note.usage ?? current.statusNote?.usage;
+          current.statusNote = { text: note.text, ...(usage ? { usage } : {}) };
+          current.notifyUpdate();
+        },
       }),
     };
     // Registered before the first update, so the widget sees it running and keeps its timer.

@@ -218,8 +218,13 @@ session something before it finishes, as Claude Code's teammates use
 `SendMessage`. It takes `to`, `message` and an optional `deliver`: `to` is
 `root`, the agent the user runs, or another run's name, which is its label, or
 its id; `deliver` is `steer` (the default), for something the recipient should
-act on soon, or `followUp`, for an update that can wait until it finishes its
-current work. Labels are unique within a session while their run is open, so
+act on soon, `followUp`, for a milestone that can wait until it finishes its
+current work, or `status`, a one-line progress note shown on the sender's own
+line in the agents widget, in place of its current command, that reaches no
+agent and ignores `to`. A status may carry `usage` (`input`, `output`, `cost`),
+the running total of work the sender ran elsewhere, such as cloud trials; the
+widget shows it as `reported ↑… ↓… $…` beside the run's own usage, and each
+status replaces the last total. `usage` with another `deliver` is an error. Labels are unique within a session while their run is open, so
 `start` refuses a label already in use. A message reaches a recipient that is
 waiting at once: an `agent` wait in progress returns it, whichever run it
 waits on, and says the awaited run is still running; a child waiting for its
