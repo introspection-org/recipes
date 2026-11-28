@@ -203,7 +203,7 @@ those requests too, so keep them to ids rather than anything sensitive.
 An agent can start a batch of subagents itself, with the `agent` tool's
 `batch` action: each row runs as a subagent of its session, and results are
 written in the format below. See
-[agent composition](agent-composition.md#root-agents-and-subagents).
+[Batches of subagents](agent-batch.md).
 
 ## Agents that use subagents
 

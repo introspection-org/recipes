@@ -1,0 +1,83 @@
+# Batches of subagents
+
+The `agent` tool's `batch` action runs one subagent for each row of a list,
+all from one call. Use it when an agent has many independent pieces of work
+for the same subagent role: one eval run per candidate and subject, one
+review per file, one summary per document. Each row is an ordinary subagent
+run of the session, so it shows in the agents widget, counts toward the
+session's limit and can report with `send_message` while it works.
+
+```ts
+agent({
+  action: "batch",
+  name: "eval-runner",
+  input: "@runs.jsonl",
+  concurrency: 4,
+});
+```
+
+It returns at once:
+
+```text
+Started batch batch-3f2a91c07b4e (eval-runner) [24 rows · 4 running · 20 queued] results: .pi/agents/batches/batch-3f2a91c07b4e/results.jsonl
+```
+
+## Rows
+
+Rows use [`runBatch`](batch.md#input-format)'s format: a unique `custom_id`,
+the `prompt` the subagent is asked, and optional `metadata`.
+
+```jsonl
+{"custom_id": "control-s301-au-film", "prompt": "Run this series and report as you go: ..."}
+{"custom_id": "beliefs-rev-s301-au-film", "prompt": "Run this series and report as you go: ..."}
+```
+
+`input` is the rows themselves, or a `.jsonl` file of them, as `rows.jsonl`
+or `@rows.jsonl`, relative to the workspace. A tool call has no stdin, so
+`@-` is refused. A malformed row or a repeated `custom_id` is refused before
+any row starts, with the line it is on.
+
+Each row runs under its `custom_id` as its label, so the subagent is told its
+name, and other agents of the session can message it by that name.
+
+## Waiting and results
+
+`wait` with the batch id ends when the batch does, with a short summary and
+not every row's output:
+
+```text
+batch batch-3f2a91c07b4e (eval-runner) [24 rows · 23 succeeded · 1 failed · 0 already done] results: .pi/agents/batches/batch-3f2a91c07b4e/results.jsonl
+```
+
+Each row's result is appended to `results.jsonl` as it finishes, in
+[`runBatch`'s results format](batch.md#results-format): read it for each
+row's output. A row's completion is reported there, not announced to the
+agent on its own. `status` with the batch id reads its counts at any time.
+`close` stops it starting rows; the rows running finish.
+
+## Resuming
+
+Results go to `.pi/agents/batches/<batch id>/` in the workspace unless
+`directory` names another folder. The batch id comes from the subagent role
+and the input, so the same batch started again gets the same folder and
+skips the rows that already succeeded.
+
+## Reporting with `send_message`
+
+A row is a subagent like any other, so it can tell the agent that started
+the batch how it is going:
+
+- `status`, for progress the person sees on the row's line, such as
+  `night 2/3`, with optional `usage`: costs the agent nothing.
+- `steer`, for something to decide on now: ends the agent's `wait` on the
+  batch, which returns the message and says the batch is still running.
+- `followUp`, for a milestone that can wait until the agent finishes its
+  current work.
+
+## Concurrency
+
+Two limits apply. `concurrency` caps this batch's rows at once (default 8,
+at most 32), and the session runs at most 4 subagents at once whatever
+started them. Rows beyond either wait, shown as `queued`, and start as
+others finish. A message to a queued row is held and given to it with its
+first prompt.

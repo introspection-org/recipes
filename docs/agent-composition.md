@@ -215,22 +215,8 @@ workspace. Use sandboxing and external authorization for security boundaries.
 
 A session runs at most 4 subagent runs at once; later starts are recorded and wait, shown as `queued`, until a run ends. The Pi extension takes another limit as `subagentConcurrency`, and an embedded host as `inProcessRunController.concurrency`. A queued run can be waited on, read or closed; closing it takes it out of the queue, and a message to it answers that it has not started yet.
 
-The `agent` tool's `batch` action runs one subagent per row:
-`agent({ action: "batch", name, input, concurrency?, directory? })`. `input` is
-the rows, in [`runBatch`](batch.md#input-format)'s format (`custom_id`,
-`prompt`, optional `metadata`), or a `.jsonl` file of them (`rows.jsonl` or
-`@rows.jsonl`; a tool call has no stdin, so not `@-`). A malformed row or a
-repeated `custom_id` is refused before any row starts. Each row is an ordinary
-run of the session, labelled with its `custom_id`: it shows in the agents
-widget, counts toward the session's limit and can use `send_message`.
-`concurrency` caps the batch's rows at once, within that limit. Each finished
-row's result is appended to `<directory>/results.jsonl`, by default
-`.pi/agents/batches/<batch id>/` in the workspace, and the same batch run
-again skips the rows that succeeded. The call returns the batch id at once;
-`wait` with it ends when the batch does, with a short summary and the results
-path, or early on a message, `status` reads its counts, and `close` stops it
-starting rows. A row's own completion is in the results, not announced on
-its own.
+The `agent` tool's `batch` action runs one subagent per row of a list; see
+[Batches of subagents](agent-batch.md).
 
 Every subagent also gets `send_message`, to tell another agent of the same
 session something before it finishes, as Claude Code's teammates use
