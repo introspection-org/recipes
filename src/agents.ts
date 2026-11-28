@@ -3,7 +3,7 @@ import {
   type AgentSessionEvent,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import { Type, type Static } from "typebox";
+import type { TSchema } from "typebox";
 import {
   OUTPUT_PREVIEW_CHARS,
   renderCompletionNotice,
@@ -15,6 +15,8 @@ import {
   type ReportedUsage,
 } from "./child/messages.js";
 import type { AgentBatchSummary, AgentBatches } from "./agent-batches.js";
+import type { AgentArguments } from "./agent-tool/arguments.js";
+import { AGENT_ARGUMENTS } from "./agent-tool/arguments.generated.js";
 import { elapsed } from "./skill-progress.js";
 
 /** Portable lifecycle contract for Recipe agent runs. */
@@ -170,51 +172,7 @@ export interface AgentRunController {
   shutdown(): Promise<void>;
 }
 
-const AgentToolParams = Type.Object({
-  action: Type.Optional(
-    Type.Union([
-      Type.Literal("start"),
-      Type.Literal("status"),
-      Type.Literal("wait"),
-      Type.Literal("message"),
-      Type.Literal("interrupt"),
-      Type.Literal("close"),
-      Type.Literal("batch"),
-    ]),
-  ),
-  input: Type.Optional(
-    Type.Union([Type.String(), Type.Array(Type.Unknown())], {
-      description:
-        "With batch: the rows ({ custom_id, prompt, metadata? }), or a .jsonl file of them.",
-    }),
-  ),
-  concurrency: Type.Optional(
-    Type.Integer({
-      minimum: 1,
-      description: "With batch: rows at once, within the session's limit.",
-    }),
-  ),
-  directory: Type.Optional(
-    Type.String({
-      description:
-        "With batch: where results.jsonl is written and resumed from.",
-    }),
-  ),
-  name: Type.Optional(Type.String()),
-  prompt: Type.Optional(Type.String()),
-  label: Type.Optional(Type.String()),
-  id: Type.Optional(
-    Type.String({ description: "The run id `start` returned." }),
-  ),
-  message: Type.Optional(Type.String()),
-  wait: Type.Optional(
-    Type.Boolean({
-      description: "With start: return the child's result in this call.",
-    }),
-  ),
-});
-
-type AgentToolInput = Static<typeof AgentToolParams>;
+type AgentToolInput = AgentArguments;
 
 function terminal(run: AgentRunSummary): boolean {
   return run.status !== "running";
@@ -334,7 +292,7 @@ export function createAgentTool(
           ]
         : []),
     ].join(" "),
-    parameters: AgentToolParams,
+    parameters: AGENT_ARGUMENTS as unknown as TSchema,
     async execute(_callId, rawParams, signal, onUpdate) {
       const params = rawParams as AgentToolInput;
       try {

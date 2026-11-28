@@ -1,0 +1,33 @@
+/**
+ * The arguments the `agent` tool takes, as the model sees them.
+ * `scripts/generate-tool-schemas.mjs` turns `AgentArguments` into the JSON
+ * Schema in `arguments.generated.ts`: a field's doc comment is its
+ * description.
+ */
+
+export interface AgentArguments {
+  /** What to do; omit it to start one child with name and prompt. */
+  action?:
+    "start" | "status" | "wait" | "message" | "interrupt" | "close" | "batch";
+  /** The agent role to start, or to run a batch with. */
+  name?: string;
+  /** What a started child is asked. */
+  prompt?: string;
+  /** Tells concurrent runs apart. */
+  label?: string;
+  /** The run id `start` returned, or the batch id `batch` returned. */
+  id?: string;
+  /** With message: what to tell the child. */
+  message?: string;
+  /** With start: return the child's result in this call. */
+  wait?: boolean;
+  /** With batch: the rows ({ custom_id, prompt, metadata? }), or a .jsonl file of them. */
+  input?: string | unknown[];
+  /**
+   * With batch: rows at once, within the session's limit.
+   * @minimum 1
+   */
+  concurrency?: number;
+  /** With batch: where results.jsonl is written and resumed from. */
+  directory?: string;
+}
