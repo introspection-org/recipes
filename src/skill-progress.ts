@@ -248,15 +248,32 @@ export interface RecipeStep {
   worked_ms: number;
   /** Subagent runs of this session running now; absent when none is. */
   agents?: number;
+  /** Their usage so far, while any runs. */
+  agents_usage?: AgentsUsage;
+}
+
+/** Tokens and cost of the subagent runs running now. */
+interface AgentsUsage {
+  input: number;
+  output: number;
+  cost: number;
 }
 
 /** This session's subagent runs, as the step line counts them. */
 export interface RunningAgents {
   /** How many run now. */
   running(): number;
-  /** Their usage for the footer (`4 agents · ↓ 4.1k · $0.45`), when there is any. */
+  /** Their usage for the footer (`4 agents · ↑12k ↓4.1k · $0.450`), when there is any. */
   summary?(): string | undefined;
+  /** Their usage as numbers, for a host that draws its own line. */
+  usage?(): AgentsUsage | undefined;
 }
+
+// A host gets a new report when usage moves by a whole step, not on every token.
+const usageKey = (usage: AgentsUsage | undefined) =>
+  usage
+    ? `${Math.floor(usage.input / 1000)}:${Math.floor(usage.output / 1000)}:${Math.floor(usage.cost * 100)}`
+    : "";
 
 /** Where the agent is among its steps, without the clock. */
 export function stepState(
@@ -421,12 +438,13 @@ export function registerSkillProgress(
   let shown: ExtensionContext | undefined;
   let stop: (() => void) | undefined;
   let reported: string | undefined;
-  let refreshedAt = 0;
+  let refreshedAt = "";
   const tell = () => {
     if (!report || !current) return;
     const paused = runningSince === undefined;
     const running = agents?.running() ?? 0;
-    const key = `${current.at.step}\u0000${current.at.helper}\u0000${paused}\u0000${running}`;
+    const usage = running > 0 ? agents?.usage?.() : undefined;
+    const key = `${current.at.step}\u0000${current.at.helper}\u0000${paused}\u0000${running}\u0000${usageKey(usage)}`;
     if (key === reported) return;
     reported = key;
     report({
@@ -434,6 +452,7 @@ export function registerSkillProgress(
       paused,
       worked_ms: worked(),
       ...(running > 0 ? { agents: running } : {}),
+      ...(usage ? { agents_usage: usage } : {}),
     });
   };
   const show = (ctx: ExtensionContext) => {
@@ -492,8 +511,9 @@ export function registerSkillProgress(
     refresh() {
       // A redraw only when the count moved: a host may call this on every run update.
       const running = agents?.running() ?? 0;
-      if (running === refreshedAt) return;
-      refreshedAt = running;
+      const moved = `${running}\u0000${usageKey(agents?.usage?.())}`;
+      if (moved === refreshedAt) return;
+      refreshedAt = moved;
       if (shown) show(shown);
       else tell();
     },
