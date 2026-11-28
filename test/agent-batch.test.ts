@@ -267,4 +267,82 @@ describe("agent batch", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it("leaves an ordinary run started later under a row's label announcing its completion", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pi-recipe-batch-"));
+    try {
+      const fleet = runners();
+      const { pi, ctx } = await startSession(
+        fleet.createChildAgentRunner,
+        root,
+      );
+      const started = await call(pi, ctx, {
+        action: "batch",
+        name: "explorer",
+        input: rows(1),
+      });
+      await call(pi, ctx, {
+        action: "wait",
+        id: started?.details?.batch.batch_id,
+      });
+      const notices = () =>
+        pi.sentMessages.filter(
+          (m) => m.message?.customType === "recipe-agent-completions",
+        );
+      expect(notices()).toHaveLength(0);
+
+      await call(pi, ctx, {
+        name: "explorer",
+        prompt: "again",
+        label: "row-0",
+      });
+      await vi.waitFor(() => expect(notices()).toHaveLength(1), {
+        timeout: 3000,
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("starts no more rows once the session shuts down", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pi-recipe-batch-"));
+    try {
+      const fleet = runners();
+      // Each row runs until it is cancelled.
+      fleet.createChildAgentRunner.mockImplementation(() => {
+        let stop!: () => void;
+        const stopped = new Promise<string>((resolve) => {
+          stop = () => resolve("cancelled");
+        });
+        return {
+          async start() {},
+          prompt: () => stopped,
+          async steer() {},
+          async followUp() {},
+          async cancel() {
+            stop();
+          },
+          async shutdown() {},
+        };
+      });
+      const { pi, ctx } = await startSession(
+        fleet.createChildAgentRunner,
+        root,
+      );
+      await call(pi, ctx, {
+        action: "batch",
+        name: "explorer",
+        input: rows(3),
+        concurrency: 1,
+      });
+      await vi.waitFor(() =>
+        expect(fleet.createChildAgentRunner).toHaveBeenCalledTimes(1),
+      );
+      await pi.emitExtensionEvent({ type: "session_shutdown" } as any, ctx);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(fleet.createChildAgentRunner).toHaveBeenCalledTimes(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

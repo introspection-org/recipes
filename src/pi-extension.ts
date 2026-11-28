@@ -11,7 +11,7 @@ import {
 import { loadMemoryIndex } from "./memory.js";
 import { registerMemoryContext } from "./memory-context.js";
 import { DEFAULT_SUBAGENT_CONCURRENCY } from "./run-controller.js";
-import { createAgentBatches } from "./agent-batches.js";
+import { createAgentBatches, type AgentBatches } from "./agent-batches.js";
 import { runBatch } from "./batch/index.js";
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -245,6 +245,8 @@ interface ChildRun extends ChildRunSnapshot {
   queued?: boolean;
   /** Its messages, held until its session starts. */
   inbox: AgentInbox;
+  /** A batch's row, whose completion is reported in the batch's results instead. */
+  batchRow?: boolean;
 }
 
 interface RecipeLaunchState {
@@ -716,8 +718,9 @@ export function createRecipesExtension(
   let lastLaunchErrorKey: string | null = null;
   let childRunIndex = 0;
   const childRuns = new Map<string, ChildRun>();
-  // Batch rows, by label: their completions are the batch's, not announced one by one.
+  // Labels a batch is about to start a row under: the run started under one is the batch's.
   const quietLabels = new Set<string>();
+  let agentBatches: AgentBatches | undefined;
   const subagentConcurrency = Math.max(
     1,
     opts.subagentConcurrency ?? DEFAULT_SUBAGENT_CONCURRENCY,
@@ -1023,9 +1026,12 @@ export function createRecipesExtension(
   };
 
   async function closeAllChildRuns(): Promise<void> {
+    // Batches stop starting rows first, or a row closed here would make room for the next.
+    const stopping = agentBatches?.stopAll();
     await Promise.all(
       [...childRuns.keys()].map((id) => localRunController.close(id)),
     );
+    await stopping;
   }
 
   async function closeRootMcpRuntime(): Promise<void> {
@@ -1887,6 +1893,10 @@ export function createRecipesExtension(
       promise: Promise.resolve(undefined as never),
       notifyUpdate,
       inbox,
+      // The batch marked this label for the run it is about to start; no later run inherits it.
+      ...(label !== undefined && quietLabels.delete(label)
+        ? { batchRow: true }
+        : {}),
       unregisterMessages: messages.register({
         id,
         ...(label !== undefined ? { name: label } : {}),
@@ -1952,8 +1962,7 @@ export function createRecipesExtension(
         // reads acknowledge it back out.
         const envelope = envelopeFromRun(run);
         // A batch row is reported in its batch's results, not on its own.
-        if (envelope && !(run.label && quietLabels.has(run.label)))
-          completions.enqueue(envelope);
+        if (envelope && !run.batchRow) completions.enqueue(envelope);
         run.notifyUpdate();
         await persistRun(cwd, run);
       }
@@ -2160,18 +2169,19 @@ export function createRecipesExtension(
       },
     });
 
+    agentBatches = createAgentBatches({
+      controller: localRunController,
+      runBatch,
+      cwd: () => state?.cwd ?? process.cwd(),
+      quiet: (label) => quietLabels.add(label),
+    });
     const agentTool = createAgentTool(
       localRunController,
       visibleAgentDefinitions,
       {
         acknowledgeCompletions: (ids) => completions.acknowledge(ids),
         inbox: rootInbox,
-        batches: createAgentBatches({
-          controller: localRunController,
-          runBatch,
-          cwd: () => state?.cwd ?? process.cwd(),
-          quiet: (label) => quietLabels.add(label),
-        }),
+        batches: agentBatches,
       },
     );
     agentTool.label = "Agent";

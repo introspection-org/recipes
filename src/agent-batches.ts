@@ -39,6 +39,8 @@ export interface AgentBatches {
   settled(id: string): Promise<AgentBatchSummary>;
   /** Stops starting rows; the rows in flight finish. */
   stop(id: string): AgentBatchSummary;
+  /** Stops every batch starting rows, resolving once each has ended. */
+  stopAll(): Promise<void>;
 }
 
 export interface AgentBatchDeps {
@@ -156,6 +158,10 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
       const batch = require(id);
       batch.stop.abort();
       return live(batch);
+    },
+    async stopAll() {
+      for (const batch of batches.values()) batch.stop.abort();
+      await Promise.all([...batches.values()].map((batch) => batch.done));
     },
   };
 }
