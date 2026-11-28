@@ -6,11 +6,11 @@ of agents without making every agent identical.
 
 ## The Three Layers
 
-| Layer | Scope | Use it for |
-| --- | --- | --- |
-| `package.json#pi` | Entire Recipe package | Declaring agents, the executable extension closure, skills, prompts, and MCP servers |
-| `SYSTEM.md` | Every root and delegated agent in the recipe | Shared mission, terminology, policies, and workflow rules |
-| `agents/*.yaml` | One selected agent | Model, tools, selected skills, visible subagents, MCP policy, and role-specific instructions |
+| Layer             | Scope                                        | Use it for                                                                                   |
+| ----------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `package.json#pi` | Entire Recipe package                        | Declaring agents, the executable extension closure, skills, prompts, and MCP servers         |
+| `SYSTEM.md`       | Every root and delegated agent in the recipe | Shared mission, terminology, policies, and workflow rules                                    |
+| `agents/*.yaml`   | One selected agent                           | Model, tools, selected skills, visible subagents, MCP policy, and role-specific instructions |
 
 `SYSTEM.md` is the shared recipe instruction layer. A root agent and every
 delegated subagent start from the same recipe-level content. Put instructions
@@ -46,7 +46,7 @@ of a base configuration.
 name: agent
 description: Main release coordinator
 ai:
-  model: <provider>/<model>  # one Pi has credentials for: pi --list-models
+  model: <provider>/<model> # one Pi has credentials for: pi --list-models
   thinking_level: medium
 tools: [read, bash]
 skills: [release-policy]
@@ -87,16 +87,16 @@ must still name that agent in its `subagents` list.
 Omission means "inherit" for a derived agent. Declaring a field means
 "override or merge" according to its type.
 
-| Field | Derived-agent behavior |
-| --- | --- |
-| `description` | Child value replaces the base; omission inherits it |
-| `ai` | Merges by key when `model` is omitted; declaring `ai.model` starts a fresh AI configuration |
-| `session` | Merges by key; nested settings objects merge recursively |
-| `tools` | Child array replaces the inherited allowlist; `[]` clears it |
-| `skills` | Child array replaces the inherited selection; `[]` clears it |
-| `phases` | Child array replaces the inherited phases; omission inherits them |
-| `subagents` | Child array replaces inherited visibility; `[]` clears it |
-| `mcp` | Omission inherits; a declared block replaces the complete inherited policy |
+| Field                 | Derived-agent behavior                                                                                              |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `description`         | Child value replaces the base; omission inherits it                                                                 |
+| `ai`                  | Merges by key when `model` is omitted; declaring `ai.model` starts a fresh AI configuration                         |
+| `session`             | Merges by key; nested settings objects merge recursively                                                            |
+| `tools`               | Child array replaces the inherited allowlist; `[]` clears it                                                        |
+| `skills`              | Child array replaces the inherited selection; `[]` clears it                                                        |
+| `phases`              | Child array replaces the inherited phases; omission inherits them                                                   |
+| `subagents`           | Child array replaces inherited visibility; `[]` clears it                                                           |
+| `mcp`                 | Omission inherits; a declared block replaces the complete inherited policy                                          |
 | `system_instructions` | Omission inherits; `append` composes after inherited instructions; `replace` replaces the complete inherited prompt |
 
 Agent instruction blocks compose in inheritance order. A child's `append`
@@ -129,7 +129,7 @@ needs.
 
 ```yaml
 ai:
-  model: <provider>/<model>  # one Pi has credentials for: pi --list-models
+  model: <provider>/<model> # one Pi has credentials for: pi --list-models
   thinking_level: medium
   options:
     temperature: 0.2
@@ -140,12 +140,12 @@ ai:
       betas: [context-1m]
       context_management: {}
     openrouter:
-      routing:                  # forwarded opaquely to OpenRouter
+      routing: # forwarded opaquely to OpenRouter
         order: [anthropic]
         only: [anthropic]
         allow_fallbacks: true
     vercel_ai_gateway:
-      routing:                  # providerOptions.gateway on Vercel requests
+      routing: # providerOptions.gateway on Vercel requests
         order: [anthropic, bedrock]
         only: [anthropic, bedrock]
 session:
@@ -214,6 +214,23 @@ not filesystem isolation. All agents run in the same Recipe package and current
 workspace. Use sandboxing and external authorization for security boundaries.
 
 A session runs at most 4 subagent runs at once; later starts are recorded and wait, shown as `queued`, until a run ends. The Pi extension takes another limit as `subagentConcurrency`, and an embedded host as `inProcessRunController.concurrency`. A queued run can be waited on, read or closed; closing it takes it out of the queue, and a message to it answers that it has not started yet.
+
+The `agent` tool's `batch` action runs one subagent per row:
+`agent({ action: "batch", name, input, concurrency?, directory? })`. `input` is
+the rows, in [`runBatch`](batch.md#input-format)'s format (`custom_id`,
+`prompt`, optional `metadata`), or a `.jsonl` file of them (`rows.jsonl` or
+`@rows.jsonl`; a tool call has no stdin, so not `@-`). A malformed row or a
+repeated `custom_id` is refused before any row starts. Each row is an ordinary
+run of the session, labelled with its `custom_id`: it shows in the agents
+widget, counts toward the session's limit and can use `send_message`.
+`concurrency` caps the batch's rows at once, within that limit. Each finished
+row's result is appended to `<directory>/results.jsonl`, by default
+`.pi/agents/batches/<batch id>/` in the workspace, and the same batch run
+again skips the rows that succeeded. The call returns the batch id at once;
+`wait` with it ends when the batch does, with a short summary and the results
+path, or early on a message, `status` reads its counts, and `close` stops it
+starting rows. A row's own completion is in the results, not announced on
+its own.
 
 Every subagent also gets `send_message`, to tell another agent of the same
 session something before it finishes, as Claude Code's teammates use

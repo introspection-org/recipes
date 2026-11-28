@@ -1,0 +1,270 @@
+/** The agent tool's batch action: one ordinary subagent run per row, run by runBatch. */
+
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { createRecipesExtension } from "../src/pi-extension.js";
+import {
+  createMockExtensionAPI,
+  type MockExtensionAPI,
+} from "./helpers/mock-extension.js";
+
+function extensionContext(cwd: string) {
+  return {
+    cwd,
+    hasUI: true,
+    ui: { notify: vi.fn(), setWidget: vi.fn() },
+    modelRegistry: {
+      find: vi.fn((provider: string, id: string) => ({ provider, id })),
+    },
+  } as any;
+}
+
+function writeRecipe(root: string) {
+  const recipeDir = join(root, "recipe");
+  mkdirSync(join(recipeDir, "defs"), { recursive: true });
+  writeFileSync(
+    join(recipeDir, "package.json"),
+    `${JSON.stringify(
+      {
+        name: "demo",
+        version: "1.0.0",
+        pi: { agents: ["defs/*.yaml"] },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  writeFileSync(join(recipeDir, "SYSTEM.md"), "Base recipe prompt");
+  writeFileSync(
+    join(recipeDir, "defs", "main.yaml"),
+    [
+      "name: main",
+      "model:",
+      "  name: openai/gpt-4.1",
+      "  thinking_level: low",
+      "tools:",
+      "  - read",
+      "skills: []",
+      "subagents:",
+      "  - explorer",
+      "system_instructions:",
+      "  mode: append",
+      "  content: Agent-specific prompt",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(
+    join(recipeDir, "defs", "explorer.yaml"),
+    [
+      "name: explorer",
+      "model:",
+      "  name: openai/gpt-4.1",
+      "  thinking_level: low",
+      "tools: []",
+      "skills: []",
+      "subagents: []",
+      "system_instructions:",
+      "  mode: append",
+      "  content: Explorer prompt",
+      "",
+    ].join("\n"),
+  );
+  return recipeDir;
+}
+
+/** Runners that answer after a short wait, tracking how many run at once; `onStart` can act as the row. */
+function runners(onStart?: (opts: any) => Promise<void>) {
+  const live = { now: 0, max: 0, created: 0 };
+  const createChildAgentRunner = vi.fn((opts: any) => {
+    live.created += 1;
+    return {
+      async start() {},
+      async prompt() {
+        live.now += 1;
+        live.max = Math.max(live.max, live.now);
+        await onStart?.(opts);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        live.now -= 1;
+        return "answer";
+      },
+      async steer() {},
+      async followUp() {},
+      async cancel() {},
+      async shutdown() {},
+    };
+  });
+  return { createChildAgentRunner, live };
+}
+
+async function startSession(
+  createChildAgentRunner: (opts?: any) => any,
+  root: string,
+): Promise<{ pi: MockExtensionAPI; ctx: any; projectDir: string }> {
+  const recipeDir = writeRecipe(root);
+  const projectDir = join(root, "project");
+  mkdirSync(projectDir, { recursive: true });
+  const pi = createMockExtensionAPI();
+  pi.flagValues.set("recipe", recipeDir);
+  pi.flagValues.set("agent", "main");
+  const ctx = extensionContext(projectDir);
+  createRecipesExtension({
+    createChildAgentRunner: createChildAgentRunner as any,
+  })(pi);
+  await pi.emitExtensionEvent(
+    { type: "session_start", reason: "startup" } as any,
+    ctx,
+  );
+  return { pi, ctx, projectDir };
+}
+
+const call = (pi: MockExtensionAPI, ctx: any, params: object) =>
+  pi.tools.get("agent")!.execute("call", params, undefined, undefined, ctx);
+
+const rows = (count: number) =>
+  Array.from({ length: count }, (_, i) => ({
+    custom_id: `row-${i}`,
+    prompt: `count to ${i}`,
+  }));
+
+describe("agent batch", () => {
+  it("runs each row as a labelled session run, at most `concurrency` at once, and writes one result per row", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pi-recipe-batch-"));
+    try {
+      const fleet = runners();
+      const { pi, ctx } = await startSession(
+        fleet.createChildAgentRunner,
+        root,
+      );
+      const started = await call(pi, ctx, {
+        action: "batch",
+        name: "explorer",
+        input: rows(6),
+        concurrency: 2,
+      });
+      const batch = started?.details?.batch;
+      expect(batch.rows).toBe(6);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const running = await call(pi, ctx, { action: "status" });
+      const labels = (running?.details?.agents ?? []).map(
+        (run: { label: string }) => run.label,
+      );
+      expect(labels.length).toBeGreaterThan(0);
+      expect(labels.every((label: string) => /^row-\d$/.test(label))).toBe(
+        true,
+      );
+      const done = await call(pi, ctx, { action: "wait", id: batch.batch_id });
+      expect(done?.details?.batch.outcome.completed).toBe(6);
+      expect(fleet.live.max).toBe(2);
+      expect(fleet.createChildAgentRunner).toHaveBeenCalledTimes(6);
+      const lines = readFileSync(batch.results_path, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(lines.map((line) => line.custom_id).sort()).toEqual(
+        rows(6).map((row) => row.custom_id),
+      );
+
+      // The same batch again skips the rows that succeeded.
+      const again = await call(pi, ctx, {
+        action: "batch",
+        name: "explorer",
+        input: rows(6),
+      });
+      const redone = await call(pi, ctx, {
+        action: "wait",
+        id: again?.details?.batch.batch_id,
+      });
+      expect(redone?.details?.batch.outcome.already_completed).toBe(6);
+      expect(fleet.createChildAgentRunner).toHaveBeenCalledTimes(6);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("ends the batch wait when a row steers root", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pi-recipe-batch-"));
+    try {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const fleet = runners(async (opts) => {
+        if (opts.messages) {
+          await opts.messages.bus.send(opts.messages.id, "root", "row says hi");
+        }
+        await gate;
+      });
+      const { pi, ctx } = await startSession(
+        fleet.createChildAgentRunner,
+        root,
+      );
+      const started = await call(pi, ctx, {
+        action: "batch",
+        name: "explorer",
+        input: rows(1),
+      });
+      const waited = await call(pi, ctx, {
+        action: "wait",
+        id: started?.details?.batch.batch_id,
+      });
+      expect((waited?.content[0] as { text: string }).text).toContain(
+        "row says hi",
+      );
+      expect((waited?.content[0] as { text: string }).text).toContain(
+        "is still running",
+      );
+      release();
+      await call(pi, ctx, {
+        action: "wait",
+        id: started?.details?.batch.batch_id,
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a malformed row before any row starts", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pi-recipe-batch-"));
+    try {
+      const fleet = runners();
+      const { pi, ctx, projectDir } = await startSession(
+        fleet.createChildAgentRunner,
+        root,
+      );
+      writeFileSync(
+        join(projectDir, "rows.jsonl"),
+        '{"custom_id":"a","prompt":"go"}\n{"custom_id":"a","prompt":"again"}\n',
+      );
+      const refused = await call(pi, ctx, {
+        action: "batch",
+        name: "explorer",
+        input: "@rows.jsonl",
+      });
+      expect(refused?.isError).toBe(true);
+      expect((refused?.content[0] as { text: string }).text).toContain(
+        "repeats custom_id a",
+      );
+      const noPrompt = await call(pi, ctx, {
+        action: "batch",
+        name: "explorer",
+        input: [{ custom_id: "b" }],
+      });
+      expect(noPrompt?.isError).toBe(true);
+      expect(fleet.createChildAgentRunner).not.toHaveBeenCalled();
+      expect(existsSync(join(projectDir, ".pi", "agents", "batches"))).toBe(
+        false,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

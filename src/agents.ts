@@ -14,6 +14,7 @@ import {
   type AgentInbox,
   type ReportedUsage,
 } from "./child/messages.js";
+import type { AgentBatchSummary, AgentBatches } from "./agent-batches.js";
 import { elapsed } from "./skill-progress.js";
 
 /** Portable lifecycle contract for Recipe agent runs. */
@@ -178,7 +179,26 @@ const AgentToolParams = Type.Object({
       Type.Literal("message"),
       Type.Literal("interrupt"),
       Type.Literal("close"),
+      Type.Literal("batch"),
     ]),
+  ),
+  input: Type.Optional(
+    Type.Union([Type.String(), Type.Array(Type.Unknown())], {
+      description:
+        "With batch: the rows ({ custom_id, prompt, metadata? }), or a .jsonl file of them.",
+    }),
+  ),
+  concurrency: Type.Optional(
+    Type.Integer({
+      minimum: 1,
+      description: "With batch: rows at once, within the session's limit.",
+    }),
+  ),
+  directory: Type.Optional(
+    Type.String({
+      description:
+        "With batch: where results.jsonl is written and resumed from.",
+    }),
   ),
   name: Type.Optional(Type.String()),
   prompt: Type.Optional(Type.String()),
@@ -264,6 +284,23 @@ function unknownRun(id: string, controller: AgentRunController) {
   );
 }
 
+/** `batch batch-1a2b (explorer) [6 rows · 2 running · 1 queued] → <results>`, or its outcome once it ends. */
+function batchLine(batch: AgentBatchSummary): string {
+  const state = batch.error
+    ? `failed: ${batch.error}`
+    : batch.outcome
+      ? `${batch.outcome.completed} succeeded · ${batch.outcome.failed} failed · ${batch.outcome.already_completed} already done${batch.outcome.not_started ? ` · ${batch.outcome.not_started} not started` : ""}`
+      : `${batch.running} running · ${batch.queued} queued`;
+  return `batch ${batch.batch_id} (${batch.agent}) [${batch.rows} rows · ${state}] results: ${batch.results_path}`;
+}
+
+function batchResult(batch: AgentBatchSummary, text: string) {
+  return {
+    content: [{ type: "text" as const, text }],
+    details: { batch },
+  };
+}
+
 const UNKNOWN_RUN = /unknown agent run|agent run not found/i;
 
 export function createAgentTool(
@@ -273,6 +310,8 @@ export function createAgentTool(
     acknowledgeCompletions?(ids: readonly string[]): void;
     /** This agent's messages: one arriving ends a wait in progress. */
     inbox?: AgentInbox;
+    /** Batches of runs, where the host offers them. */
+    batches?: AgentBatches;
   } = {},
 ): ToolDefinition {
   const closedRunIds = new Set<string>();
@@ -289,6 +328,11 @@ export function createAgentTool(
       `Available agent roles: ${[...agents.keys()].join(", ")}. Pass a role as name; use label to distinguish concurrent runs.`,
       "Use status, message, interrupt, or close with the run id `start` returned.",
       "Message steers a running child at the next message boundary; on a settled child it resumes the same session.",
+      ...(opts.batches
+        ? [
+            "Batch runs one child per row with name and input, each labelled by its custom_id; wait, status or close take the batch id it returns.",
+          ]
+        : []),
     ].join(" "),
     parameters: AgentToolParams,
     async execute(_callId, rawParams, signal, onUpdate) {
@@ -320,6 +364,44 @@ export function createAgentTool(
           });
           if (params.wait) return await waitFor(run, signal);
           return result(run, `Started ${runLine(run)}`);
+        }
+
+        if (params.action === "batch") {
+          if (!opts.batches) {
+            return errorResult("This session runs no batches.", controller);
+          }
+          if (!params.name || params.input === undefined) {
+            return errorResult("A batch requires name and input.", controller);
+          }
+          if (!agents.has(params.name)) {
+            return errorResult(
+              `Unknown agent "${params.name}". Available: ${[...agents.keys()].join(", ")}`,
+              controller,
+            );
+          }
+          const batch = opts.batches.start({
+            name: params.name,
+            input: params.input,
+            ...(params.concurrency !== undefined
+              ? { concurrency: params.concurrency }
+              : {}),
+            ...(params.directory ? { directory: params.directory } : {}),
+          });
+          return batchResult(batch, `Started ${batchLine(batch)}`);
+        }
+        if (params.id && opts.batches?.has(params.id)) {
+          if (params.action === "wait") {
+            return await waitForBatch(params.id, signal);
+          }
+          if (params.action === "close") {
+            const batch = opts.batches.stop(params.id);
+            return batchResult(
+              batch,
+              `Stopping ${batchLine(batch)}: no new row starts, and the rows running finish.`,
+            );
+          }
+          const batch = opts.batches.summary(params.id);
+          return batchResult(batch, batchLine(batch));
         }
 
         if (params.action === "status" && !params.id) {
@@ -391,6 +473,50 @@ export function createAgentTool(
       }
     },
   });
+
+  /** Block until the batch ends, or a message arrives; an abort stops the wait, never the batch. */
+  async function waitForBatch(id: string, signal: AbortSignal | undefined) {
+    const batches = opts.batches!;
+    const listening = new AbortController();
+    const stopListening = () => listening.abort();
+    signal?.addEventListener("abort", stopListening, { once: true });
+    if (signal?.aborted) listening.abort();
+    const aborted = new Promise<"aborted">((resolve) =>
+      listening.signal.addEventListener("abort", () => resolve("aborted"), {
+        once: true,
+      }),
+    );
+    const message = opts.inbox?.next(listening.signal);
+    try {
+      const first = await Promise.race([
+        batches.settled(id).then((batch) => ({ batch })),
+        aborted.then(() => ({ aborted: true as const })),
+        ...(message ? [message.then((received) => ({ received }))] : []),
+      ]);
+      if ("received" in first && first.received) {
+        const batch = batches.summary(id);
+        return batchResult(
+          batch,
+          [
+            "Messages while you waited, in the order they were sent:",
+            renderAgentMessages(first.received),
+            "",
+            `${batchLine(batch)} is still running; wait again to keep waiting.`,
+          ].join("\n"),
+        );
+      }
+      if ("batch" in first)
+        return batchResult(first.batch, batchLine(first.batch));
+      const batch = batches.summary(id);
+      return batchResult(
+        batch,
+        `Stopped waiting: ${batchLine(batch)} keeps running.`,
+      );
+    } finally {
+      signal?.removeEventListener("abort", stopListening);
+      listening.abort();
+    }
+  }
 
   /**
    * Block until the run settles. An abort stops the wait, never the run: it

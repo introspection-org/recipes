@@ -11,6 +11,8 @@ import {
 import { loadMemoryIndex } from "./memory.js";
 import { registerMemoryContext } from "./memory-context.js";
 import { DEFAULT_SUBAGENT_CONCURRENCY } from "./run-controller.js";
+import { createAgentBatches } from "./agent-batches.js";
+import { runBatch } from "./batch/index.js";
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, resolve } from "node:path";
@@ -711,6 +713,8 @@ export function createRecipesExtension(
   let lastLaunchErrorKey: string | null = null;
   let childRunIndex = 0;
   const childRuns = new Map<string, ChildRun>();
+  // Batch rows, by label: their completions are the batch's, not announced one by one.
+  const quietLabels = new Set<string>();
   const subagentConcurrency = Math.max(
     1,
     opts.subagentConcurrency ?? DEFAULT_SUBAGENT_CONCURRENCY,
@@ -1929,7 +1933,9 @@ export function createRecipesExtension(
         // still notifies if the disk write fails. Wait and terminal status
         // reads acknowledge it back out.
         const envelope = envelopeFromRun(run);
-        if (envelope) completions.enqueue(envelope);
+        // A batch row is reported in its batch's results, not on its own.
+        if (envelope && !(run.label && quietLabels.has(run.label)))
+          completions.enqueue(envelope);
         run.notifyUpdate();
         await persistRun(cwd, run);
       }
@@ -2141,6 +2147,12 @@ export function createRecipesExtension(
       {
         acknowledgeCompletions: (ids) => completions.acknowledge(ids),
         inbox: rootInbox,
+        batches: createAgentBatches({
+          controller: localRunController,
+          runBatch,
+          cwd: () => state?.cwd ?? process.cwd(),
+          quiet: (label) => quietLabels.add(label),
+        }),
       },
     );
     agentTool.label = "Agent";
