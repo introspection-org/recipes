@@ -157,6 +157,7 @@ import {
   toolsShellEnv,
   withToolsCommand,
 } from "./tools/shell.js";
+import type { RunProcesses } from "./child/run-processes.js";
 
 /** Provider id of the virtual model that routes a session with fallbacks. */
 const FALLBACK_PROVIDER = "recipe-fallbacks";
@@ -357,6 +358,8 @@ export interface CreateAgentSessionInternalOptions extends CreateAgentSessionOpt
   /** @internal Credentials already resolved from Pi's authenticated registry. */
   credentialsResolved?: boolean;
   mcpRuntimeDir?: string;
+  /** @internal A subagent run's bash process groups, ended when the run is closed or interrupted. */
+  runProcesses?: RunProcesses;
   sessionRole: RecipeExtensionSessionContext["session"]["role"];
   /** @internal Child session factory inherited by this session's own runs. */
   sessionFactory?: (
@@ -1339,6 +1342,7 @@ async function createSessionForAgent(
       settingsManager,
       binRoot: opts.mcpRuntimeDir ?? cwd,
       customTools: opts.customTools ?? [],
+      runProcesses: opts.runProcesses,
     });
     const customTools = [
       ...(environmentBash ? [environmentBash] : []),
@@ -1628,9 +1632,17 @@ async function sessionBash(
     settingsManager: SettingsManager;
     binRoot: string;
     customTools: readonly ToolDefinition[];
+    runProcesses: RunProcesses | undefined;
   },
 ): Promise<ToolDefinition | undefined> {
-  const { cwd, env, mcpShellEnv, pythonActivation, settingsManager } = options;
+  const {
+    cwd,
+    env,
+    mcpShellEnv,
+    pythonActivation,
+    settingsManager,
+    runProcesses,
+  } = options;
   const firstParty = (PLATFORM_TOOL_NAMES as readonly string[]).filter((name) =>
     recipe.tools.includes(name),
   );
@@ -1645,7 +1657,7 @@ async function sessionBash(
       `Recipe agent "${recipe.name}" sets tools.mode cli, which runs the tools command in the session's bash, but the host supplies its own bash; use tools.mode tools or codemode`,
     );
   if (
-    !(mcpShellEnv || pythonActivation || toolsBinDir) ||
+    !(mcpShellEnv || pythonActivation || toolsBinDir || runProcesses) ||
     !options.tools.includes("bash") ||
     hostBash
   )
@@ -1661,6 +1673,9 @@ async function sessionBash(
       const shellEnv = toolsBinDir ? toolsShellEnv(base, toolsBinDir) : base;
       return {
         ...context,
+        ...(runProcesses
+          ? { command: runProcesses.track(context.command) }
+          : {}),
         env: pythonActivation
           ? activateRecipePython(shellEnv, pythonActivation)
           : shellEnv,

@@ -26,6 +26,7 @@ import {
   type RecipeSessionHandle,
   type RecipeSessionOtelOptions,
 } from "../session.js";
+import { createRunProcesses } from "./run-processes.js";
 
 export interface CreateIsolatedChildSessionOptions {
   recipe: ResolvedRecipe;
@@ -120,6 +121,7 @@ export async function createIsolatedChildSession(
         }
       : opts.sessionFactory;
   const mcpRuntimeDir = await mkdtemp(join(tmpdir(), "recipes-child-mcp-"));
+  const processes = createRunProcesses(mcpRuntimeDir);
   try {
     const handle = await (opts.sessionFactory ?? createAgentSessionInternal)({
       recipe: opts.recipe,
@@ -145,6 +147,7 @@ export async function createIsolatedChildSession(
       ...(opts.otel ? { otel: opts.otel } : {}),
       ...(opts.onEvent ? { onEvent: opts.onEvent } : {}),
       mcpRuntimeDir,
+      runProcesses: processes,
       sessionRole: "subagent",
       ...(delegates
         ? {
@@ -184,6 +187,7 @@ export async function createIsolatedChildSession(
             .catch(() => {}),
           delegated.interrupt(handle),
         ]);
+        await processes.end();
       },
       async dispose(): Promise<void> {
         if (disposed) return;
@@ -191,6 +195,7 @@ export async function createIsolatedChildSession(
         try {
           await handle.dispose();
         } finally {
+          await processes.end();
           await rm(mcpRuntimeDir, { recursive: true, force: true });
         }
       },
