@@ -1972,6 +1972,7 @@ describe("Recipes extension for Pi", () => {
             return "streamed output final";
           },
           async steer() {},
+          async followUp() {},
           async cancel() {},
           async shutdown() {},
         };
@@ -2071,6 +2072,7 @@ describe("Recipes extension for Pi", () => {
           return "Done.";
         },
         async steer() {},
+        async followUp() {},
         async cancel() {},
         async shutdown() {},
       }));
@@ -2126,6 +2128,7 @@ describe("Recipes extension for Pi", () => {
           return "";
         },
         async steer() {},
+        async followUp() {},
         async cancel() {},
         async shutdown() {},
       }));
@@ -2189,6 +2192,7 @@ describe("Recipes extension for Pi", () => {
           return "child answer";
         },
         async steer() {},
+        async followUp() {},
         async cancel() {},
         async shutdown() {},
       }));
@@ -2329,6 +2333,7 @@ describe("Recipes extension child run events", () => {
           return "done";
         },
         async steer() {},
+        async followUp() {},
         async cancel() {},
         async shutdown() {},
       }));

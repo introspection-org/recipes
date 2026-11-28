@@ -16,6 +16,11 @@ import {
 } from "../agents.js";
 import { autoResolveInteractions } from "../interactions.js";
 import { promptResultError } from "./agent.js";
+import {
+  createSendMessageTool,
+  type AgentInbox,
+  type AgentMessageBus,
+} from "./messages.js";
 import type { ResolvedRecipe } from "../recipe/resolve.js";
 import type { ApiLocalConfig } from "../api-bindings.js";
 import type { RecipeClockOptions } from "../clock.js";
@@ -54,6 +59,11 @@ export interface CreateIsolatedChildSessionOptions {
   /** Observe events from runs this child starts in turn. */
   onAgentRunEvent?: AgentRunEventObserver;
   /**
+   * The session's agents, this child's run id and its inbox: the child gets
+   * `send_message`, and runs it starts join the same bus.
+   */
+  messages?: { bus: AgentMessageBus; id: string; inbox: AgentInbox };
+  /**
    * Pi's model registry, when the child was bound through it: the runs this
    * child starts are bound the same way, each for its own model and provider,
    * rather than inheriting a credential store resolved for this child's.
@@ -91,7 +101,7 @@ export async function createIsolatedChildSession(
   const delegates =
     depth < MAX_AGENT_RUN_DEPTH &&
     opts.recipe.selectAgent(opts.agentName).subagents.size > 0;
-  const delegated = createDelegatedRuns();
+  const delegated = createDelegatedRuns(opts.messages?.inbox);
   const registry = opts.modelRegistry;
   const nestedFactory: CreateIsolatedChildSessionOptions["sessionFactory"] =
     registry
@@ -146,6 +156,13 @@ export async function createIsolatedChildSession(
       ...(opts.onEvent ? { onEvent: opts.onEvent } : {}),
       mcpRuntimeDir,
       sessionRole: "subagent",
+      ...(opts.messages
+        ? {
+            customTools: [
+              createSendMessageTool(opts.messages.bus, opts.messages.id),
+            ],
+          }
+        : {}),
       ...(delegates
         ? {
             agentRun: {
@@ -156,8 +173,15 @@ export async function createIsolatedChildSession(
             ...(opts.onAgentRunEvent
               ? { onAgentRunEvent: opts.onAgentRunEvent }
               : {}),
-            ...(opts.concurrency !== undefined
-              ? { inProcessRunController: { concurrency: opts.concurrency } }
+            ...(opts.concurrency !== undefined || opts.messages
+              ? {
+                  inProcessRunController: {
+                    ...(opts.concurrency !== undefined
+                      ? { concurrency: opts.concurrency }
+                      : {}),
+                    ...(opts.messages ? { messages: opts.messages.bus } : {}),
+                  },
+                }
               : {}),
             ...(nestedFactory ? { sessionFactory: nestedFactory } : {}),
           }

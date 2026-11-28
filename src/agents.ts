@@ -9,6 +9,7 @@ import {
   renderCompletionNotice,
   type ChildCompletionEnvelope,
 } from "./child/agent-completions.js";
+import { renderAgentMessage, type AgentInbox } from "./child/messages.js";
 import { elapsed } from "./skill-progress.js";
 
 /** Portable lifecycle contract for Recipe agent runs. */
@@ -252,7 +253,11 @@ const UNKNOWN_RUN = /unknown agent run|agent run not found/i;
 export function createAgentTool(
   controller: AgentRunController,
   agents: ReadonlyMap<string, unknown>,
-  opts: { acknowledgeCompletions?(ids: readonly string[]): void } = {},
+  opts: {
+    acknowledgeCompletions?(ids: readonly string[]): void;
+    /** This agent's messages: one arriving ends a wait in progress. */
+    inbox?: AgentInbox;
+  } = {},
 ): ToolDefinition {
   const closedRunIds = new Set<string>();
   const acknowledge = (run: AgentRunSummary) => {
@@ -390,16 +395,52 @@ export function createAgentTool(
     const progress = onUpdate ? setInterval(showProgress, 1000) : undefined;
     progress?.unref?.();
     showProgress();
+    // A message ends the wait whichever run it is on: Pi would steer it only
+    // after this call returns, and the run may take far longer.
+    const listening = new AbortController();
+    const stopListening = () => listening.abort();
+    signal?.addEventListener("abort", stopListening, { once: true });
+    const message = opts.inbox?.next(listening.signal);
     let run: AgentRunSummary;
     try {
-      run = await controller.wait(id, signal);
-    } catch (error) {
-      const fallback =
-        controller.get(id) ?? (typeof target === "string" ? null : target);
-      if (!signal?.aborted || !fallback) throw error;
-      run = fallback;
+      const settled = controller
+        .wait(id, opts.inbox ? listening.signal : signal)
+        .then(
+          (summary) => ({ summary }),
+          (error: unknown) => ({ error }),
+        );
+      const first = await Promise.race([
+        settled,
+        ...(message ? [message.then((received) => ({ received }))] : []),
+      ]);
+      if ("received" in first && first.received) {
+        const current =
+          controller.get(id) ?? (typeof target === "string" ? null : target);
+        if (current) {
+          return result(
+            current,
+            [
+              `Message from ${first.received.from} (${first.received.fromId}) while you waited:`,
+              first.received.text,
+              "",
+              `${runLine(current)} is still running; wait again to keep waiting.`,
+            ].join("\n"),
+          );
+        }
+      }
+      const outcome = "received" in first ? await settled : first;
+      if ("error" in outcome) {
+        const fallback =
+          controller.get(id) ?? (typeof target === "string" ? null : target);
+        if (!signal?.aborted || !fallback) throw outcome.error;
+        run = fallback;
+      } else {
+        run = outcome.summary;
+      }
     } finally {
       clearInterval(progress);
+      signal?.removeEventListener("abort", stopListening);
+      listening.abort();
     }
     if (!terminal(run)) {
       return result(
@@ -426,6 +467,7 @@ export function createAgentTool(
 export interface DelegatedRuns {
   readonly agentToolOptions: {
     acknowledgeCompletions(ids: readonly string[]): void;
+    inbox?: AgentInbox;
   };
   /**
    * `send` prompts the session once; returning `false` ends the loop (a turn
@@ -440,7 +482,11 @@ export interface DelegatedRuns {
   interrupt(session: { agentRuns?: AgentRunController }): Promise<void>;
 }
 
-export function createDelegatedRuns(): DelegatedRuns {
+/**
+ * `inbox` is the session's messages: one arriving while the session waits
+ * between turns for its runs prompts it with the message.
+ */
+export function createDelegatedRuns(inbox?: AgentInbox): DelegatedRuns {
   // A run resumed with `message` keeps its id, and its next result is new: a
   // result is keyed by run and by when the run last did anything, which every
   // controller reports and new work always moves.
@@ -465,6 +511,7 @@ export function createDelegatedRuns(): DelegatedRuns {
           if (run) seen.add(completion(run));
         }
       },
+      ...(inbox ? { inbox } : {}),
     },
     async run(session, prompt, send) {
       runs = session.agentRuns;
@@ -478,14 +525,27 @@ export function createDelegatedRuns(): DelegatedRuns {
           if ((await send(input)) === false || stopped) return;
           let running = own().filter((run) => run.status === "running");
           while (running.length > 0) {
-            await Promise.all(
+            const listening = new AbortController();
+            const settled = Promise.all(
               running.map((run) =>
-                runs!.wait(run.agent_run_id).catch(() => undefined),
+                runs!
+                  .wait(run.agent_run_id, listening.signal)
+                  .catch(() => undefined),
               ),
-            );
+            ).then(() => undefined);
+            const received = await Promise.race([
+              settled,
+              ...(inbox ? [inbox.next(listening.signal)] : []),
+            ]);
+            listening.abort();
             if (stopped) return;
+            if (received) {
+              next = renderAgentMessage(received);
+              break;
+            }
             running = own().filter((run) => run.status === "running");
           }
+          if (next !== null) continue;
           const unseen = own().filter(
             (run) =>
               (run.status === "completed" || run.status === "failed") &&

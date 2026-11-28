@@ -10,6 +10,11 @@ import type {
 import { notifyAgentRunEvent } from "./agents.js";
 import { promptResultError, promptResultText } from "./child/agent.js";
 import {
+  AgentInbox,
+  renderAgentMessage,
+  type AgentMessageBus,
+} from "./child/messages.js";
+import {
   createIsolatedChildSession,
   type IsolatedChildSessionHandle,
 } from "./child/session.js";
@@ -51,6 +56,8 @@ export interface InProcessRunControllerOptions {
   depth?: number;
   /** Run id of the session this controller serves. Default `"root"`. */
   parentAgentRunId?: string;
+  /** The session's agents: each run is added by its label, and can message the others. */
+  messages?: AgentMessageBus;
   /** Child session factory; defaults to `createAgentSession`. Test/DI seam. */
   sessionFactory?: (
     options: CreateAgentSessionInternalOptions,
@@ -63,6 +70,8 @@ interface ChildRun {
   settled: Promise<void>;
   onUpdate?: ((summary: AgentRunSummary) => void | Promise<void>) | undefined;
   waiters: Array<() => void>;
+  inbox?: AgentInbox;
+  unregister?: () => void;
 }
 
 class RunNotFoundError extends Error {
@@ -179,6 +188,15 @@ export function createInProcessRunController(
             : {}),
           agentRunId: run.summary.agent_run_id,
           depth,
+          ...(opts.messages && run.inbox
+            ? {
+                messages: {
+                  bus: opts.messages,
+                  id: run.summary.agent_run_id,
+                  inbox: run.inbox,
+                },
+              }
+            : {}),
           ...(opts.onAgentRunEvent
             ? { onAgentRunEvent: opts.onAgentRunEvent }
             : {}),
@@ -247,6 +265,11 @@ export function createInProcessRunController(
     },
 
     async start(input): Promise<AgentRunSummary> {
+      if (input.label !== undefined && opts.messages?.hasName(input.label)) {
+        throw new Error(
+          `An agent named "${input.label}" is already running in this session; pick another label.`,
+        );
+      }
       const id = `agent-run-${randomUUID().slice(0, 8)}`;
       const run: ChildRun = {
         summary: {
@@ -265,6 +288,23 @@ export function createInProcessRunController(
         waiters: [],
       };
       runs.set(id, run);
+      if (opts.messages) {
+        const inbox = new AgentInbox(async (message) => {
+          if (!run.handle)
+            throw new Error(`"${run.summary.label}" has not started yet.`);
+          const text = renderAgentMessage(message);
+          if (message.deliver === "followUp")
+            await run.handle.session.followUp(text);
+          else await run.handle.session.steer(text);
+        });
+        run.inbox = inbox;
+        run.unregister = opts.messages.register({
+          id,
+          ...(input.label !== undefined ? { name: input.label } : {}),
+          inbox,
+          accepting: () => run.summary.status === "running",
+        });
+      }
       run.settled = executePrompt(run, input.prompt);
       return run.summary;
     },
@@ -339,6 +379,7 @@ export function createInProcessRunController(
       }
       await run.handle?.dispose().catch(() => {});
       run.handle = null;
+      run.unregister?.();
       await run.settled.catch(() => {});
       return run.summary;
     },

@@ -38,6 +38,7 @@ import {
   type AgentRunEventObserver,
   type AgentRunSummary,
 } from "./agents.js";
+import type { AgentInbox, AgentMessageBus } from "./child/messages.js";
 import { compactionExtensions } from "./compaction.js";
 import { registerGenAiSpansFile } from "./genai-spans-file.js";
 import {
@@ -307,6 +308,8 @@ export interface CreateAgentSessionOptions {
   /** Host hooks for the shared `agent` tool UI contract. */
   agentToolOptions?: {
     acknowledgeCompletions?(ids: readonly string[]): void;
+    /** This session's messages: one arriving ends a wait in progress. */
+    inbox?: AgentInbox;
   };
   /**
    * The delegated run this session serves, for a host that runs children
@@ -317,7 +320,11 @@ export interface CreateAgentSessionOptions {
    */
   agentRun?: { id: string; depth: number };
   /** Configuration for the default in-process controller. Ignored when injected. */
-  inProcessRunController?: { concurrency?: number };
+  inProcessRunController?: {
+    concurrency?: number;
+    /** The session's agents: runs started here can message and be messaged. */
+    messages?: AgentMessageBus;
+  };
   /**
    * Extra skill roots beyond the recipe's, added deliberately by the host. The
    * session otherwise offers only the Recipe's resolved skills and the
@@ -1235,7 +1242,8 @@ async function createSessionForAgent(
             ...(opts.settingsManager
               ? { settingsManager: opts.settingsManager }
               : {}),
-            concurrency: opts.inProcessRunController?.concurrency,
+            // Its concurrency, and the session's message bus when it has one.
+            ...opts.inProcessRunController,
             depth: (opts.agentRun?.depth ?? 0) + 1,
             ...(opts.agentRun ? { parentAgentRunId: opts.agentRun.id } : {}),
             ...(opts.sessionFactory

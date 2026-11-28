@@ -49,6 +49,14 @@ import {
   type ChildCompletionEnvelope,
 } from "./child/agent-completions.js";
 import {
+  AGENT_RUN_MESSAGE_TYPE,
+  AgentInbox,
+  AgentMessageBus,
+  renderAgentMessage,
+  ROOT_AGENT,
+  type AgentRunMessage,
+} from "./child/messages.js";
+import {
   AGENT_RUN_EVENT_ENTRY_TYPE,
   type AgentRunEvent,
   type AgentRunEventObserver,
@@ -222,6 +230,8 @@ interface ChildRun extends ChildRunSnapshot {
   runner: RecipeChildAgentRunner;
   promise: Promise<ChildRun>;
   notifyUpdate(): void;
+  /** Take the run off the session's message bus. */
+  unregisterMessages(): void;
 }
 
 interface RecipeLaunchState {
@@ -690,6 +700,28 @@ export function createRecipesExtension(
   let lastLaunchErrorKey: string | null = null;
   let childRunIndex = 0;
   const childRuns = new Map<string, ChildRun>();
+  // The session's agents by name, for `send_message`. Root takes a message in
+  // its current wait, or as a steer or follow-up, starting a turn when idle.
+  const messages = new AgentMessageBus();
+  const rootInbox = new AgentInbox(async (message) => {
+    extensionApi?.sendMessage(
+      {
+        customType: AGENT_RUN_MESSAGE_TYPE,
+        content: renderAgentMessage(message),
+        display: true,
+        details: message,
+      },
+      // An idle root only stores a message without triggerTurn; streaming, it
+      // takes the message as `deliver` says.
+      { triggerTurn: true, deliverAs: message.deliver },
+    );
+  });
+  messages.register({
+    id: ROOT_AGENT,
+    name: ROOT_AGENT,
+    inbox: rootInbox,
+    accepting: () => true,
+  });
   // Usage of runs already closed: closing a run removes it from childRuns, not its cost.
   const closedUsage = { output: 0, cost: 0 };
   let releaseApiBindings: (() => void) | undefined;
@@ -910,6 +942,7 @@ export function createRecipesExtension(
       await run.runner.shutdown();
       closedUsage.output += run.usage?.output ?? 0;
       closedUsage.cost += run.usage?.cost ?? 0;
+      run.unregisterMessages();
       childRuns.delete(id);
       return controllerSummary(run, "closed");
     },
@@ -1690,7 +1723,17 @@ export function createRecipesExtension(
     ctx: ExtensionContext,
     onUpdate?: (summary: AgentRunSummary) => void | Promise<void>,
   ): Promise<ChildRun> {
+    if (label !== undefined && messages.hasName(label)) {
+      throw new Error(
+        `An agent named "${label}" is already running in this session; pick another label.`,
+      );
+    }
     const id = nextChildRunId();
+    const inbox = new AgentInbox(async (message) => {
+      const text = renderAgentMessage(message);
+      if (message.deliver === "followUp") await run!.runner.followUp(text);
+      else await run!.runner.steer(text);
+    });
     // `notifyUpdate` reads it and can run before the run record exists.
     // eslint-disable-next-line prefer-const
     let run: ChildRun | undefined;
@@ -1720,6 +1763,7 @@ export function createRecipesExtension(
       }
     };
     const runner = createChildAgentRunner({
+      messages: { bus: messages, id, inbox },
       recipe: launchState.resolvedRecipe,
       workspaceDir: launchState.cwd,
       env,
@@ -1770,6 +1814,12 @@ export function createRecipesExtension(
       runner,
       promise: Promise.resolve(undefined as never),
       notifyUpdate,
+      unregisterMessages: messages.register({
+        id,
+        ...(label !== undefined ? { name: label } : {}),
+        inbox,
+        accepting: () => run!.status === "running",
+      }),
     };
     // Registered before the first update, so the widget sees it running and keeps its timer.
     childRuns.set(id, run);
@@ -1906,6 +1956,19 @@ export function createRecipesExtension(
       );
     });
 
+    pi.registerMessageRenderer<AgentRunMessage>(
+      AGENT_RUN_MESSAGE_TYPE,
+      (message, _options, theme) => {
+        const sent = message.details as AgentRunMessage | undefined;
+        if (!sent) return undefined;
+        return new Text(
+          `${theme.fg("accent", `message from ${sent.from}`)} ${theme.fg("muted", sent.fromId)}\n${sent.text}`,
+          0,
+          0,
+        );
+      },
+    );
+
     pi.registerMessageRenderer<AgentCompletionsDetails>(
       AGENT_COMPLETIONS_TYPE,
       (message, options, theme) => {
@@ -2005,6 +2068,7 @@ export function createRecipesExtension(
       visibleAgentDefinitions,
       {
         acknowledgeCompletions: (ids) => completions.acknowledge(ids),
+        inbox: rootInbox,
       },
     );
     agentTool.label = "Agent";

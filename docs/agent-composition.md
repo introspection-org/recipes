@@ -213,6 +213,23 @@ Skill and subagent selection controls prompt exposure and active capability,
 not filesystem isolation. All agents run in the same Recipe package and current
 workspace. Use sandboxing and external authorization for security boundaries.
 
+Every subagent also gets `send_message`, to tell another agent of the same
+session something before it finishes, as Claude Code's teammates use
+`SendMessage`. It takes `to`, `message` and an optional `deliver`: `to` is
+`root`, the agent the user runs, or another run's name, which is its label, or
+its id; `deliver` is `steer` (the default), for something the recipient should
+act on soon, or `followUp`, for an update that can wait until it finishes its
+current work. Labels are unique within a session while their run is open, so
+`start` refuses a label already in use. A message reaches a recipient that is
+waiting at once: an `agent` wait in progress returns it, whichever run it
+waits on, and says the awaited run is still running; a child waiting for its
+runs between turns takes it as its next turn. Otherwise it reaches the
+recipient as a steer or a follow-up, and starts a turn when root is idle. A
+run that has finished takes no messages. The parent replies with the `agent`
+tool's `message`. Messaging works in the Pi extension's sessions; a host that
+embeds a root session through `createAgentSession` runs its subagents
+without it.
+
 ## Root Agents and Subagents
 
 An agent selected with `--agent` is a root agent. If its effective `subagents`

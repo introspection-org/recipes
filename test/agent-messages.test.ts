@@ -1,0 +1,320 @@
+/**
+ * `send_message` through the extension: a subagent's message ends the root's
+ * wait whichever run it waits on, is steered into root when root is not
+ * waiting, names the valid recipients when sent to nobody, and run labels are
+ * unique per session.
+ */
+
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { createSendMessageTool } from "../src/child/messages.js";
+import { createRecipesExtension } from "../src/pi-extension.js";
+import {
+  createMockExtensionAPI,
+  type MockExtensionAPI,
+} from "./helpers/mock-extension.js";
+
+function extensionContext(cwd: string) {
+  return {
+    cwd,
+    hasUI: true,
+    ui: { notify: vi.fn(), setWidget: vi.fn() },
+    isIdle: () => true,
+    modelRegistry: {
+      authStorage: {},
+      find: vi.fn((provider: string, id: string) => ({ provider, id })),
+    },
+  } as any;
+}
+
+function writeRecipe(root: string) {
+  const recipeDir = join(root, "recipe");
+  mkdirSync(join(recipeDir, "defs"), { recursive: true });
+  writeFileSync(
+    join(recipeDir, "package.json"),
+    JSON.stringify({
+      name: "demo",
+      version: "1.0.0",
+      pi: { agents: ["defs/*.yaml"] },
+    }),
+  );
+  writeFileSync(join(recipeDir, "SYSTEM.md"), "Base recipe prompt");
+  const agent = (name: string, subagents: string[]) =>
+    [
+      `name: ${name}`,
+      "model:",
+      "  name: openai/gpt-4.1",
+      "tools: []",
+      "skills: []",
+      subagents.length
+        ? `subagents: [${subagents.join(", ")}]`
+        : "subagents: []",
+      "system_instructions:",
+      "  mode: append",
+      "  content: prompt",
+      "",
+    ].join("\n");
+  writeFileSync(
+    join(recipeDir, "defs", "main.yaml"),
+    agent("main", ["explorer"]),
+  );
+  writeFileSync(
+    join(recipeDir, "defs", "explorer.yaml"),
+    agent("explorer", []),
+  );
+  return recipeDir;
+}
+
+/** Child runners that run until finished, recording their options and steers. */
+function runnerPool() {
+  const runs: Array<{
+    followUps: string[];
+    opts: any;
+    finish: (output: string) => void;
+    steers: string[];
+  }> = [];
+  const createChildAgentRunner = vi.fn((opts: any) => {
+    let finish!: (output: string) => void;
+    const done = new Promise<string>((resolve) => (finish = resolve));
+    const steers: string[] = [];
+    const followUps: string[] = [];
+    runs.push({ opts, finish, steers, followUps });
+    return {
+      async start() {},
+      async prompt() {
+        return await done;
+      },
+      async steer(message: string) {
+        steers.push(message);
+      },
+      async followUp(message: string) {
+        followUps.push(message);
+      },
+      async cancel() {
+        finish("cancelled");
+      },
+      async shutdown() {},
+    };
+  });
+  return { createChildAgentRunner, runs };
+}
+
+async function session(root: string) {
+  const pool = runnerPool();
+  const projectDir = join(root, "project");
+  mkdirSync(projectDir, { recursive: true });
+  const pi = createMockExtensionAPI();
+  pi.flagValues.set("recipe", writeRecipe(root));
+  pi.flagValues.set("agent", "main");
+  const ctx = extensionContext(projectDir);
+  createRecipesExtension({
+    createChildAgentRunner: pool.createChildAgentRunner as any,
+  })(pi);
+  await pi.emitExtensionEvent(
+    { type: "session_start", reason: "startup" } as any,
+    ctx,
+  );
+  return { pi, ctx, pool };
+}
+
+function agentTool(pi: MockExtensionAPI) {
+  const tool = pi.tools.get("agent");
+  if (!tool) throw new Error("agent tool not registered");
+  return tool;
+}
+
+async function start(pi: MockExtensionAPI, ctx: any, label: string) {
+  return agentTool(pi).execute(
+    `start-${label}`,
+    { name: "explorer", prompt: `work as ${label}`, label },
+    undefined,
+    undefined,
+    ctx,
+  );
+}
+
+/** The `send_message` tool of the run the pool created `index`-th. */
+function sendFrom(pool: ReturnType<typeof runnerPool>, index: number) {
+  const { bus, id } = pool.runs[index]!.opts.messages;
+  return createSendMessageTool(bus, id);
+}
+
+function text(result: any): string {
+  return result.content.map((part: any) => part.text).join("");
+}
+
+describe("send_message", () => {
+  it("ends the root's wait on run A with a message from run B", async () => {
+    const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));
+    try {
+      const { pi, ctx, pool } = await session(root);
+      const a = await start(pi, ctx, "a");
+      await start(pi, ctx, "b");
+      const idA = a?.details?.agent?.agent_run_id as string;
+
+      const waiting = agentTool(pi).execute(
+        "wait-a",
+        { action: "wait", id: idA },
+        undefined,
+        undefined,
+        ctx,
+      );
+      const sent = await sendFrom(pool, 1).execute(
+        "send",
+        { to: "root", message: "night 1 scored 0 on a guard" },
+        undefined,
+        undefined,
+        ctx,
+      );
+      expect(sent.isError).toBeUndefined();
+
+      const result = await waiting;
+      expect(text(result)).toContain("Message from b");
+      expect(text(result)).toContain("night 1 scored 0 on a guard");
+      expect(text(result)).toContain(`run ${idA}`);
+      expect(text(result)).toContain("is still running");
+      expect(
+        pi.sentMessages.filter(
+          (m) => m.message?.customType === "agent_run_message",
+        ),
+      ).toHaveLength(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("starts a turn on an idle root, as a steer with triggerTurn", async () => {
+    const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));
+    try {
+      const { pi, ctx, pool } = await session(root);
+      await start(pi, ctx, "a");
+
+      await sendFrom(pool, 0).execute(
+        "send",
+        { to: "root", message: "half done" },
+        undefined,
+        undefined,
+        ctx,
+      );
+
+      const steered = pi.sentMessages.filter(
+        (m) => m.message?.customType === "agent_run_message",
+      );
+      expect(steered).toHaveLength(1);
+      expect(steered[0]!.options).toEqual(
+        expect.objectContaining({ triggerTurn: true, deliverAs: "steer" }),
+      );
+      expect(steered[0]!.message.content).toContain('from="a"');
+      expect(steered[0]!.message.content).toContain("half done");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("steers a message to another running run", async () => {
+    const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));
+    try {
+      const { pi, ctx, pool } = await session(root);
+      await start(pi, ctx, "a");
+      await start(pi, ctx, "b");
+
+      await sendFrom(pool, 1).execute(
+        "send",
+        { to: "a", message: "use the other bank" },
+        undefined,
+        undefined,
+        ctx,
+      );
+
+      expect(pool.runs[0]!.steers).toHaveLength(1);
+      expect(pool.runs[0]!.steers[0]).toContain('from="b"');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("passes followUp through, to root and to another run", async () => {
+    const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));
+    try {
+      const { pi, ctx, pool } = await session(root);
+      await start(pi, ctx, "a");
+      await start(pi, ctx, "b");
+
+      await sendFrom(pool, 1).execute(
+        "send-root",
+        { to: "root", message: "batch half done", deliver: "followUp" },
+        undefined,
+        undefined,
+        ctx,
+      );
+      await sendFrom(pool, 1).execute(
+        "send-a",
+        { to: "a", message: "no rush", deliver: "followUp" },
+        undefined,
+        undefined,
+        ctx,
+      );
+
+      const toRoot = pi.sentMessages.filter(
+        (m) => m.message?.customType === "agent_run_message",
+      );
+      expect(toRoot[0]!.options).toEqual(
+        expect.objectContaining({ triggerTurn: true, deliverAs: "followUp" }),
+      );
+      expect(pool.runs[0]!.followUps).toHaveLength(1);
+      expect(pool.runs[0]!.steers).toHaveLength(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("names the valid recipients for an unknown one or the sender itself", async () => {
+    const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));
+    try {
+      const { pi, ctx, pool } = await session(root);
+      await start(pi, ctx, "a");
+      await start(pi, ctx, "b");
+
+      const unknown = await sendFrom(pool, 0).execute(
+        "send",
+        { to: "nobody", message: "hi" },
+        undefined,
+        undefined,
+        ctx,
+      );
+      expect(unknown.isError).toBe(true);
+      expect(text(unknown)).toBe(
+        'No agent "nobody". You can message: root, b.',
+      );
+
+      const self = await sendFrom(pool, 0).execute(
+        "send",
+        { to: "a", message: "hi" },
+        undefined,
+        undefined,
+        ctx,
+      );
+      expect(self.isError).toBe(true);
+      expect(text(self)).toContain("You cannot message yourself");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a label already in use in the session", async () => {
+    const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));
+    try {
+      const { pi, ctx, pool } = await session(root);
+      await start(pi, ctx, "a");
+
+      const again = await start(pi, ctx, "a");
+      expect(again?.isError).toBe(true);
+      expect(text(again)).toContain('An agent named "a" is already running');
+      expect(pool.runs).toHaveLength(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

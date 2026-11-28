@@ -1,0 +1,233 @@
+/**
+ * Messages between the agents of one Pi session: the root agent and the runs
+ * it started, at every depth. A run sends one with `send_message`, naming its
+ * recipient as `root` or another run's name (its label) or id, as Claude
+ * Code's teammates use `SendMessage`.
+ *
+ * A message reaches an agent that is waiting on its runs at once, whichever
+ * run it waits on: Pi delivers a steer only after the current tool call ends,
+ * and an `agent` wait blocks until its run settles, so a steer to a waiting
+ * agent would never arrive. Otherwise it is steered into the agent's turn, or
+ * starts one.
+ */
+
+import {
+  defineTool,
+  type ToolDefinition,
+} from "@earendil-works/pi-coding-agent";
+import { Type, type Static } from "typebox";
+
+/** Pi custom message type of a message delivered to the root agent. */
+export const AGENT_RUN_MESSAGE_TYPE = "agent_run_message";
+
+/** The name the root agent is addressed by. */
+export const ROOT_AGENT = "root";
+
+/** A message one agent sent another. */
+export interface AgentRunMessage {
+  /** The sender's name: its run label, or `root`. */
+  from: string;
+  /** The sender's run id, `root` for the root agent. */
+  fromId: string;
+  text: string;
+  /**
+   * How it reaches an agent that is not waiting: `steer`, before its next
+   * model call, or `followUp`, once it finishes its current work. A wait in
+   * progress takes either at once.
+   */
+  deliver: AgentMessageDelivery;
+}
+
+/** The ways a message can reach an agent that is not waiting. */
+export type AgentMessageDelivery = "steer" | "followUp";
+
+/** The model-facing text of a delivered message. */
+export function renderAgentMessage(message: AgentRunMessage): string {
+  return [
+    `<agent_message from="${message.from}" id="${message.fromId}">`,
+    message.text,
+    "</agent_message>",
+  ].join("\n");
+}
+
+/**
+ * One agent's incoming messages. A wait in progress takes the next one;
+ * with none waiting, it is steered into the agent's session.
+ */
+export class AgentInbox {
+  private readonly waiters: Array<(message: AgentRunMessage) => void> = [];
+  private readonly steer: (message: AgentRunMessage) => Promise<void>;
+
+  constructor(steer: (message: AgentRunMessage) => Promise<void>) {
+    this.steer = steer;
+  }
+
+  /** Hand the message to the oldest wait in progress, else steer the agent. */
+  async deliver(message: AgentRunMessage): Promise<void> {
+    const waiter = this.waiters.shift();
+    if (waiter) {
+      waiter(message);
+      return;
+    }
+    await this.steer(message);
+  }
+
+  /**
+   * The next message delivered while this is pending, or `undefined` once
+   * `signal` aborts. Stop listening by aborting it.
+   */
+  next(signal: AbortSignal): Promise<AgentRunMessage | undefined> {
+    if (signal.aborted) return Promise.resolve(undefined);
+    return new Promise((resolve) => {
+      const take = (message: AgentRunMessage) => {
+        signal.removeEventListener("abort", stop);
+        resolve(message);
+      };
+      const stop = () => {
+        const index = this.waiters.indexOf(take);
+        if (index >= 0) this.waiters.splice(index, 1);
+        resolve(undefined);
+      };
+      this.waiters.push(take);
+      signal.addEventListener("abort", stop, { once: true });
+    });
+  }
+}
+
+/** An agent that can receive messages. */
+export interface AgentMessageRecipient {
+  /** Run id, or `root`. */
+  id: string;
+  /** The name it is addressed by: its run label, or `root`. */
+  name?: string;
+  inbox: AgentInbox;
+  /** Whether it can take a message now: a settled run cannot. */
+  accepting(): boolean;
+}
+
+/** Every agent of a session that can be messaged, by id and by name. */
+export class AgentMessageBus {
+  private readonly byId = new Map<string, AgentMessageRecipient>();
+  private readonly byName = new Map<string, string>();
+
+  /** Whether a live agent already goes by `name`. */
+  hasName(name: string): boolean {
+    return this.byName.has(name);
+  }
+
+  /** Add an agent; a name already in use is refused. Returns its removal. */
+  register(recipient: AgentMessageRecipient): () => void {
+    if (recipient.name !== undefined && this.byName.has(recipient.name)) {
+      throw new Error(
+        `An agent named "${recipient.name}" is already running in this session; pick another label.`,
+      );
+    }
+    this.byId.set(recipient.id, recipient);
+    if (recipient.name !== undefined)
+      this.byName.set(recipient.name, recipient.id);
+    return () => {
+      if (this.byId.get(recipient.id) !== recipient) return;
+      this.byId.delete(recipient.id);
+      if (
+        recipient.name !== undefined &&
+        this.byName.get(recipient.name) === recipient.id
+      )
+        this.byName.delete(recipient.name);
+    };
+  }
+
+  /** The name a sender signs a message with: its name, else its id. */
+  nameOf(id: string): string {
+    return this.byId.get(id)?.name ?? id;
+  }
+
+  /** Send `text` from the agent `fromId` to `to`, a name or a run id. */
+  async send(
+    fromId: string,
+    to: string,
+    text: string,
+    deliver: AgentMessageDelivery = "steer",
+  ): Promise<string> {
+    const recipientId = this.byName.get(to) ?? to;
+    const recipient = this.byId.get(recipientId);
+    if (!recipient || recipientId === fromId) {
+      const others = [...this.byId.values()]
+        .filter((agent) => agent.id !== fromId && agent.accepting())
+        .map((agent) => agent.name ?? agent.id);
+      const reason = recipient
+        ? "You cannot message yourself"
+        : `No agent "${to}"`;
+      throw new Error(
+        `${reason}. You can message: ${others.length ? others.join(", ") : "nobody"}.`,
+      );
+    }
+    if (!recipient.accepting()) {
+      throw new Error(
+        `"${to}" has finished and takes no messages; it was started by its parent, which can resume it.`,
+      );
+    }
+    await recipient.inbox.deliver({
+      from: this.nameOf(fromId),
+      fromId,
+      text,
+      deliver,
+    });
+    return recipient.name ?? recipient.id;
+  }
+}
+
+const SendMessageParams = Type.Object({
+  to: Type.String({
+    description: `Who to message: "${ROOT_AGENT}" for the agent that started this work, or another run's name or id.`,
+  }),
+  message: Type.String({ description: "What to tell them." }),
+  deliver: Type.Optional(
+    Type.Union([Type.Literal("steer"), Type.Literal("followUp")], {
+      description:
+        'How it reaches them if they are not waiting on their runs: "steer" (default) for something they should act on soon, "followUp" for an update that can wait until they finish their current work.',
+    }),
+  ),
+});
+
+/** The `send_message` tool of the agent `senderId`. */
+export function createSendMessageTool(
+  bus: AgentMessageBus,
+  senderId: string,
+): ToolDefinition {
+  return defineTool({
+    name: "send_message",
+    label: "Send message",
+    description: [
+      `Send a message to another agent of this session while you keep working: "${ROOT_AGENT}" is the agent that started this work.`,
+      "It arrives at once, even while they wait on you, so use it for what they need to know before you finish: a result that changes their plan, a failure, a question.",
+      "Your final answer still reaches them when you finish; don't repeat it here.",
+    ].join(" "),
+    parameters: SendMessageParams,
+    async execute(_callId, rawParams) {
+      const params = rawParams as Static<typeof SendMessageParams>;
+      try {
+        const to = await bus.send(
+          senderId,
+          params.to,
+          params.message,
+          params.deliver,
+        );
+        return {
+          content: [{ type: "text" as const, text: `Sent to ${to}.` }],
+          details: { to },
+        };
+      } catch (error) {
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: error instanceof Error ? error.message : String(error),
+            },
+          ],
+          details: { to: params.to },
+          isError: true,
+        };
+      }
+    },
+  });
+}
