@@ -54,6 +54,34 @@ export function compactTokens(count: number): string {
   return count < 1000 ? String(count) : `${(count / 1000).toFixed(1)}k`;
 }
 
+const ACTIVITY_CHARS = 40;
+
+/**
+ * What a running tool is doing, for a run's progress line: a `bash` call's
+ * command, its first line without a leading `cd … &&` or `set -e;`, cut to
+ * about 40 characters; any other tool's name.
+ */
+export function toolActivity(name: string, args: unknown): string {
+  const command =
+    args && typeof args === "object" && !Array.isArray(args)
+      ? (args as Record<string, unknown>).command
+      : undefined;
+  if (name !== "bash" || typeof command !== "string") return name;
+  let line = command.trim().split("\n")[0]!.trim();
+  for (;;) {
+    const next = line
+      .replace(/^set -e\s*;\s*/, "")
+      .replace(/^cd\s+[^;&|]*?\s*&&\s*/, "")
+      .trim();
+    if (next === line) break;
+    line = next;
+  }
+  if (!line) return name;
+  return line.length > ACTIVITY_CHARS
+    ? `${line.slice(0, ACTIVITY_CHARS - 1).trimEnd()}…`
+    : line;
+}
+
 /**
  * A run's progress in one line: `↓ 2.3k tokens · $0.09 · 00:40 · edit`, its
  * output tokens, cost, its time on the footer's clock and, while it runs, the

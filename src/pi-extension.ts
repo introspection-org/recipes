@@ -56,7 +56,13 @@ import {
   notifyAgentRunEvent,
   persistsAgentRunEvent,
   runProgress,
+  toolActivity,
 } from "./agents.js";
+import {
+  applyStreamingEvent,
+  liveUsage,
+  type StreamingState,
+} from "./child/streaming-usage.js";
 import {
   clearMcpSession,
   clearSessionMcpCli,
@@ -219,6 +225,8 @@ function managedFetchMissingWarning(
 }
 
 interface ChildRun extends ChildRunSnapshot {
+  /** Each streaming message's usage so far, by the run that streams it: this one or one it started. */
+  streaming: Map<string, StreamingState>;
   runner: RecipeChildAgentRunner;
   promise: Promise<ChildRun>;
   notifyUpdate(): void;
@@ -528,15 +536,28 @@ function addMessageUsage(run: ChildRunSnapshot, event: unknown): boolean {
   return true;
 }
 
+/** Applies a streaming event to the state of the run that streams it. */
+function streamFor(run: ChildRun, streamId: string, event: unknown): boolean {
+  let state = run.streaming.get(streamId);
+  if (!state) {
+    state = {};
+    run.streaming.set(streamId, state);
+  }
+  return applyStreamingEvent(state, event);
+}
+
 function controllerSummary(
-  run: ChildRunSnapshot,
+  run: ChildRunSnapshot & Partial<Pick<ChildRun, "streaming">>,
   status: AgentRunSummary["status"] = run.status,
 ): AgentRunSummary {
+  const streaming = run.streaming;
   const startedAt = Date.parse(run.startedAt);
   const completedAt = run.completedAt ? Date.parse(run.completedAt) : undefined;
-  const currentTool = [...run.toolCalls]
+  const running = [...run.toolCalls]
     .reverse()
-    .find((call) => call.status === "running")?.name;
+    .find((call) => call.status === "running");
+  const currentTool = running && toolActivity(running.name, running.args);
+  const usage = liveUsage(run.usage, streaming?.values() ?? []);
   return {
     agent_run_id: run.id,
     invocation_name: run.agent,
@@ -564,14 +585,14 @@ function controllerSummary(
     output_preview: run.output,
     output: run.output,
     error: run.error,
-    ...(run.usage
+    ...(usage
       ? {
           usage: {
-            input_tokens: run.usage.input,
-            output_tokens: run.usage.output,
-            cache_read_tokens: run.usage.cacheRead,
-            cache_write_tokens: run.usage.cacheWrite,
-            cost_usd: run.usage.cost,
+            input_tokens: usage.input,
+            output_tokens: usage.output,
+            cache_read_tokens: usage.cacheRead,
+            cache_write_tokens: usage.cacheWrite,
+            cost_usd: usage.cost,
           },
         }
       : {}),
@@ -739,12 +760,15 @@ export function createRecipesExtension(
   const agentsSummary = (): string | undefined => {
     const runs = [...childRuns.values()];
     const running = runningAgents();
-    const output = runs.reduce(
-      (sum, run) => sum + (run.usage?.output ?? 0),
+    const usages = runs.map((run) =>
+      liveUsage(run.usage, run.streaming.values()),
+    );
+    const output = usages.reduce(
+      (sum, usage) => sum + (usage?.output ?? 0),
       closedUsage.output,
     );
-    const cost = runs.reduce(
-      (sum, run) => sum + (run.usage?.cost ?? 0),
+    const cost = usages.reduce(
+      (sum, usage) => sum + (usage?.cost ?? 0),
       closedUsage.cost,
     );
     const parts = [
@@ -1728,12 +1752,16 @@ export function createRecipesExtension(
       agentRunId: id,
       // Runs the child starts in turn arrive already attributed to it, and their usage counts as its own.
       onAgentRunEvent(envelope) {
-        if (run && addMessageUsage(run, envelope.event)) notifyUpdate();
+        if (run) {
+          const started = streamFor(run, envelope.agent_run_id, envelope.event);
+          if (addMessageUsage(run, envelope.event) || started) notifyUpdate();
+        }
         recordRunEvent(envelope);
       },
       onEvent(event) {
         if (!run) return;
-        if (addMessageUsage(run, event)) notifyUpdate();
+        const started = streamFor(run, run.id, event);
+        if (addMessageUsage(run, event) || started) notifyUpdate();
         recordRunEvent({
           type: "agent_run_event",
           agent_run_id: run.id,
@@ -1767,6 +1795,7 @@ export function createRecipesExtension(
       status: "running",
       startedAt: new Date().toISOString(),
       toolCalls: [],
+      streaming: new Map(),
       runner,
       promise: Promise.resolve(undefined as never),
       notifyUpdate,
@@ -1801,6 +1830,8 @@ export function createRecipesExtension(
         }
       } finally {
         run.completedAt = new Date().toISOString();
+        // A message cut off before its end has no real total to replace its estimate.
+        run.streaming.clear();
         // Queue the parent wake-up BEFORE persisting. The deliverer reads the
         // in-memory queue (not disk), so enqueuing first makes a persisted
         // status.json imply the completion is already queued — closing a race

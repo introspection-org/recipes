@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createAgentTool,
   runProgress,
+  toolActivity,
   type AgentRunController,
   type AgentRunSummary,
 } from "../src/agents.js";
@@ -57,6 +58,31 @@ describe("runProgress", () => {
       999_000,
     );
     expect(line).toBe("↓ 15.2k tokens · $0.60 · 02:07");
+  });
+});
+
+describe("toolActivity", () => {
+  it("shows a bash call's command, without its leading cd and set -e", () => {
+    expect(
+      toolActivity("bash", {
+        command:
+          "set -e; cd /work/recipe && introspection eval run -r trivia-night\necho done",
+      }),
+    ).toBe("introspection eval run -r trivia-night");
+  });
+
+  it("cuts a long command to about 40 characters", () => {
+    expect(
+      toolActivity("bash", {
+        command:
+          "introspection eval run -r trivia-night --commit-sha 34b200d63f910adc",
+      }),
+    ).toBe("introspection eval run -r trivia-night…");
+  });
+
+  it("keeps any other tool's name, and bash's when there is no command", () => {
+    expect(toolActivity("edit", { path: "SYSTEM.md" })).toBe("edit");
+    expect(toolActivity("bash", {})).toBe("bash");
   });
 });
 
