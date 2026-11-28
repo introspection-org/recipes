@@ -1,6 +1,6 @@
 // A message to a run still queued for a slot is held, and comes with its first prompt.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AgentMessageBus } from "../src/child/messages.js";
+import { AgentInbox, AgentMessageBus } from "../src/child/messages.js";
 import { resolveRecipe } from "../src/recipe/resolve.js";
 import { createInProcessRunController } from "../src/run-controller.js";
 import type { RecipeSessionHandle } from "../src/session.js";
@@ -56,5 +56,45 @@ describe("in-process queued run messages", () => {
     expect(prompts[1]).toContain("start with the hard part");
     gates.shift()!();
     await controller.shutdown();
+  });
+
+  it("leaves no run behind when its label is refused", async () => {
+    const { recipeDir, workspaceDir, cleanup } = writeFixtureRecipe({
+      subagents: ["helper"],
+    });
+    cleanups.push(cleanup);
+    const controller = createInProcessRunController({
+      recipe: resolveRecipe({ recipeDir }),
+      cwd: workspaceDir,
+      env: cleanEnv(),
+      messages: new AgentMessageBus(),
+      sessionFactory: async () => {
+        throw new Error("never started");
+      },
+    });
+    await expect(
+      controller.start({ name: "helper", prompt: "go", label: "agent-run-99" }),
+    ).rejects.toThrow("reads as a run id");
+    expect(controller.list()).toEqual([]);
+  });
+
+  it("delivers concurrent senders' messages in send order", async () => {
+    const sent: string[] = [];
+    const inbox = new AgentInbox(async (message) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      sent.push(message.text);
+    });
+    const message = (text: string, deliver: "steer" | "followUp") => ({
+      from: "x",
+      fromId: "agent-run-9",
+      text,
+      deliver,
+    });
+    await inbox.deliver(message("first", "followUp"));
+    await Promise.all([
+      inbox.deliver(message("second", "steer")),
+      inbox.deliver(message("third", "steer")),
+    ]);
+    expect(sent).toEqual(["first", "second", "third"]);
   });
 });

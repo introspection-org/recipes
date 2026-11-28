@@ -89,6 +89,8 @@ export class AgentInbox {
   private readonly send: (message: AgentRunMessage) => Promise<void>;
   private readonly busy: () => boolean;
   private starting = false;
+  // Deliveries run one at a time, so a later sender never overtakes an earlier one mid-send.
+  private delivering: Promise<void> = Promise.resolve();
 
   /**
    * `send` hands one message to the agent's session; `busy` says whether it is
@@ -113,8 +115,14 @@ export class AgentInbox {
     return this.take();
   }
 
-  /** Give the oldest wait every held message and this one, else send or hold it. */
-  async deliver(message: AgentRunMessage): Promise<void> {
+  /** Give the oldest wait every held message and this one, else send or hold it, in send order. */
+  deliver(message: AgentRunMessage): Promise<void> {
+    const delivered = this.delivering.then(() => this.deliverNow(message));
+    this.delivering = delivered.catch(() => {});
+    return delivered;
+  }
+
+  private async deliverNow(message: AgentRunMessage): Promise<void> {
     if (this.starting) {
       this.held.push(message);
       return;

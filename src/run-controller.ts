@@ -294,7 +294,6 @@ export function createInProcessRunController(
         onUpdate: input.onUpdate,
         waiters: [],
       };
-      runs.set(id, run);
       if (opts.messages) {
         const inbox = new AgentInbox(async (message) => {
           const text = renderAgentMessage(message);
@@ -317,6 +316,8 @@ export function createInProcessRunController(
             }),
         });
       }
+      // Added only once registered: a refused label leaves no run behind.
+      runs.set(id, run);
       run.settled = executePrompt(run, input.prompt);
       return run.summary;
     },
