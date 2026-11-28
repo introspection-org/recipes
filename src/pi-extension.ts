@@ -43,10 +43,12 @@ import {
 } from "./child/agent-store.js";
 import {
   ChildCompletionQueue,
+  costText,
   envelopeFromRun,
   renderCompletionNotice,
   usageText,
   type ChildCompletionEnvelope,
+  type UsagePricing,
 } from "./child/agent-completions.js";
 import {
   AGENT_RUN_EVENT_ENTRY_TYPE,
@@ -507,6 +509,48 @@ function snapshotOf(run: ChildRunSnapshot): ChildRunSnapshot {
     error: run.error,
     toolCalls: run.toolCalls.map((call) => ({ ...call })),
     ...(run.usage ? { usage: { ...run.usage } } : {}),
+    ...(run.pricing ? { pricing: { ...run.pricing } } : {}),
+  };
+}
+
+/** Folds how one assistant message's model is paid for into its run's pricing. */
+function notePricing(
+  run: ChildRunSnapshot,
+  event: unknown,
+  registry: ExtensionContext["modelRegistry"],
+): void {
+  const record = asRecord(event);
+  if (record?.type !== "message_start" && record?.type !== "message_end")
+    return;
+  const message = asRecord(record.message);
+  if (
+    message?.role !== "assistant" ||
+    typeof message.provider !== "string" ||
+    typeof message.model !== "string"
+  )
+    return;
+  const model = registry.find(message.provider, message.model);
+  const price = model?.cost;
+  const pricing: UsagePricing = {
+    subscription: model !== undefined && registry.isUsingOAuth(model),
+    priced:
+      price !== undefined &&
+      [price.input, price.output, price.cacheRead, price.cacheWrite].some(
+        (rate) => typeof rate === "number" && rate > 0,
+      ),
+  };
+  run.pricing = mergePricing(run.pricing, pricing);
+}
+
+/** Several runs' pricing: a subscription only if every one is, priced if any one is. */
+function mergePricing(
+  a: UsagePricing | undefined,
+  b: UsagePricing | undefined,
+): UsagePricing | undefined {
+  if (!a || !b) return a ?? b;
+  return {
+    subscription: a.subscription && b.subscription,
+    priced: a.priced || b.priced,
   };
 }
 
@@ -593,6 +637,7 @@ function controllerSummary(
             cache_read_tokens: usage.cacheRead,
             cache_write_tokens: usage.cacheWrite,
             cost_usd: usage.cost,
+            ...(run.pricing ? { pricing: run.pricing } : {}),
           },
         }
       : {}),
@@ -712,7 +757,6 @@ export function createRecipesExtension(
   let childRunIndex = 0;
   const childRuns = new Map<string, ChildRun>();
   // Usage of runs already closed: closing a run removes it from childRuns, not its cost.
-  const closedUsage = { output: 0, cost: 0 };
   let releaseApiBindings: (() => void) | undefined;
   // Runs restored from a previous Pi process via rehydrateChildRuns(). They
   // have no live runner: readable (status/wait) but not controllable.
@@ -756,28 +800,28 @@ export function createRecipesExtension(
       { placement: "belowEditor" },
     );
   };
-  /** `4 agents · ↓ 4.1k · $0.45`: how many run now, and every run's usage this session. */
+  /** `2 agents · ↓ 4.1k · $0.450 (sub)`: the runs in progress and their usage so far; nothing once none runs. */
   const agentsSummary = (): string | undefined => {
-    const runs = [...childRuns.values()];
-    const running = runningAgents();
+    const runs = [...childRuns.values()].filter(
+      (run) => run.status === "running",
+    );
+    if (runs.length === 0) return undefined;
     const usages = runs.map((run) =>
       liveUsage(run.usage, run.streaming.values()),
     );
-    const output = usages.reduce(
-      (sum, usage) => sum + (usage?.output ?? 0),
-      closedUsage.output,
+    const output = usages.reduce((sum, usage) => sum + (usage?.output ?? 0), 0);
+    const cost = usages.reduce((sum, usage) => sum + (usage?.cost ?? 0), 0);
+    const pricing = runs.reduce<UsagePricing | undefined>(
+      (merged, run) => mergePricing(merged, run.pricing),
+      undefined,
     );
-    const cost = usages.reduce(
-      (sum, usage) => sum + (usage?.cost ?? 0),
-      closedUsage.cost,
-    );
-    const parts = [
-      ...(running > 0 ? [`${running} agent${running === 1 ? "" : "s"}`] : []),
+    const costPart = costText(cost, pricing);
+    return [
+      `${runs.length} agent${runs.length === 1 ? "" : "s"}`,
       ...(output > 0
-        ? [`↓ ${compactTokens(output)}`, `$${cost.toFixed(2)}`]
+        ? [`↓ ${compactTokens(output)}`, ...(costPart ? [costPart] : [])]
         : []),
-    ];
-    return parts.length > 0 ? parts.join(" · ") : undefined;
+    ].join(" · ");
   };
   const watchAgents = () => {
     if (agentsWidgetTimer) return;
@@ -932,8 +976,6 @@ export function createRecipesExtension(
         await run.promise;
       }
       await run.runner.shutdown();
-      closedUsage.output += run.usage?.output ?? 0;
-      closedUsage.cost += run.usage?.cost ?? 0;
       childRuns.delete(id);
       return controllerSummary(run, "closed");
     },
@@ -1753,6 +1795,7 @@ export function createRecipesExtension(
       // Runs the child starts in turn arrive already attributed to it, and their usage counts as its own.
       onAgentRunEvent(envelope) {
         if (run) {
+          notePricing(run, envelope.event, ctx.modelRegistry);
           const started = streamFor(run, envelope.agent_run_id, envelope.event);
           if (addMessageUsage(run, envelope.event) || started) notifyUpdate();
         }
@@ -1760,6 +1803,7 @@ export function createRecipesExtension(
       },
       onEvent(event) {
         if (!run) return;
+        notePricing(run, event, ctx.modelRegistry);
         const started = streamFor(run, run.id, event);
         if (addMessageUsage(run, event) || started) notifyUpdate();
         recordRunEvent({

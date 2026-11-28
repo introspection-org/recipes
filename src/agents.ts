@@ -5,9 +5,11 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import {
+  costText,
   OUTPUT_PREVIEW_CHARS,
   renderCompletionNotice,
   type ChildCompletionEnvelope,
+  type UsagePricing,
 } from "./child/agent-completions.js";
 import { elapsed } from "./skill-progress.js";
 
@@ -29,6 +31,7 @@ export interface AgentRunUsage {
   cache_read_tokens: number;
   cache_write_tokens: number;
   cost_usd: number;
+  pricing?: UsagePricing;
 }
 
 export interface AgentRunSummary {
@@ -91,7 +94,8 @@ export function runProgress(run: AgentRunSummary, now = Date.now()): string {
   const parts: string[] = [];
   if (run.usage) {
     parts.push(`↓ ${compactTokens(run.usage.output_tokens)} tokens`);
-    parts.push(`$${run.usage.cost_usd.toFixed(2)}`);
+    const cost = costText(run.usage.cost_usd, run.usage.pricing);
+    if (cost) parts.push(cost);
   }
   parts.push(elapsed((run.completed_at ?? now) - run.started_at));
   if (run.status === "running" && run.current_tool)

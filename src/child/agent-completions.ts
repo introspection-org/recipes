@@ -34,19 +34,38 @@ export interface ChildCompletionEnvelope {
   error?: string;
   duration_ms?: number;
   /** Output tokens and cost in USD across the run's model calls. */
-  usage?: { output_tokens: number; cost_usd: number };
+  usage?: { output_tokens: number; cost_usd: number; pricing?: UsagePricing };
 }
 
-/** `↓ 15.2k tokens · $0.60`: a run's output tokens and cost. */
+/** How a run's model calls are paid for. */
+export interface UsagePricing {
+  /** Every model it called runs on a subscription, which Pi's footer marks `(sub)`. */
+  subscription: boolean;
+  /** A model it called has a price; with none, its cost of 0 says nothing. */
+  priced: boolean;
+}
+
+/** `$0.004 (sub)`, to three places as Pi's footer shows cost; none for a run whose models have no price. */
+export function costText(
+  cost: number,
+  pricing?: UsagePricing,
+): string | undefined {
+  if (pricing?.priced === false) return undefined;
+  return `$${cost.toFixed(3)}${pricing?.subscription ? " (sub)" : ""}`;
+}
+
+/** `↓ 15.2k tokens · $0.600 (sub)`: a run's output tokens and cost. */
 export function usageText(usage: {
   output_tokens: number;
   cost_usd: number;
+  pricing?: UsagePricing;
 }): string {
   const tokens =
     usage.output_tokens < 1000
       ? String(usage.output_tokens)
       : `${(usage.output_tokens / 1000).toFixed(1)}k`;
-  return `↓ ${tokens} tokens · $${usage.cost_usd.toFixed(2)}`;
+  const cost = costText(usage.cost_usd, usage.pricing);
+  return cost ? `↓ ${tokens} tokens · ${cost}` : `↓ ${tokens} tokens`;
 }
 
 export function envelopeFromRun(
@@ -74,6 +93,7 @@ export function envelopeFromRun(
           usage: {
             output_tokens: run.usage.output,
             cost_usd: run.usage.cost,
+            ...(run.pricing ? { pricing: run.pricing } : {}),
           },
         }
       : {}),

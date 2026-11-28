@@ -20,6 +20,35 @@ const run = (overrides: Partial<AgentRunSummary> = {}): AgentRunSummary => ({
 });
 
 describe("runProgress", () => {
+  it("marks a subscription's cost and leaves out a cost with no price", () => {
+    const run = {
+      agent_run_id: "agent-run-1",
+      invocation_name: "reader",
+      agent_name: "reader",
+      label: "reader",
+      prompt: "p",
+      status: "completed" as const,
+      started_at: 0,
+      completed_at: 57_000,
+      last_activity_at: 57_000,
+      usage: {
+        input_tokens: 20_000,
+        output_tokens: 2_500,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        cost_usd: 0.0033,
+      },
+    };
+    const priced = { subscription: true, priced: true };
+    expect(
+      runProgress({ ...run, usage: { ...run.usage, pricing: priced } }),
+    ).toBe("↓ 2.5k tokens · $0.003 (sub) · 00:57");
+    const unpriced = { subscription: true, priced: false };
+    expect(
+      runProgress({ ...run, usage: { ...run.usage, pricing: unpriced } }),
+    ).toBe("↓ 2.5k tokens · 00:57");
+  });
+
   it("shows a running run's time, output tokens, cost and current tool", () => {
     const line = runProgress(
       run({
@@ -34,7 +63,7 @@ describe("runProgress", () => {
       }),
       40_000,
     );
-    expect(line).toBe("↓ 2.3k tokens · $0.09 · 00:40 · edit");
+    expect(line).toBe("↓ 2.3k tokens · $0.090 · 00:40 · edit");
   });
 
   it("shows only the time before the first model call ends", () => {
@@ -57,7 +86,7 @@ describe("runProgress", () => {
       }),
       999_000,
     );
-    expect(line).toBe("↓ 15.2k tokens · $0.60 · 02:07");
+    expect(line).toBe("↓ 15.2k tokens · $0.600 · 02:07");
   });
 });
 
@@ -129,7 +158,7 @@ describe("waiting on a run", () => {
       await vi.advanceTimersByTimeAsync(2_100);
       expect(updates.length).toBeGreaterThanOrEqual(3);
       expect(updates.at(-1)).toBe(
-        "Waiting for run agent-run-6 (proposer: preview-attempt-1) [running · ↓ 2.1k tokens · $0.31 · 00:02 · bash]",
+        "Waiting for run agent-run-6 (proposer: preview-attempt-1) [running · ↓ 2.1k tokens · $0.310 · 00:02 · bash]",
       );
       running = false;
       finish();
