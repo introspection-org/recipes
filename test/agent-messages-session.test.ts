@@ -84,7 +84,7 @@ describe("send_message in a real child session", () => {
     handles.push(handle);
 
     expect(handle.session.systemPrompt).toContain(
-      "You are run counter-a (agent-run-2); send_message's `to` names root or another run.",
+      "Your name is counter-a (run agent-run-2). Sign messages with your name; send_message's `to` is root or another run's name.",
     );
   });
 });

@@ -708,19 +708,22 @@ export function createRecipesExtension(
   // The session's agents by name, for `send_message`. Root takes a message in
   // its current wait, or as a steer or follow-up, starting a turn when idle.
   const messages = new AgentMessageBus();
-  const rootInbox = new AgentInbox(async (message) => {
-    extensionApi?.sendMessage(
-      {
-        customType: AGENT_RUN_MESSAGE_TYPE,
-        content: renderAgentMessage(message),
-        display: true,
-        details: message,
-      },
-      // An idle root only stores a message without triggerTurn; streaming, it
-      // takes the message as `deliver` says.
-      { triggerTurn: true, deliverAs: message.deliver },
-    );
-  });
+  const rootInbox = new AgentInbox(
+    async (message) => {
+      extensionApi?.sendMessage(
+        {
+          customType: AGENT_RUN_MESSAGE_TYPE,
+          content: renderAgentMessage(message),
+          display: true,
+          details: message,
+        },
+        // An idle root only stores a message without triggerTurn; streaming, it
+        // takes the message as `deliver` says.
+        { triggerTurn: true, deliverAs: message.deliver },
+      );
+    },
+    () => !(sessionCtx?.isIdle?.() ?? true),
+  );
   messages.register({
     id: ROOT_AGENT,
     name: ROOT_AGENT,
@@ -1951,6 +1954,8 @@ export function createRecipesExtension(
     pi.on("agent_end", (_event, ctx) => {
       sessionCtx = ctx;
       completions.poke();
+      // Follow-ups held while root was busy, in send order.
+      void rootInbox.flush();
     });
 
     // Rendered from the session's entries for now; these should become

@@ -10,7 +10,7 @@ import {
   type ChildCompletionEnvelope,
 } from "./child/agent-completions.js";
 import {
-  renderAgentMessage,
+  renderAgentMessages,
   type AgentInbox,
   type ReportedUsage,
 } from "./child/messages.js";
@@ -435,8 +435,8 @@ export function createAgentTool(
           return result(
             current,
             [
-              `Message from ${first.received.from} (${first.received.fromId}) while you waited:`,
-              first.received.text,
+              "Messages while you waited, in the order they were sent:",
+              renderAgentMessages(first.received),
               "",
               `${runLine(current)} is still running; wait again to keep waiting.`,
             ].join("\n"),
@@ -457,14 +457,19 @@ export function createAgentTool(
       signal?.removeEventListener("abort", stopListening);
       listening.abort();
     }
+    // Follow-ups held during the wait come with its end, in send order.
+    const held = opts.inbox?.take() ?? [];
+    const messages = held.length
+      ? `\n\nMessages while you waited, in the order they were sent:\n${renderAgentMessages(held)}`
+      : "";
     if (!terminal(run)) {
       return result(
         run,
-        `Stopped waiting: ${runLine(run)} keeps working; its result reaches you when it finishes.`,
+        `Stopped waiting: ${runLine(run)} keeps working; its result reaches you when it finishes.${messages}`,
       );
     }
     acknowledge(run);
-    return result(run, statusBlock(run));
+    return result(run, `${statusBlock(run)}${messages}`);
   }
 }
 
@@ -538,6 +543,12 @@ export function createDelegatedRuns(inbox?: AgentInbox): DelegatedRuns {
           const input: string = next;
           next = null;
           if ((await send(input)) === false || stopped) return;
+          // Follow-ups held while the turn ran come before waiting on its runs.
+          const held = inbox?.take() ?? [];
+          if (held.length > 0) {
+            next = renderAgentMessages(held);
+            continue;
+          }
           let running = own().filter((run) => run.status === "running");
           while (running.length > 0) {
             const listening = new AbortController();
@@ -555,7 +566,7 @@ export function createDelegatedRuns(inbox?: AgentInbox): DelegatedRuns {
             listening.abort();
             if (stopped) return;
             if (received) {
-              next = renderAgentMessage(received);
+              next = renderAgentMessages(received);
               break;
             }
             running = own().filter((run) => run.status === "running");
@@ -567,8 +578,14 @@ export function createDelegatedRuns(inbox?: AgentInbox): DelegatedRuns {
               !seen.has(completion(run)),
           );
           for (const run of unseen) seen.add(completion(run));
-          if (unseen.length > 0)
-            next = renderCompletionNotice(unseen.map(completionEnvelope));
+          const lateHeld = inbox?.take() ?? [];
+          const parts = [
+            ...(unseen.length > 0
+              ? [renderCompletionNotice(unseen.map(completionEnvelope))]
+              : []),
+            ...(lateHeld.length > 0 ? [renderAgentMessages(lateHeld)] : []),
+          ];
+          if (parts.length > 0) next = parts.join("\n\n");
         }
         settled = true;
       } finally {

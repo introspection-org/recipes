@@ -69,38 +69,73 @@ export function renderAgentMessage(message: AgentRunMessage): string {
   ].join("\n");
 }
 
+/** Several messages, in the order they were sent. */
+export function renderAgentMessages(
+  messages: readonly AgentRunMessage[],
+): string {
+  return messages.map(renderAgentMessage).join("\n\n");
+}
+
 /**
- * One agent's incoming messages. A wait in progress takes the next one;
- * with none waiting, it is steered into the agent's session.
+ * One agent's incoming messages, kept in send order. A message to an agent in
+ * a wait ends it with every held message before it. With none waiting, a steer
+ * goes to the agent's session now; a follow-up to a busy agent is held until
+ * its next wait ends or its turn does, so it cannot land after a message sent
+ * later.
  */
 export class AgentInbox {
-  private readonly waiters: Array<(message: AgentRunMessage) => void> = [];
-  private readonly steer: (message: AgentRunMessage) => Promise<void>;
+  private readonly held: AgentRunMessage[] = [];
+  private readonly waiters: Array<(messages: AgentRunMessage[]) => void> = [];
+  private readonly send: (message: AgentRunMessage) => Promise<void>;
+  private readonly busy: () => boolean;
 
-  constructor(steer: (message: AgentRunMessage) => Promise<void>) {
-    this.steer = steer;
+  /**
+   * `send` hands one message to the agent's session; `busy` says whether it is
+   * mid-turn, where a follow-up handed over now would land late.
+   */
+  constructor(
+    send: (message: AgentRunMessage) => Promise<void>,
+    busy: () => boolean = () => true,
+  ) {
+    this.send = send;
+    this.busy = busy;
   }
 
-  /** Hand the message to the oldest wait in progress, else steer the agent. */
+  /** Give the oldest wait every held message and this one, else send or hold it. */
   async deliver(message: AgentRunMessage): Promise<void> {
     const waiter = this.waiters.shift();
     if (waiter) {
-      waiter(message);
+      waiter([...this.take(), message]);
       return;
     }
-    await this.steer(message);
+    if (message.deliver === "followUp" && this.busy()) {
+      this.held.push(message);
+      return;
+    }
+    await this.send(message);
+  }
+
+  /** The held messages, in send order, removed from the inbox. */
+  take(): AgentRunMessage[] {
+    return this.held.splice(0);
+  }
+
+  /** Send the held messages to the agent's session, at the end of its turn. */
+  async flush(): Promise<void> {
+    for (const message of this.take()) await this.send(message);
   }
 
   /**
-   * The next message delivered while this is pending, or `undefined` once
-   * `signal` aborts. Stop listening by aborting it.
+   * The messages delivered while this is pending, held ones first, or
+   * `undefined` once `signal` aborts. Held follow-ups alone don't end it: the
+   * wait they ride on is the agent's current work. Stop listening by aborting.
    */
-  next(signal: AbortSignal): Promise<AgentRunMessage | undefined> {
+  next(signal: AbortSignal): Promise<AgentRunMessage[] | undefined> {
     if (signal.aborted) return Promise.resolve(undefined);
     return new Promise((resolve) => {
-      const take = (message: AgentRunMessage) => {
+      const take = (messages: AgentRunMessage[]) => {
         signal.removeEventListener("abort", stop);
-        resolve(message);
+        resolve(messages);
       };
       const stop = () => {
         const index = this.waiters.indexOf(take);
@@ -160,8 +195,7 @@ export class AgentMessageBus {
   /** The line a run's system prompt carries so it knows how it is addressed. */
   introduce(id: string): string {
     const name = this.byId.get(id)?.name;
-    const who = name ? `${name} (${id})` : id;
-    return `You are run ${who}; send_message's \`to\` names ${ROOT_AGENT} or another run.`;
+    return `Your name is ${name ?? id}${name ? ` (run ${id})` : ""}. Sign messages with your name; send_message's \`to\` is ${ROOT_AGENT} or another run's name.`;
   }
 
   /** The name a sender signs a message with: its name, else its id. */

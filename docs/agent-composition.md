@@ -226,12 +226,14 @@ the running total of work the sender ran elsewhere, such as cloud trials; the
 widget shows it as `reported ↑… ↓… $…` beside the run's own usage, and each
 status replaces the last total. `usage` with another `deliver` is an error.
 Labels are unique within a session while their run is open, so `start` refuses
-a label already in use, and each subagent's system prompt names it: "You are
-run <label> (<id>)". A message reaches a recipient that is waiting at once: an `agent` wait in progress returns it, whichever run it
+a label already in use, and each subagent's system prompt names it: "Your
+name is <label> (run <id>)". A message reaches a recipient that is waiting at once: an `agent` wait in progress returns it, whichever run it
 waits on, and says the awaited run is still running; a child waiting for its
-runs between turns takes it as its next turn. Otherwise it reaches the
-recipient as a steer or a follow-up, and starts a turn when root is idle. A
-run that has finished takes no messages. The parent replies with the `agent`
+runs between turns takes it as its next turn. Otherwise a steer reaches the
+recipient now, and a follow-up to a busy recipient is held until its next wait
+ends or its turn does, so messages arrive in the order they were sent; a
+message to an idle root starts a turn. A wait returns every held message, in
+send order. A run that has finished takes no messages. The parent replies with the `agent`
 tool's `message`. Messaging works in the Pi extension's sessions; a host that
 embeds a root session through `createAgentSession` runs its subagents
 without it.

@@ -16,12 +16,12 @@ import {
   type MockExtensionAPI,
 } from "./helpers/mock-extension.js";
 
-function extensionContext(cwd: string) {
+function extensionContext(cwd: string, idle: { now: boolean }) {
   return {
     cwd,
     hasUI: true,
     ui: { notify: vi.fn(), setWidget: vi.fn() },
-    isIdle: () => true,
+    isIdle: () => idle.now,
     modelRegistry: {
       authStorage: {},
       find: vi.fn((provider: string, id: string) => ({ provider, id })),
@@ -108,7 +108,8 @@ async function session(root: string) {
   const pi = createMockExtensionAPI();
   pi.flagValues.set("recipe", writeRecipe(root));
   pi.flagValues.set("agent", "main");
-  const ctx = extensionContext(projectDir);
+  const idle = { now: true };
+  const ctx = extensionContext(projectDir, idle);
   createRecipesExtension({
     createChildAgentRunner: pool.createChildAgentRunner as any,
   })(pi);
@@ -116,7 +117,7 @@ async function session(root: string) {
     { type: "session_start", reason: "startup" } as any,
     ctx,
   );
-  return { pi, ctx, pool };
+  return { pi, ctx, pool, idle };
 }
 
 function agentTool(pi: MockExtensionAPI) {
@@ -171,7 +172,7 @@ describe("send_message", () => {
       expect(sent.isError).toBeUndefined();
 
       const result = await waiting;
-      expect(text(result)).toContain("Message from b");
+      expect(text(result)).toContain('from="b"');
       expect(text(result)).toContain("night 1 scored 0 on a guard");
       expect(text(result)).toContain(`run ${idA}`);
       expect(text(result)).toContain("is still running");
@@ -263,7 +264,8 @@ describe("send_message", () => {
       expect(toRoot[0]!.options).toEqual(
         expect.objectContaining({ triggerTurn: true, deliverAs: "followUp" }),
       );
-      expect(pool.runs[0]!.followUps).toHaveLength(1);
+      // A busy run holds a follow-up for its next wait or turn end.
+      expect(pool.runs[0]!.followUps).toHaveLength(0);
       expect(pool.runs[0]!.steers).toHaveLength(0);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -394,6 +396,58 @@ describe("send_message", () => {
       );
       expect(refused.isError).toBe(true);
       expect(text(refused)).toContain('usage goes with deliver "status" only');
+      expect(
+        pi.sentMessages.filter(
+          (m) => m.message?.customType === "agent_run_message",
+        ),
+      ).toHaveLength(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("holds a follow-up for a busy root and returns it with a later steer, in send order", async () => {
+    const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));
+    try {
+      const { pi, ctx, pool, idle } = await session(root);
+      const a = await start(pi, ctx, "a");
+      await start(pi, ctx, "b");
+      const idA = a?.details?.agent?.agent_run_id as string;
+      // Root's turn is running: the follow-up must not go to Pi now.
+      idle.now = false;
+      await pi.emitExtensionEvent({ type: "agent_start" } as any, ctx);
+      await sendFrom(pool, 1).execute(
+        "follow",
+        { to: "root", message: "count 2", deliver: "followUp" },
+        undefined,
+        undefined,
+        ctx,
+      );
+      expect(
+        pi.sentMessages.filter(
+          (m) => m.message?.customType === "agent_run_message",
+        ),
+      ).toHaveLength(0);
+
+      const waiting = agentTool(pi).execute(
+        "wait-a",
+        { action: "wait", id: idA },
+        undefined,
+        undefined,
+        ctx,
+      );
+      await sendFrom(pool, 1).execute(
+        "steer",
+        { to: "root", message: "count 3" },
+        undefined,
+        undefined,
+        ctx,
+      );
+      const result = text(await waiting);
+
+      expect(result).toContain("in the order they were sent");
+      expect(result.indexOf("count 2")).toBeGreaterThan(-1);
+      expect(result.indexOf("count 2")).toBeLessThan(result.indexOf("count 3"));
       expect(
         pi.sentMessages.filter(
           (m) => m.message?.customType === "agent_run_message",
