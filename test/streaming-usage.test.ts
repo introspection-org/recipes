@@ -67,6 +67,34 @@ describe("a child message's usage while it streams", () => {
     expect(live.cost).toBeCloseTo(0.07 + 0.05 + 1000 * 0.00005);
   });
 
+  it("takes usage a provider reports after the start", () => {
+    const state: StreamingState = {};
+    applyStreamingEvent(state, {
+      type: "message_start",
+      message: { role: "assistant", usage: { input: 0, output: 0 } },
+    });
+    applyStreamingEvent(state, {
+      type: "message_update",
+      message: {
+        role: "assistant",
+        usage: {
+          input: 10,
+          output: 0,
+          cacheRead: 1000,
+          cacheWrite: 0,
+          cost: { total: 0.05 },
+        },
+      },
+      assistantMessageEvent: { type: "text_delta", delta: "x".repeat(400) },
+    });
+    expect(liveUsage(undefined, [state])).toMatchObject({
+      input: 10,
+      output: 100,
+      cacheRead: 1000,
+      cost: 0.05,
+    });
+  });
+
   it("ignores another role's messages", () => {
     const state: StreamingState = {};
     applyStreamingEvent(state, {

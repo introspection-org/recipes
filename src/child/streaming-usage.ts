@@ -69,6 +69,15 @@ export function applyStreamingEvent(
     return true;
   }
   if (record?.type === "message_update") {
+    // Some providers report input and cache usage only after the message starts.
+    const usage = asRecord(message.usage);
+    if (state.streaming && usage) {
+      state.streaming.input = number(usage.input);
+      state.streaming.output = number(usage.output);
+      state.streaming.cacheRead = number(usage.cacheRead);
+      state.streaming.cacheWrite = number(usage.cacheWrite);
+      state.streaming.cost = number(asRecord(usage.cost)?.total);
+    }
     const delta = asRecord(record.assistantMessageEvent);
     if (
       state.streaming &&
