@@ -34,7 +34,29 @@ export interface ChildCompletionEnvelope {
   error?: string;
   duration_ms?: number;
   /** Output tokens and cost in USD across the run's model calls. */
-  usage?: { output_tokens: number; cost_usd: number; pricing?: UsagePricing };
+  usage?: {
+    input_tokens?: number;
+    output_tokens: number;
+    cost_usd: number;
+    pricing?: UsagePricing;
+  };
+}
+
+/** `2.3k` for 2300 tokens, the count as it is under a thousand. */
+function compactTokens(count: number): string {
+  if (count < 1000) return String(count);
+  if (count < 10_000) return `${(count / 1000).toFixed(1)}k`;
+  if (count < 1_000_000) return `${Math.round(count / 1000)}k`;
+  if (count < 10_000_000) return `${(count / 1_000_000).toFixed(1)}M`;
+  return `${Math.round(count / 1_000_000)}M`;
+}
+
+/** `↑212 ↓53k`, input and output tokens as Pi's footer writes them, each left out at 0. */
+export function tokenText(input: number, output: number): string {
+  return [
+    ...(input > 0 ? [`↑${compactTokens(input)}`] : []),
+    ...(output > 0 ? [`↓${compactTokens(output)}`] : []),
+  ].join(" ");
 }
 
 /** How a run's model calls are paid for. */
@@ -54,18 +76,16 @@ export function costText(
   return `$${cost.toFixed(3)}${pricing?.subscription ? " (sub)" : ""}`;
 }
 
-/** `↓ 15.2k tokens · $0.600 (sub)`: a run's output tokens and cost. */
+/** `↑212 ↓53k · $0.600 (sub)`: a run's tokens and cost, as Pi's footer writes them. */
 export function usageText(usage: {
+  input_tokens?: number;
   output_tokens: number;
   cost_usd: number;
   pricing?: UsagePricing;
 }): string {
-  const tokens =
-    usage.output_tokens < 1000
-      ? String(usage.output_tokens)
-      : `${(usage.output_tokens / 1000).toFixed(1)}k`;
+  const tokens = tokenText(usage.input_tokens ?? 0, usage.output_tokens);
   const cost = costText(usage.cost_usd, usage.pricing);
-  return cost ? `↓ ${tokens} tokens · ${cost}` : `↓ ${tokens} tokens`;
+  return cost ? `${tokens} · ${cost}` : tokens;
 }
 
 export function envelopeFromRun(
@@ -91,6 +111,7 @@ export function envelopeFromRun(
     ...(run.usage
       ? {
           usage: {
+            input_tokens: run.usage.input,
             output_tokens: run.usage.output,
             cost_usd: run.usage.cost,
             ...(run.pricing ? { pricing: run.pricing } : {}),

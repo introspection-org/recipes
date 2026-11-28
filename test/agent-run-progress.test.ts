@@ -42,11 +42,11 @@ describe("runProgress", () => {
     const priced = { subscription: true, priced: true };
     expect(
       runProgress({ ...run, usage: { ...run.usage, pricing: priced } }),
-    ).toBe("↓ 2.5k tokens · $0.003 (sub) · 00:57");
+    ).toBe("↑20k ↓2.5k · $0.003 (sub) · 00:57");
     const unpriced = { subscription: true, priced: false };
     expect(
       runProgress({ ...run, usage: { ...run.usage, pricing: unpriced } }),
-    ).toBe("↓ 2.5k tokens · 00:57");
+    ).toBe("↑20k ↓2.5k · 00:57");
   });
 
   it("shows a running run's time, output tokens, cost and current tool", () => {
@@ -63,7 +63,7 @@ describe("runProgress", () => {
       }),
       40_000,
     );
-    expect(line).toBe("↓ 2.3k tokens · $0.090 · 00:40 · edit");
+    expect(line).toBe("↑12 ↓2.3k · $0.090 · 00:40 · edit");
   });
 
   it("shows only the time before the first model call ends", () => {
@@ -86,7 +86,7 @@ describe("runProgress", () => {
       }),
       999_000,
     );
-    expect(line).toBe("↓ 15.2k tokens · $0.600 · 02:07");
+    expect(line).toBe("↓15k · $0.600 · 02:07");
   });
 });
 
@@ -158,7 +158,7 @@ describe("waiting on a run", () => {
       await vi.advanceTimersByTimeAsync(2_100);
       expect(updates.length).toBeGreaterThanOrEqual(3);
       expect(updates.at(-1)).toBe(
-        "Waiting for run agent-run-6 (proposer: preview-attempt-1) [running · ↓ 2.1k tokens · $0.310 · 00:02 · bash]",
+        "Waiting for run agent-run-6 (proposer: preview-attempt-1) [running · ↑1 ↓2.1k · $0.310 · 00:02 · bash]",
       );
       running = false;
       finish();

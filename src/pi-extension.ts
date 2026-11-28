@@ -46,6 +46,7 @@ import {
   costText,
   envelopeFromRun,
   renderCompletionNotice,
+  tokenText,
   usageText,
   type ChildCompletionEnvelope,
   type UsagePricing,
@@ -54,7 +55,6 @@ import {
   AGENT_RUN_EVENT_ENTRY_TYPE,
   type AgentRunEvent,
   type AgentRunEventObserver,
-  compactTokens,
   notifyAgentRunEvent,
   persistsAgentRunEvent,
   runProgress,
@@ -809,6 +809,7 @@ export function createRecipesExtension(
     const usages = runs.map((run) =>
       liveUsage(run.usage, run.streaming.values()),
     );
+    const input = usages.reduce((sum, usage) => sum + (usage?.input ?? 0), 0);
     const output = usages.reduce((sum, usage) => sum + (usage?.output ?? 0), 0);
     const cost = usages.reduce((sum, usage) => sum + (usage?.cost ?? 0), 0);
     const pricing = runs.reduce<UsagePricing | undefined>(
@@ -819,7 +820,7 @@ export function createRecipesExtension(
     return [
       `${runs.length} agent${runs.length === 1 ? "" : "s"}`,
       ...(output > 0
-        ? [`↓ ${compactTokens(output)}`, ...(costPart ? [costPart] : [])]
+        ? [tokenText(input, output), ...(costPart ? [costPart] : [])]
         : []),
     ].join(" · ");
   };

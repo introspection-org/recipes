@@ -6,6 +6,7 @@ import {
 import { Type, type Static } from "typebox";
 import {
   costText,
+  tokenText,
   OUTPUT_PREVIEW_CHARS,
   renderCompletionNotice,
   type ChildCompletionEnvelope,
@@ -52,10 +53,6 @@ export interface AgentRunSummary {
   usage?: AgentRunUsage;
 }
 
-/** `2.3k` for 2300 tokens, the count as it is under a thousand. */
-export function compactTokens(count: number): string {
-  return count < 1000 ? String(count) : `${(count / 1000).toFixed(1)}k`;
-}
 
 const ACTIVITY_CHARS = 40;
 
@@ -93,7 +90,7 @@ export function toolActivity(name: string, args: unknown): string {
 export function runProgress(run: AgentRunSummary, now = Date.now()): string {
   const parts: string[] = [];
   if (run.usage) {
-    parts.push(`↓ ${compactTokens(run.usage.output_tokens)} tokens`);
+    parts.push(tokenText(run.usage.input_tokens, run.usage.output_tokens));
     const cost = costText(run.usage.cost_usd, run.usage.pricing);
     if (cost) parts.push(cost);
   }
