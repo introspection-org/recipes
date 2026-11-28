@@ -28,8 +28,8 @@ import type { RecipeClockOptions } from "./clock.js";
 import type { MemoryContextOverride, MemoryContextSource } from "./memory.js";
 import type { ResolvedRecipe } from "./recipe/resolve.js";
 
-/** Default in-process child concurrency. */
-const DEFAULT_SUBAGENT_CONCURRENCY = 4;
+/** How many subagent runs of one session run at once, unless the host sets another limit. */
+export const DEFAULT_SUBAGENT_CONCURRENCY = 4;
 
 export interface InProcessRunControllerOptions {
   recipe: ResolvedRecipe;

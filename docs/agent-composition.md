@@ -213,6 +213,8 @@ Skill and subagent selection controls prompt exposure and active capability,
 not filesystem isolation. All agents run in the same Recipe package and current
 workspace. Use sandboxing and external authorization for security boundaries.
 
+A session runs at most 4 subagent runs at once; later starts are recorded and wait, shown as `queued`, until a run ends. The Pi extension takes another limit as `subagentConcurrency`, and an embedded host as `inProcessRunController.concurrency`. A queued run can be waited on, read or closed; closing it takes it out of the queue, and a message to it answers that it has not started yet.
+
 Every subagent also gets `send_message`, to tell another agent of the same
 session something before it finishes, as Claude Code's teammates use
 `SendMessage`. It takes `to`, `message` and an optional `deliver`: `to` is

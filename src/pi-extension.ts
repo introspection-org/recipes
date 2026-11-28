@@ -10,6 +10,7 @@ import {
 } from "./recipe-session-entry.js";
 import { loadMemoryIndex } from "./memory.js";
 import { registerMemoryContext } from "./memory-context.js";
+import { DEFAULT_SUBAGENT_CONCURRENCY } from "./run-controller.js";
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, resolve } from "node:path";
@@ -171,6 +172,8 @@ export interface RecipesExtensionOptions {
   onAgentRunEvent?: AgentRunEventObserver;
   /** The clock behind the date in the prompt and the `today` tool. Default: the host's. */
   clock?: RecipeClockOptions;
+  /** Subagent runs at once; later starts queue until a run ends. Default 4. */
+  subagentConcurrency?: number;
 }
 
 interface AgentCallParams {
@@ -235,6 +238,8 @@ interface ChildRun extends ChildRunSnapshot {
   unregisterMessages(): void;
   /** Its latest `send_message` status note. */
   statusNote?: AgentStatusNote;
+  /** Waiting for a slot under the session's subagent limit. */
+  queued?: boolean;
 }
 
 interface RecipeLaunchState {
@@ -542,7 +547,7 @@ function addMessageUsage(run: ChildRunSnapshot, event: unknown): boolean {
 }
 
 function controllerSummary(
-  run: ChildRunSnapshot & { statusNote?: AgentStatusNote },
+  run: ChildRunSnapshot & { statusNote?: AgentStatusNote; queued?: boolean },
   status: AgentRunSummary["status"] = run.status,
 ): AgentRunSummary {
   const startedAt = Date.parse(run.startedAt);
@@ -554,6 +559,7 @@ function controllerSummary(
     agent_run_id: run.id,
     invocation_name: run.agent,
     agent_name: run.agent,
+    ...(run.queued ? { queued: true } : {}),
     label: run.label ?? run.agent,
     prompt: run.prompt,
     status,
@@ -705,6 +711,40 @@ export function createRecipesExtension(
   let lastLaunchErrorKey: string | null = null;
   let childRunIndex = 0;
   const childRuns = new Map<string, ChildRun>();
+  const subagentConcurrency = Math.max(
+    1,
+    opts.subagentConcurrency ?? DEFAULT_SUBAGENT_CONCURRENCY,
+  );
+  let activeChildren = 0;
+  const waitingChildren: Array<{
+    run: ChildRun;
+    resolve(held: boolean): void;
+  }> = [];
+  /** A slot for `run`, at once or once a running run ends; false when it left the queue without one. */
+  const takeChildSlot = (run: ChildRun): Promise<boolean> => {
+    if (activeChildren < subagentConcurrency) {
+      activeChildren += 1;
+      return Promise.resolve(true);
+    }
+    run.queued = true;
+    return new Promise((resolve) => waitingChildren.push({ run, resolve }));
+  };
+  const freeChildSlot = () => {
+    const next = waitingChildren.shift();
+    if (!next) {
+      activeChildren -= 1;
+      return;
+    }
+    next.run.queued = false;
+    next.resolve(true);
+  };
+  const leaveChildQueue = (run: ChildRun) => {
+    const index = waitingChildren.findIndex((waiting) => waiting.run === run);
+    if (index < 0) return;
+    const [waiting] = waitingChildren.splice(index, 1);
+    run.queued = false;
+    waiting!.resolve(false);
+  };
   // The session's agents by name, for `send_message`. Root takes a message in
   // its current wait, or as a steer or follow-up, starting a turn when idle.
   const messages = new AgentMessageBus();
@@ -748,7 +788,9 @@ export function createRecipesExtension(
   // Re-reports the step when the running count moves; set once the footer is registered.
   let refreshAgentStep: (() => void) | undefined;
   const runningAgents = () =>
-    [...childRuns.values()].filter((run) => run.status === "running").length;
+    [...childRuns.values()].filter(
+      (run) => run.status === "running" && !run.queued,
+    ).length;
   const renderAgentsWidget = () => {
     refreshAgentStep?.();
     const ctx = localAgentContext;
@@ -902,6 +944,9 @@ export function createRecipesExtension(
       }
       const run = childRuns.get(id);
       if (!run) throw new Error(`Unknown agent run: ${id}`);
+      if (run.queued) {
+        throw new Error(`"${run.label ?? run.id}" has not started yet.`);
+      }
       if (run.status === "running") {
         await run.runner.steer(message);
         return controllerSummary(run);
@@ -927,9 +972,11 @@ export function createRecipesExtension(
       const run = childRuns.get(id);
       if (!run) throw new Error(`Unknown agent run: ${id}`);
       if (run.status === "running") {
+        const queued = run.queued;
         run.status = "interrupted";
         run.completedAt = run.completedAt ?? new Date().toISOString();
-        await run.runner.cancel();
+        if (queued) leaveChildQueue(run);
+        else await run.runner.cancel();
         if (state) void persistRun(state.cwd, run);
       }
       return controllerSummary(run);
@@ -943,8 +990,10 @@ export function createRecipesExtension(
       const run = childRuns.get(id);
       if (!run) throw new Error(`Unknown agent run: ${id}`);
       if (run.status === "running") {
+        const queued = run.queued;
         run.status = "interrupted";
-        await run.runner.cancel();
+        if (queued) leaveChildQueue(run);
+        else await run.runner.cancel();
         await run.promise;
       }
       await run.runner.shutdown();
@@ -1850,7 +1899,12 @@ export function createRecipesExtension(
     cwd: string,
   ): Promise<ChildRun> {
     return (async () => {
+      let held = false;
       try {
+        held = await takeChildSlot(run);
+        // Closed or interrupted while it waited for a slot.
+        if (!held || run.status !== "running") return run;
+        run.notifyUpdate();
         await run.runner.start();
         const result = await run.runner.prompt(prompt);
         const finalOutput = promptResultText(result);
@@ -1865,6 +1919,7 @@ export function createRecipesExtension(
           run.error = err instanceof Error ? err.message : String(err);
         }
       } finally {
+        if (held) freeChildSlot();
         run.completedAt = new Date().toISOString();
         // Queue the parent wake-up BEFORE persisting. The deliverer reads the
         // in-memory queue (not disk), so enqueuing first makes a persisted

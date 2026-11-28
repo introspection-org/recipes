@@ -43,6 +43,8 @@ export interface AgentRunSummary {
   label: string;
   prompt: string;
   status: AgentRunStatus;
+  /** A running run still waiting for a slot under the session's subagent limit. */
+  queued?: boolean;
   started_at: number;
   completed_at?: number;
   last_activity_at: number;
@@ -69,6 +71,7 @@ export function compactTokens(count: number): string {
  * own status note if it sent one, else the tool it is in.
  */
 export function runProgress(run: AgentRunSummary, now = Date.now()): string {
+  if (run.queued) return "queued";
   const parts: string[] = [];
   if (run.usage) {
     parts.push(`↓ ${compactTokens(run.usage.output_tokens)} tokens`);
