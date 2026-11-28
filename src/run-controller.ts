@@ -12,6 +12,7 @@ import { promptResultError, promptResultText } from "./child/agent.js";
 import {
   AgentInbox,
   renderAgentMessage,
+  renderAgentMessages,
   type AgentMessageBus,
 } from "./child/messages.js";
 import {
@@ -230,7 +231,13 @@ export function createInProcessRunController(
       }
       // Resolves once the child's own runs have settled and it has had the
       // turn(s) that process their results; interactions auto-resolve.
-      await run.handle.run(prompt);
+      // Messages sent before the session was up come with its first prompt.
+      const early = run.inbox?.started() ?? [];
+      await run.handle.run(
+        early.length > 0
+          ? `${prompt}\n\n${renderAgentMessages(early)}`
+          : prompt,
+      );
       if (run.summary.status !== "running") return;
       const result = {
         messages: [...run.handle.session.messages],
@@ -290,13 +297,13 @@ export function createInProcessRunController(
       runs.set(id, run);
       if (opts.messages) {
         const inbox = new AgentInbox(async (message) => {
-          if (!run.handle)
-            throw new Error(`"${run.summary.label}" has not started yet.`);
           const text = renderAgentMessage(message);
           if (message.deliver === "followUp")
-            await run.handle.session.followUp(text);
-          else await run.handle.session.steer(text);
+            await run.handle!.session.followUp(text);
+          else await run.handle!.session.steer(text);
         });
+        // Held until its session is up, then given to it with its first prompt.
+        inbox.holdUntilStarted();
         run.inbox = inbox;
         run.unregister = opts.messages.register({
           id,

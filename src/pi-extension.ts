@@ -56,6 +56,7 @@ import {
   AgentInbox,
   AgentMessageBus,
   renderAgentMessage,
+  renderAgentMessages,
   ROOT_AGENT,
   type AgentRunMessage,
   type AgentStatusNote,
@@ -242,6 +243,8 @@ interface ChildRun extends ChildRunSnapshot {
   statusNote?: AgentStatusNote;
   /** Waiting for a slot under the session's subagent limit. */
   queued?: boolean;
+  /** Its messages, held until its session starts. */
+  inbox: AgentInbox;
 }
 
 interface RecipeLaunchState {
@@ -949,7 +952,14 @@ export function createRecipesExtension(
       const run = childRuns.get(id);
       if (!run) throw new Error(`Unknown agent run: ${id}`);
       if (run.queued) {
-        throw new Error(`"${run.label ?? run.id}" has not started yet.`);
+        // Held, and given to it with its first prompt.
+        await run.inbox.deliver({
+          from: ROOT_AGENT,
+          fromId: ROOT_AGENT,
+          text: message,
+          deliver: "steer",
+        });
+        return controllerSummary(run);
       }
       if (run.status === "running") {
         await run.runner.steer(message);
@@ -1795,6 +1805,7 @@ export function createRecipesExtension(
       if (message.deliver === "followUp") await run!.runner.followUp(text);
       else await run!.runner.steer(text);
     });
+    inbox.holdUntilStarted();
     // `notifyUpdate` reads it and can run before the run record exists.
     // eslint-disable-next-line prefer-const
     let run: ChildRun | undefined;
@@ -1875,6 +1886,7 @@ export function createRecipesExtension(
       runner,
       promise: Promise.resolve(undefined as never),
       notifyUpdate,
+      inbox,
       unregisterMessages: messages.register({
         id,
         ...(label !== undefined ? { name: label } : {}),
@@ -1910,7 +1922,13 @@ export function createRecipesExtension(
         if (!held || run.status !== "running") return run;
         run.notifyUpdate();
         await run.runner.start();
-        const result = await run.runner.prompt(prompt);
+        // Messages sent before the session was up come with its first prompt.
+        const early = run.inbox.started();
+        const result = await run.runner.prompt(
+          early.length > 0
+            ? `${prompt}\n\n${renderAgentMessages(early)}`
+            : prompt,
+        );
         const finalOutput = promptResultText(result);
         // The streamed buffer spans every turn the child took (a nested
         // child also takes a turn per batch of its own results), so the
@@ -1980,7 +1998,7 @@ export function createRecipesExtension(
         clearTimeout(deliveryRetryTimer);
         deliveryRetryTimer = null;
       }
-      if (!completions.hasPending()) return;
+      if (!completions.hasPending() && !rootInbox.hasHeld()) return;
       // The retry timer can outlive this extension instance across a reload,
       // where pi API calls throw as stale. Never crash the timer callback;
       // the reload rebuilds run state and drops the batch with it.
@@ -1993,6 +2011,8 @@ export function createRecipesExtension(
           deliveryRetryTimer.unref?.();
           return;
         }
+        // Follow-ups held while root was busy, in send order, go the same idle-gated way.
+        void rootInbox.flush();
         const batch = completions.consumeBatch();
         if (batch.length === 0) return;
         pi.sendMessage(
@@ -2014,9 +2034,8 @@ export function createRecipesExtension(
 
     pi.on("agent_end", (_event, ctx) => {
       sessionCtx = ctx;
-      completions.poke();
-      // Follow-ups held while root was busy, in send order.
-      void rootInbox.flush();
+      if (rootInbox.hasHeld()) deliverCompletions();
+      else completions.poke();
     });
 
     // Rendered from the session's entries for now; these should become

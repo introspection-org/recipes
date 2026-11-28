@@ -88,6 +88,7 @@ export class AgentInbox {
   private readonly waiters: Array<(messages: AgentRunMessage[]) => void> = [];
   private readonly send: (message: AgentRunMessage) => Promise<void>;
   private readonly busy: () => boolean;
+  private starting = false;
 
   /**
    * `send` hands one message to the agent's session; `busy` says whether it is
@@ -101,8 +102,23 @@ export class AgentInbox {
     this.busy = busy;
   }
 
+  /** Hold every message until `started`: the agent's session is not there yet to take one. */
+  holdUntilStarted(): void {
+    this.starting = true;
+  }
+
+  /** The agent's session is up: the messages held until now, in send order, for its first prompt. */
+  started(): AgentRunMessage[] {
+    this.starting = false;
+    return this.take();
+  }
+
   /** Give the oldest wait every held message and this one, else send or hold it. */
   async deliver(message: AgentRunMessage): Promise<void> {
+    if (this.starting) {
+      this.held.push(message);
+      return;
+    }
     const waiter = this.waiters.shift();
     if (waiter) {
       waiter([...this.take(), message]);
@@ -112,7 +128,23 @@ export class AgentInbox {
       this.held.push(message);
       return;
     }
+    // Older held follow-ups go first, as this one is delivered, so none lands after it.
+    for (const held of this.take())
+      await this.send({ ...held, deliver: message.deliver });
     await this.send(message);
+  }
+
+  /**
+   * Put back messages a wait took but did not report, because what it waited on
+   * settled first: they are held again, ahead of anything held since.
+   */
+  restore(messages: readonly AgentRunMessage[]): void {
+    this.held.unshift(...messages);
+  }
+
+  /** Whether messages are held for the end of the agent's turn. */
+  hasHeld(): boolean {
+    return this.held.length > 0;
   }
 
   /** The held messages, in send order, removed from the inbox. */
@@ -161,6 +193,9 @@ export interface AgentMessageRecipient {
   setStatus?(note: AgentStatusNote): void;
 }
 
+// The form of a run id, which a label may not take.
+const RUN_ID = /^agent-run-\d+$/;
+
 /** Every agent of a session that can be messaged, by id and by name. */
 export class AgentMessageBus {
   private readonly byId = new Map<string, AgentMessageRecipient>();
@@ -176,6 +211,21 @@ export class AgentMessageBus {
     if (recipient.name !== undefined && this.byName.has(recipient.name)) {
       throw new Error(
         `An agent named "${recipient.name}" is already running in this session; pick another label.`,
+      );
+    }
+    // A name resolves before an id, so neither may stand for the other's run.
+    if (
+      recipient.name !== undefined &&
+      recipient.name !== recipient.id &&
+      (RUN_ID.test(recipient.name) || this.byId.has(recipient.name))
+    ) {
+      throw new Error(
+        `"${recipient.name}" reads as a run id; pick a label that does not.`,
+      );
+    }
+    if (this.byName.has(recipient.id)) {
+      throw new Error(
+        `A run is labelled "${recipient.id}", which is this run's id; pick another label for it.`,
       );
     }
     this.byId.set(recipient.id, recipient);

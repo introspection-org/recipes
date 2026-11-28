@@ -77,10 +77,13 @@ function writeRecipe(root: string) {
 /** One runner per run, each finishing when the test says. */
 function runners() {
   const started: number[] = [];
+  const prompts: string[] = [];
+  const options: any[] = [];
   const finishers: Array<() => void> = [];
   let created = 0;
-  const createChildAgentRunner = vi.fn(() => {
+  const createChildAgentRunner = vi.fn((opts: any) => {
     const index = created++;
+    options[index] = opts;
     let finish!: () => void;
     const done = new Promise<string>((resolve) => {
       finish = () => resolve(`run ${index} done`);
@@ -90,7 +93,8 @@ function runners() {
       async start() {
         started.push(index);
       },
-      async prompt() {
+      async prompt(text: string) {
+        prompts[index] = text;
         return await done;
       },
       async steer() {},
@@ -103,6 +107,8 @@ function runners() {
   return {
     createChildAgentRunner,
     started,
+    prompts,
+    options,
     finish: (i: number) => finishers[i]!(),
   };
 }
@@ -185,6 +191,41 @@ describe("subagent concurrency", () => {
         true,
       );
       for (const i of [1, 2, 3, 4, 5]) fleet.finish(i);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("holds a message for a queued run and gives it the message with its first prompt", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pi-recipe-concurrency-"));
+    try {
+      const fleet = runners();
+      const { pi, ctx } = await startSession(
+        fleet.createChildAgentRunner,
+        root,
+        1,
+      );
+      await startRuns(pi, ctx, 2);
+      const { bus, id } = fleet.options[0].messages;
+      await bus.send(id, "row-1", "start with the hard part");
+      await pi.tools.get("agent")!.execute(
+        "m",
+        {
+          action: "message",
+          id: fleet.options[1].messages.id,
+          message: "and log it",
+        },
+        undefined,
+        undefined,
+        ctx,
+      );
+      expect(fleet.started).toEqual([0]);
+      fleet.finish(0);
+      await settle();
+      expect(fleet.started).toEqual([0, 1]);
+      expect(fleet.prompts[1]).toContain("start with the hard part");
+      expect(fleet.prompts[1]).toContain("and log it");
+      fleet.finish(1);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

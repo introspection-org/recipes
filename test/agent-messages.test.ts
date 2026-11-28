@@ -458,6 +458,63 @@ describe("send_message", () => {
     }
   });
 
+  it("holds a follow-up past agent_end until root is idle, then starts a turn with it", async () => {
+    const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));
+    try {
+      const { pi, ctx, pool, idle } = await session(root);
+      await start(pi, ctx, "a");
+      idle.now = false;
+      await sendFrom(pool, 0).execute(
+        "send",
+        { to: "root", message: "can wait", deliver: "followUp" },
+        undefined,
+        undefined,
+        ctx,
+      );
+      const delivered = () =>
+        pi.sentMessages.filter(
+          (m) => m.message?.customType === "agent_run_message",
+        );
+      // Pi is still tearing the turn down when agent_end fires.
+      await pi.emitExtensionEvent({ type: "agent_end" } as any, ctx);
+      expect(delivered()).toHaveLength(0);
+      idle.now = true;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      expect(delivered()).toHaveLength(1);
+      expect(delivered()[0]!.options).toMatchObject({ triggerTurn: true });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("sends a busy root's held follow-ups ahead of a newer steer, in send order", async () => {
+    const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));
+    try {
+      const { pi, ctx, pool, idle } = await session(root);
+      await start(pi, ctx, "a");
+      idle.now = false;
+      const send = (message: string, deliver: "steer" | "followUp") =>
+        sendFrom(pool, 0).execute(
+          "send",
+          { to: "root", message, deliver },
+          undefined,
+          undefined,
+          ctx,
+        );
+      await send("first", "followUp");
+      await send("second", "steer");
+      const delivered = pi.sentMessages
+        .filter((m) => m.message?.customType === "agent_run_message")
+        .map((m) => [m.message.details.text, m.options.deliverAs]);
+      expect(delivered).toEqual([
+        ["first", "steer"],
+        ["second", "steer"],
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("names the valid recipients for an unknown one or the sender itself", async () => {
     const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));
     try {
@@ -501,6 +558,23 @@ describe("send_message", () => {
       expect(again?.isError).toBe(true);
       expect(text(again)).toContain('An agent named "a" is already running');
       expect(pool.runs).toHaveLength(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a label that reads as a run id, so a name never stands for another run", async () => {
+    const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));
+    try {
+      const { pi, ctx } = await session(root);
+      const first = await start(pi, ctx, "a");
+      const id = first?.details?.agent?.agent_run_id as string;
+
+      const shadow = await start(pi, ctx, id);
+      expect(shadow?.isError).toBe(true);
+      expect(text(shadow)).toContain("reads as a run id");
+      const future = await start(pi, ctx, "agent-run-99");
+      expect(future?.isError).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

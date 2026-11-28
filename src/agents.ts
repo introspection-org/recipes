@@ -487,6 +487,7 @@ export function createAgentTool(
       }),
     );
     const message = opts.inbox?.next(listening.signal);
+    let reported = false;
     try {
       const first = await Promise.race([
         batches.settled(id).then((batch) => ({ batch })),
@@ -494,6 +495,7 @@ export function createAgentTool(
         ...(message ? [message.then((received) => ({ received }))] : []),
       ]);
       if ("received" in first && first.received) {
+        reported = true;
         const batch = batches.summary(id);
         return batchResult(
           batch,
@@ -515,6 +517,8 @@ export function createAgentTool(
     } finally {
       signal?.removeEventListener("abort", stopListening);
       listening.abort();
+      const late = reported ? undefined : await message;
+      if (late?.length) opts.inbox!.restore(late);
     }
   }
 
@@ -545,6 +549,7 @@ export function createAgentTool(
     // A listener added to an aborted signal never fires.
     if (signal?.aborted) listening.abort();
     const message = opts.inbox?.next(listening.signal);
+    let reported = false;
     let run: AgentRunSummary;
     try {
       const settled = controller
@@ -561,6 +566,7 @@ export function createAgentTool(
         const current =
           controller.get(id) ?? (typeof target === "string" ? null : target);
         if (current) {
+          reported = true;
           return result(
             current,
             [
@@ -585,6 +591,9 @@ export function createAgentTool(
       clearInterval(progress);
       signal?.removeEventListener("abort", stopListening);
       listening.abort();
+      // A message that arrived as the run settled was taken by the losing branch.
+      const late = reported ? undefined : await message;
+      if (late?.length) opts.inbox!.restore(late);
     }
     // Follow-ups held during the wait come with its end, in send order.
     const held = opts.inbox?.take() ?? [];
@@ -688,11 +697,17 @@ export function createDelegatedRuns(inbox?: AgentInbox): DelegatedRuns {
                   .catch(() => undefined),
               ),
             ).then(() => undefined);
+            const message = inbox?.next(listening.signal);
             const received = await Promise.race([
               settled,
-              ...(inbox ? [inbox.next(listening.signal)] : []),
+              ...(message ? [message] : []),
             ]);
             listening.abort();
+            // A message that arrived as the runs settled was taken by the losing branch.
+            if (!received) {
+              const late = await message;
+              if (late?.length) inbox!.restore(late);
+            }
             if (stopped) return;
             if (received) {
               next = renderAgentMessages(received);
