@@ -102,6 +102,23 @@ describe("a batch whose rows keep failing fast", () => {
     expect(ended.details.batch.outcome).toMatchObject({ failed: 4 });
   });
 
+  it("times a row from when it gets its session slot, not from when it was queued for one", async () => {
+    const session = await piSession(async (opts, prompt) => {
+      await failFast(opts, prompt);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    // Rows 4-11 wait 100 ms for one of four slots, past fast_failure_seconds, then fail at once.
+    const ended = await session.agent({
+      action: "batch",
+      name: "explorer",
+      input: rows([...Array(4).fill("ok"), ...Array(8).fill("fail")]),
+      concurrency: 12,
+      fast_failure_seconds: 0.05,
+      wait: true,
+    });
+    expect(ended.details.batch.paused).toBe("GET /v1/runtimes 500");
+  });
+
   it("resumes when started again: succeeded rows are skipped and the queue continues", async () => {
     const session = await piSession(failFast);
     const input = rows(["ok", "ok", "fail", "fail", "fail", "ok", "ok"]);

@@ -236,7 +236,11 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
               admit() {
                 if (anyBlocked() || summary.paused !== undefined)
                   return changed();
-                if (label) admitted.add(label);
+                if (label) {
+                  admitted.add(label);
+                  // A failure is fast or slow from here, not from the time it waited for a slot.
+                  startedAt.set(label, Date.now());
+                }
                 return true;
               },
               onUpdate(update) {
