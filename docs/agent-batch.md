@@ -69,6 +69,39 @@ agent on its own. `status` with the batch id reads its counts at any time.
 
 `close` with `stop: true` also steers each running row to end what it started and reply with what it has so far, then closes the rows still running after `grace_seconds` (default 60). A row that replies is recorded `succeeded`; one closed is recorded `canceled`, so a resume runs it again. Rows that never started stay unstarted.
 
+## Pausing on fast failures
+
+A batch whose rows keep failing fast, as when a service every row needs is
+down, pauses rather than burning its queue: after `pause_after_failures` rows
+in a row (default 3) each fail within `fast_failure_seconds` of starting
+(default 60), it starts no new row. The rows running finish, the rest stay
+queued, and the batch ends `paused` with the last row's error, which `status`
+and a `wait` show:
+
+```text
+batch batch-3f2a91c07b4e (eval-runner) [24 rows · paused: GET /v1/runtimes 500 · 2 succeeded · 3 failed · 0 already done · 19 not started] results: ...
+```
+
+A success resets the count, and a row that fails after longer does not
+count. `pause_after_failures: 0` never pauses. To resume, fix the cause and
+start the same batch again (below).
+
+## Rows that report their outcome
+
+A row counts as succeeded when its run completes, whatever its reply says. A
+subagent whose work can fail without its run failing, such as an eval runner
+whose trials never ran, reports that with `send_message` and `deliver:
+"failed"` before it finishes: its row is recorded `errored` with that reason,
+counts toward the pause, and a resume runs it again. Rows that report nothing
+are recorded as before.
+
+A row that cannot carry on and wants its parent to decide sends `deliver:
+"blocked"` with the reason: it waits for a reply, the batch starts no new row
+while any row is blocked, and a `wait` on the batch returns at once with the
+row's message; `status` shows `row <custom_id> blocked: <reason>`. `message`
+with the batch id sends its text to every blocked row as the reply it waits
+for; `message` with a row's run id answers that row alone, and `close` ends it.
+
 ## Resuming
 
 Results go to `.pi/agents/batches/<batch id>/` in the workspace unless
@@ -87,6 +120,7 @@ the batch how it is going:
   batch, which returns the message and says the batch is still running.
 - `followUp`, for a milestone that can wait until the agent finishes its
   current work.
+- `failed` and `blocked`, for the row's own outcome (above).
 
 ## Concurrency
 

@@ -70,6 +70,8 @@ export interface BatchRunDeps {
   onProgress?: (progress: BatchProgress) => Promise<void>;
   /** The folder a line's run works in, folded into its fingerprint. */
   lineFolder?: (customId: string) => string | undefined;
+  /** Awaited before each line's session starts: a host holds new lines here. */
+  beforeLine?: () => Promise<void>;
   /** Called with each line's result once it is recorded, in the order lines finish. */
   onResult?: (result: BatchResultLine) => Promise<void> | void;
   /**
@@ -480,6 +482,12 @@ export async function runBatchWith(
     let previous: { settled: Settled; attempt: number } | null = null;
     for (let attempt = 1; ; attempt += 1) {
       const release = await limiter.acquire();
+      try {
+        await deps.beforeLine?.();
+      } catch (error) {
+        release();
+        throw error;
+      }
       // Capacity can free up after the run stopped: a line that never started
       // stays unstarted for the next run; one that ran keeps its last attempt.
       if (stopped()) {

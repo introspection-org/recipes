@@ -57,6 +57,10 @@ export interface AgentRunSummary {
   completed_at?: number;
   last_activity_at: number;
   current_tool?: string;
+  /** Why it cannot carry on, while it waits for a reply (`send_message` blocked). */
+  blocked?: string;
+  /** Why its work failed, as it reported (`send_message` failed): a batch records the row failed. */
+  reported_failure?: string;
   /** The run's latest `send_message` status note. */
   status_text?: string;
   /** When the latest status note arrived, in epoch ms. */
@@ -131,6 +135,7 @@ export function agentLine(run: AgentRunSummary): string {
  * after it, else the command or tool it is in.
  */
 function latestActivity(run: AgentRunSummary): string | undefined {
+  if (run.blocked !== undefined) return `blocked: ${run.blocked}`;
   const activity = run.current_activity ?? run.current_tool;
   const status = run.status_text?.trim() && statusLine(run.status_text);
   if (status && (!activity || (run.status_at ?? 0) >= (run.activity_at ?? 0)))
@@ -156,6 +161,9 @@ export function runProgress(run: AgentRunSummary, now = Date.now()): string {
 export function runTotals(run: AgentRunSummary): string {
   return [
     run.status,
+    ...(run.reported_failure !== undefined
+      ? [`reported failed: ${run.reported_failure}`]
+      : []),
     ...(run.completed_at !== undefined
       ? [elapsed(run.completed_at - run.started_at)]
       : []),
@@ -257,7 +265,7 @@ function runLine(run: AgentRunSummary): string {
   const cwd = run.cwd ? ` in ${run.cwd}` : "";
   const state = terminal(run)
     ? runTotals(run)
-    : `${run.status}${run.usage ? ` · ${runProgress(run)}` : ""}`;
+    : `${run.status}${run.usage || run.blocked !== undefined ? ` · ${runProgress(run)}` : ""}`;
   return `run ${run.agent_run_id} (${run.agent_name}: ${run.label})${cwd} [${state}]`;
 }
 
@@ -340,17 +348,31 @@ function batchLine(batch: AgentBatchSummary): string {
   return `batch ${batch.batch_id} (${batch.agent}) [${[`${batch.rows} rows`, ...batchState(batch), ...batchUsage(batch)].join(" · ")}] results: ${batch.results_path}`;
 }
 
+/** What a paused batch's line ends with: how to resume it. */
+function resumeHint(batch: AgentBatchSummary): string {
+  return batch.paused === undefined
+    ? ""
+    : "\nIts rows kept failing fast, so it started no more: fix the cause, then start the same batch again to resume it.";
+}
+
 function batchState(batch: AgentBatchSummary): string[] {
-  return batch.error
-    ? [`failed: ${batch.error}`]
-    : batch.outcome
-      ? [
-          `${batch.outcome.completed} succeeded · ${batch.outcome.failed} failed · ${batch.outcome.already_completed} already done${batch.outcome.not_started ? ` · ${batch.outcome.not_started} not started` : ""}`,
-        ]
-      : [
-          ...(batch.done ? [`${batch.done} done`] : []),
-          `${batch.running} running · ${batch.queued} queued`,
-        ];
+  if (batch.error) return [`failed: ${batch.error}`];
+  const paused = [
+    ...(batch.paused === undefined ? [] : [`paused: ${batch.paused}`]),
+    ...(batch.blocked ?? []).map(
+      (row) => `row ${row.custom_id} blocked: ${row.reason}`,
+    ),
+  ];
+  return batch.outcome
+    ? [
+        ...paused,
+        `${batch.outcome.completed} succeeded · ${batch.outcome.failed} failed · ${batch.outcome.already_completed} already done${batch.outcome.not_started ? ` · ${batch.outcome.not_started} not started` : ""}`,
+      ]
+    : [
+        ...paused,
+        ...(batch.done ? [`${batch.done} done`] : []),
+        `${batch.running} running · ${batch.queued} queued`,
+      ];
 }
 
 /**
@@ -498,6 +520,12 @@ export function createAgentTool(
               : {}),
             ...(params.directory ? { directory: params.directory } : {}),
             ...(params.cwd ? { cwd: params.cwd } : {}),
+            ...(params.pause_after_failures !== undefined
+              ? { pause_after_failures: params.pause_after_failures }
+              : {}),
+            ...(params.fast_failure_seconds !== undefined
+              ? { fast_failure_seconds: params.fast_failure_seconds }
+              : {}),
           });
           if (params.wait) return await waitForBatch(batch.batch_id, signal);
           return batchResult(batch, `Started ${batchLine(batch)}`);
@@ -505,6 +533,24 @@ export function createAgentTool(
         if (params.id && opts.batches?.has(params.id)) {
           if (params.action === "wait") {
             return await waitForBatch(params.id, signal);
+          }
+          if (params.action === "message") {
+            if (!params.message)
+              return errorResult("message requires message", controller);
+            const reached = await opts.batches.messageBlocked(
+              params.id,
+              params.message,
+            );
+            const batch = opts.batches.summary(params.id);
+            if (reached.length === 0)
+              return errorResult(
+                `No row of ${batchLine(batch)} is blocked; message a row by its run id.`,
+                controller,
+              );
+            return batchResult(
+              batch,
+              `Sent to the blocked rows ${reached.join(", ")} of ${batchLine(batch)}`,
+            );
           }
           if (params.action === "close" && params.stop) {
             const batch = await opts.batches.stopNow(
@@ -521,7 +567,7 @@ export function createAgentTool(
             );
           }
           const batch = opts.batches.summary(params.id);
-          return batchResult(batch, batchLine(batch));
+          return batchResult(batch, `${batchLine(batch)}${resumeHint(batch)}`);
         }
 
         if (params.action === "status" && !params.id) {
@@ -659,7 +705,7 @@ export function createAgentTool(
     if (end.value)
       return batchResult(
         end.value,
-        `${batchLine(end.value)}${heldMessages(end.held)}`,
+        `${batchLine(end.value)}${resumeHint(end.value)}${heldMessages(end.held)}`,
       );
     const batch = batches.summary(id);
     return batchResult(

@@ -243,6 +243,15 @@ agent and ignores `to`. A status may carry `usage` (`input`, `output`, `cost`),
 the running total of work the sender ran elsewhere, such as cloud trials,
 which every line that shows the run's usage counts into it (dropping `(sub)`
 once it has a cost); each status replaces the last total. `usage` with another `deliver` is an error.
+Two more kinds report the sender's own state. `blocked` is for a run that
+cannot carry on, such as when a service it needs keeps failing: `message`
+says why, it goes to `to` as a steer (`blocked: <reason>`), so a wait on the
+run, or on a batch holding it, returns at once, and the run's line shows
+`blocked: <reason>` while the call waits for a reply and returns it. The
+parent resumes it with the `agent` tool's `message`, or closes it. `failed` is
+for work that did not succeed though the run can still end its turn normally,
+such as an eval that ran no trials: the run reports `reported failed:
+<reason>` once it settles, a batch records its row failed, and `to` is ignored.
 Labels are unique within a session while their run is open, so `start` refuses
 a label already in use, and each subagent's system prompt names it: "Your
 name is <label> (run <id>)". A message reaches a recipient that is waiting at once: an `agent` wait in progress returns it, whichever run it

@@ -370,6 +370,12 @@ export function createInProcessRunController(
               status_at: Date.now(),
               ...(note.usage ? { reported_usage: note.usage } : {}),
             }),
+          setBlocked: (reason) => {
+            const { blocked: _, ...rest } = run.summary;
+            run.summary = rest;
+            touch(run, reason === undefined ? {} : { blocked: reason });
+          },
+          setFailed: (reason) => touch(run, { reported_failure: reason }),
         });
       }
       // Added only once registered: a refused label leaves no run behind.

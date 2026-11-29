@@ -486,6 +486,10 @@ export interface AgentMessageRecipient {
   accepting(): boolean;
   /** Show the note on this agent's line, in place of the tool it is in. Root has none. */
   setStatus?(note: AgentStatusNote): void;
+  /** Mark this agent blocked for `reason`, or no longer blocked with none. Root has none. */
+  setBlocked?(reason: string | undefined): void;
+  /** Record that this agent's work failed, for `reason`, however its turn ends. Root has none. */
+  setFailed?(reason: string): void;
 }
 
 // The form of a run id, which a label may not take.
@@ -548,9 +552,51 @@ export class AgentMessageBus {
     return this.byId.get(id)?.name ?? id;
   }
 
+  /** Record that the agent `id`'s work failed; it reaches no other agent. */
+  setFailed(id: string, reason: string): void {
+    const recipient = this.byId.get(id);
+    if (!recipient?.setFailed)
+      throw new Error("Only a run started by another agent can report failed.");
+    recipient.setFailed(reason);
+  }
+
   /** Set the agent `id`'s own status note; it reaches no other agent. */
   setStatus(id: string, note: AgentStatusNote): void {
     this.byId.get(id)?.setStatus?.(note);
+  }
+
+  /**
+   * The agent `fromId` cannot proceed: it tells `to` why, is marked blocked, and
+   * waits on its own inbox, as an `agent` wait does, until a message comes for
+   * it or `signal` aborts. Returns what came, in send order.
+   */
+  async block(
+    fromId: string,
+    to: string,
+    reason: string,
+    signal?: AbortSignal,
+  ): Promise<AgentRunMessage[]> {
+    const sender = this.byId.get(fromId);
+    if (!sender) throw new Error(`No agent "${fromId}"`);
+    // Waiting before telling `to`, so a reply that comes at once is this wait's.
+    const wait = sender.inbox.waitStarted(signal);
+    sender.setBlocked?.(reason);
+    try {
+      try {
+        await this.send(
+          fromId,
+          to,
+          `blocked: ${reason}\nIt waits for your reply: message it to carry on, or close it.`,
+        );
+      } catch (error) {
+        await wait.end({ keep: true });
+        throw error;
+      }
+      await wait.arrived;
+      return await wait.end();
+    } finally {
+      sender.setBlocked?.(undefined);
+    }
   }
 
   /** Send `text` from the agent `fromId` to `to`, a name or a run id. */
@@ -602,9 +648,40 @@ export function createSendMessageTool(
       "Your final answer still reaches them when you finish; don't repeat it here.",
     ].join(" "),
     parameters: SEND_MESSAGE_ARGUMENTS as unknown as TSchema,
-    async execute(_callId, rawParams) {
+    async execute(_callId, rawParams, signal) {
       const params = rawParams as SendMessageArguments;
       try {
+        if (params.deliver === "blocked") {
+          const replies = await bus.block(
+            senderId,
+            params.to,
+            params.message,
+            signal,
+          );
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: replies.length
+                  ? `Replies while you were blocked:\n${renderAgentMessages(replies)}`
+                  : "Stopped waiting for a reply.",
+              },
+            ],
+            details: { to: params.to },
+          };
+        }
+        if (params.deliver === "failed") {
+          bus.setFailed(senderId, params.message);
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: "Recorded: your run reports failed. Finish with your reply as usual.",
+              },
+            ],
+            details: { to: params.to },
+          };
+        }
         if (params.deliver === "status") {
           bus.setStatus(senderId, {
             text: params.message,

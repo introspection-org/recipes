@@ -81,10 +81,10 @@ import {
   runProgress,
   runTotals,
   waitedTotals,
-  toolActivity,
   expandHint,
 } from "./agents.js";
 import { runCwd } from "./agent-tool/run-cwd.js";
+import { controllerSummary } from "./child/run-summary.js";
 import {
   applyStreamingEvent,
   liveUsage,
@@ -266,6 +266,10 @@ interface ChildRun extends ChildRunSnapshot {
   statusNote?: AgentStatusNote & { at?: number };
   /** Waiting for a slot under the session's subagent limit. */
   queued?: boolean;
+  /** Why it cannot carry on, while it waits for a reply (`send_message` blocked). */
+  blocked?: string;
+  /** Why its work failed, as it reported (`send_message` failed). */
+  reportedFailure?: string;
   /** Its messages, held until its session starts. */
   inbox: AgentInbox;
   /** A batch's row, whose completion is reported in the batch's results instead. */
@@ -597,77 +601,6 @@ function streamFor(run: ChildRun, streamId: string, event: unknown): boolean {
     run.streaming.set(streamId, state);
   }
   return applyStreamingEvent(state, event);
-}
-
-function controllerSummary(
-  run: ChildRunSnapshot &
-    Partial<Pick<ChildRun, "streaming">> & {
-      statusNote?: AgentStatusNote & { at?: number };
-      queued?: boolean;
-    },
-  status: AgentRunSummary["status"] = run.status,
-): AgentRunSummary {
-  const streaming = run.streaming;
-  const startedAt = Date.parse(run.startedAt);
-  const completedAt = run.completedAt ? Date.parse(run.completedAt) : undefined;
-  const running = [...run.toolCalls]
-    .reverse()
-    .find((call) => call.status === "running");
-  // The last call stays on the line while the model thinks, so it doesn't flash between tools.
-  const latest = running ?? run.toolCalls.at(-1);
-  const currentActivity = latest && toolActivity(latest.name, latest.args);
-  const usage = liveUsage(run.usage, streaming?.values() ?? []);
-  return {
-    agent_run_id: run.id,
-    invocation_name: run.agent,
-    agent_name: run.agent,
-    ...(run.queued ? { queued: true } : {}),
-    label: run.label ?? run.agent,
-    prompt: run.prompt,
-    status,
-    started_at: Number.isFinite(startedAt) ? startedAt : Date.now(),
-    ...(completedAt !== undefined && Number.isFinite(completedAt)
-      ? { completed_at: completedAt }
-      : {}),
-    last_activity_at:
-      completedAt !== undefined && Number.isFinite(completedAt)
-        ? completedAt
-        : Number.isFinite(startedAt)
-          ? startedAt
-          : Date.now(),
-    ...(running ? { current_tool: running.name } : {}),
-    ...(currentActivity ? { current_activity: currentActivity } : {}),
-    ...(latest && Number.isFinite(Date.parse(latest.startedAt))
-      ? { activity_at: Date.parse(latest.startedAt) }
-      : {}),
-    ...(run.statusNote ? { status_text: run.statusNote.text } : {}),
-    ...(run.statusNote?.at !== undefined
-      ? { status_at: run.statusNote.at }
-      : {}),
-    ...(run.statusNote?.usage ? { reported_usage: run.statusNote.usage } : {}),
-    nested_tools: run.toolCalls.map((call) => ({
-      toolName: call.name,
-      verb: call.name,
-      detail: call.output ?? call.error ?? "",
-      ...(asRecord(call.args) ? { toolInput: asRecord(call.args)! } : {}),
-    })),
-    output_preview: run.output,
-    output: run.output,
-    error: run.error,
-    ...(usage
-      ? {
-          usage: {
-            input_tokens: usage.input,
-            output_tokens: usage.output,
-            cache_read_tokens: usage.cacheRead,
-            cache_write_tokens: usage.cacheWrite,
-            cost_usd: usage.cost,
-            ...(run.pricing ? { pricing: run.pricing } : {}),
-          },
-        }
-      : {}),
-    ...(run.cwd ? { cwd: run.cwd } : {}),
-  };
 }
 
 function nameList(names: string[]): string {
@@ -1963,6 +1896,17 @@ export function createRecipesExtension(
             at: Date.now(),
             ...(usage ? { usage } : {}),
           };
+          current.notifyUpdate();
+        },
+        setBlocked(reason) {
+          const current = run as ChildRun;
+          if (reason === undefined) delete current.blocked;
+          else current.blocked = reason;
+          current.notifyUpdate();
+        },
+        setFailed(reason) {
+          const current = run as ChildRun;
+          current.reportedFailure = reason;
           current.notifyUpdate();
         },
       }),

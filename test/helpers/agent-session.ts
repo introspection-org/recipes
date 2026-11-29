@@ -41,21 +41,22 @@ export function writeAgentRecipe(root: string, extra: string[] = []): string {
 
 /**
  * A Pi session on that Recipe, started in `projectDir`, whose child runners
- * record where each run works and answer once `answer` resolves.
+ * record where each run works and answer once `answer`, given the runner's
+ * options and its prompt, resolves.
  */
 export async function agentPiSession(
   root: string,
   projectDir: string,
-  answer: () => Promise<unknown> = async () => {},
+  answer: (opts: any, prompt: string) => Promise<unknown> = async () => {},
 ) {
   const recipeDir = writeAgentRecipe(root);
   const workspaces: string[] = [];
-  const createChildAgentRunner = vi.fn((opts: { workspaceDir: string }) => {
+  const createChildAgentRunner = vi.fn((opts: any) => {
     workspaces.push(opts.workspaceDir);
     return {
       async start() {},
-      async prompt() {
-        await answer();
+      async prompt(prompt: string) {
+        await answer(opts, prompt);
         return "done";
       },
       async steer() {},
