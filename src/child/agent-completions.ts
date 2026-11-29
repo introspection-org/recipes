@@ -51,16 +51,11 @@ function compactTokens(count: number): string {
   return `${Math.round(count / 1_000_000)}M`;
 }
 
-/** `↑212 ↓53k R1.2M`, input, output and cache-read tokens as Pi's footer writes them, each left out at 0. */
-export function tokenText(
-  input: number,
-  output: number,
-  cacheRead = 0,
-): string {
+/** `↑212 ↓53k`, input and output tokens as Pi's footer writes them, each left out at 0. */
+export function tokenText(input: number, output: number): string {
   return [
     ...(input > 0 ? [`↑${compactTokens(input)}`] : []),
     ...(output > 0 ? [`↓${compactTokens(output)}`] : []),
-    ...(cacheRead > 0 ? [`R${compactTokens(cacheRead)}`] : []),
   ].join(" ");
 }
 

@@ -477,7 +477,7 @@ describe("subagent usage", () => {
           .join("\n");
       expect(render()).toMatch(
         new RegExp(
-          `run ${id} \\(explorer[^\\n]*\\[↑200 ↓2\\.3k R4\\.0k · \\$0\\.090 · \\d\\d:\\d\\d\\]`,
+          `run ${id} \\(explorer[^\\n]*\\[↑200 ↓2\\.3k · \\$0\\.090 · \\d\\d:\\d\\d\\]`,
         ),
       );
 
