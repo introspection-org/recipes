@@ -37,6 +37,20 @@ describe("runProgress", () => {
     expect(run.current_tool).toBe("bash");
   });
 
+  it("keeps a run's latest status note in view while it blocks in a command", () => {
+    const line = runProgress(
+      run({
+        status_text: "night 2/5 started: task 01a2",
+        current_tool: "bash",
+        current_activity: "seen=$(count); while kill -0 41 2>/dev/null…",
+      }),
+      5_000,
+    );
+    expect(line).toBe(
+      "00:05 · night 2/5 started: task 01a2 · seen=$(count); while kill -0 41 2>/dev/null…",
+    );
+  });
+
   it("marks a subscription's cost and leaves out a cost with no price", () => {
     const run = {
       agent_run_id: "agent-run-1",

@@ -103,7 +103,7 @@ export function toolActivity(name: string, args: unknown): string {
 /**
  * A run's progress in one line: `↓ 2.3k tokens · $0.09 · 00:40 · edit`, its
  * output tokens, cost, its time on the footer's clock and, while it runs, its
- * the command or tool it is in, else its latest status note.
+ * latest status note and the command or tool it is in.
  */
 const STATUS_LINE_CHARS = 60;
 
@@ -140,11 +140,12 @@ export function runProgress(run: AgentRunSummary, now = Date.now()): string {
     );
   }
   parts.push(elapsed((run.completed_at ?? now) - run.started_at));
-  const activity =
-    run.current_activity ??
-    run.current_tool ??
-    (run.status_text ? statusLine(run.status_text) : undefined);
-  if (run.status === "running" && activity) parts.push(activity);
+  if (run.status === "running") {
+    // A run that blocks in one long command still shows what it last reported.
+    if (run.status_text) parts.push(statusLine(run.status_text));
+    const activity = run.current_activity ?? run.current_tool;
+    if (activity) parts.push(activity);
+  }
   return parts.join(" · ");
 }
 
