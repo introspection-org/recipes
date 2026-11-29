@@ -146,7 +146,7 @@ export function parseInputLine(raw: string, label: string): unknown {
         : value,
     );
   } catch (error) {
-    throw new Error(`${label} is not JSON: ${String(error)}`);
+    throw new Error(`${label} is not JSON: ${String(error)}`, { cause: error });
   }
 }
 
@@ -170,7 +170,9 @@ export function validateInputLines(
     try {
       return buildInputLine(line, build);
     } catch (error) {
-      throw new Error(`${label(index)}: ${(error as Error).message}`);
+      throw new Error(`${label(index)}: ${(error as Error).message}`, {
+        cause: error,
+      });
     }
   });
 }

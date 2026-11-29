@@ -597,15 +597,18 @@ function gitVersion(
     if ((error as { code?: string }).code === "ENOBUFS") {
       throw new Error(
         `${target.relativePath} at ${ref} is over the ${maxBytes / 1024} KB the viewer reads.`,
+        { cause: error },
       );
     }
     if (git(target, ["rev-parse", "--git-dir"]) === undefined) {
       throw new Error(
         `${target.relativePath} isn't in a git repository, so it has no version at ${ref}.`,
+        { cause: error },
       );
     }
     throw new Error(
       `${target.relativePath} has no version at ${ref} in the working directory's git repository.`,
+      { cause: error },
     );
   }
   // The version at the ref gets the checks a working-tree file gets on disk.
