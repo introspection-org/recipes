@@ -124,7 +124,13 @@ export function runProgress(run: AgentRunSummary, now = Date.now()): string {
   if (run.queued) return "queued";
   const parts: string[] = [];
   if (run.usage) {
-    parts.push(tokenText(run.usage.input_tokens, run.usage.output_tokens));
+    parts.push(
+      tokenText(
+        run.usage.input_tokens,
+        run.usage.output_tokens,
+        run.usage.cache_read_tokens,
+      ),
+    );
     const cost = costText(run.usage.cost_usd, run.usage.pricing);
     if (cost) parts.push(cost);
   }
