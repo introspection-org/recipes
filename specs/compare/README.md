@@ -97,7 +97,27 @@ TLC also reports the depth of the whole state graph, which tells you whether a b
 
 ## Results
 
-RESULTS_PLACEHOLDER
+Measured on `ubuntu-latest` (4 cores) by the workflow. Wall time includes each tool's start-up
+(Node for Quint, the JVM for TLC and Apalache, .NET for P). Quint run and P sample 10,000 traces or
+schedules, with a step bound of 5 per message for Quint and 20 per message for P's scheduling steps;
+TLC explores everything.
+
+| Tool | Variant | Result | Time | Peak memory | Explored | Counterexample length |
+| --- | --- | --- | --- | --- | --- | --- |
+| quint run | today, 3 messages | pending: the Quint jobs are still running | | | | |
+| quint run | fixed, 2 / 3 / 4 / 6 / 8 | pending: the Quint jobs are still running | | | | |
+| quint verify | today, 3 messages | pending: the Quint jobs are still running | | | | |
+| quint verify | fixed, 2 / 3 / 4 / 6 / 8 | pending: the Quint jobs are still running | | | | |
+| TLC | today, 3 messages | violation | 2.1 s | 112 MB | 28 states, depth 8 | 8 states |
+| TLC | fixed, 2 / 3 / 4 / 6 / 8 | pass | 0.7 to 0.9 s each | 106 to 112 MB | 13 / 26 / 45 / 105 / 201 states, depth 5 / 6 / 7 / 9 / 11 | |
+| TLC on Quint's TLA+ | today, and fixed at 2 to 8 | same as TLC | 0.7 to 1.1 s each | 109 to 115 MB | the same counts and depths | 8 states |
+| p check | today, 3 messages | violation | 0.5 s | 70 MB | 3 schedules | 10 states |
+| p check | fixed, 2 / 3 / 4 / 6 / 8 | pass | 7.7 / 9.3 / 11.3 / 18.8 / 28.5 s | 152 to 157 MB | 10,000 schedules each | |
+
+TLC's whole state space is 201 states at 8 messages, so it finishes in its JVM start-up time at every
+size; P's time grows with the schedule count times the schedule length. P reports exploring only 1 or 2
+distinct "timelines" in 10,000 fixed schedules, its own measure of distinct interleavings, which says its
+random scheduler rarely varies the order of the two machines' events here.
 
 ## Traces and conformance with the TypeScript
 
@@ -123,12 +143,51 @@ additions: Apalache's own `Apalache.tla` and `Variants.tla` modules, extracted f
 config naming `q_init`, `q_step` and `q_inv`. On the small model it gives the same state counts and
 depths as the hand-written PlusCal, so the PlusCal here is a measuring fixture, not something to keep.
 
-FULL_PLACEHOLDER
+### The full runtime: does exhaustive checking find more than sampling?
+
+`full/` is #607's `pi.qnt`, `inbox.qnt` and `runtime.qnt` at 9d6da516 (two agents, four messages,
+invariant `safe`), unchanged.
+
+| Check | Result | Time | Peak memory | Explored |
+| --- | --- | --- | --- | --- |
+| `quint run`, 50,000 traces of 30 steps | pass | pending | | |
+| `quint verify` (Apalache), 8 / 12 / 16 steps | pending | | | |
+| TLC on `quint compile --target tlaplus` output, 4 workers | pass, exhaustive | 14.3 s | 4.3 GB | 4,218,053 states generated, 487,469 distinct, depth 23 |
+
+**No exhaustive run found a violation that `quint run`'s 50,000 sampled traces missed.** TLC checked
+every reachable state of the full runtime in 14 seconds, and the state graph is 23 steps deep, so
+`quint verify` at #607's 12 steps cannot cover it even when it finishes, while an earlier copy of the
+spec timed out in Apalache at 8 steps after 20 minutes (its TLC run: 134,881 states, depth 13, 4 s).
+
+Two things broke on the way, both in Quint's exhaustive path rather than its simulator:
+
+- Quint 0.35.0 cannot flatten an instance of a module that imports another qualified
+  (`import inbox as ix`): `quint verify` and `quint compile` stop with `QNT404 Name
+  'agents::runtime::ix::init' not found`, while `quint run` handles it. #607 has since switched to
+  unqualified imports, which flatten.
+- The TLA+ that `quint compile` writes extends Apalache's `Apalache` and `Variants` modules and names
+  its operators `q_init`, `q_step` and `q_inv`; TLC needs those two modules copied from Apalache's jar
+  and a three-line config. With them it works unchanged on both the small model and the full runtime.
 
 ## Install and CI cost
 
-COST_PLACEHOLDER
+| Tool | Setup on a fresh runner | Check, small model | Exhaustive on the full runtime |
+| --- | --- | --- | --- |
+| Quint run | Node, then `npx` fetches Quint (pending) | pending | sampled only: 50,000 traces in 17.7 s |
+| Quint verify | as above, plus Java 21 and a 9 to 13 s Apalache download and server start | pending | timed out at 8 steps (20 min) |
+| TLC | Java 21 and one 2.2 MB jar: under 1 s with the runner's cached JDK | 0.7 to 2 s | 14 s via Quint's export |
+| P | .NET 8 and `dotnet tool install P`: 8 to 12 s, then 7 s to compile | 0.5 to 28.5 s | not ported |
+
+TLC on Quint's export needs Quint, Apalache (to compile) and Java; the hand-written PlusCal needs only
+Java. Job minutes for each job are in the workflow run's summary.
 
 ## Recommendation
 
-RECOMMENDATION_PLACEHOLDER
+Keep Quint as the only spec people edit, and add TLC on `quint compile --target tlaplus` output as
+its exhaustive check in CI: it covered the full runtime's 487,469 states in 14 seconds, where Apalache
+did not finish 8 steps in 20 minutes, and it found nothing the 50,000 sampled traces had missed. Keep
+`quint run` for fast feedback, and its ITF traces for model-based tests against the TypeScript: ITF was
+the cheapest of the three formats to replay, and Quint was the only tool where checking a recorded
+TypeScript trace back against the spec needed no new spec file. P is not worth adopting: three times the
+code for the same model, sampling only, no way to check a recorded log, and a .NET toolchain. The
+hand-written PlusCal is a measuring fixture, not something to keep.
