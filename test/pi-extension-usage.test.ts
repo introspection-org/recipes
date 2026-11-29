@@ -117,6 +117,7 @@ describe("a child run's usage", () => {
           return "done";
         },
         async steer() {},
+        async followUp() {},
         async cancel() {},
         async shutdown() {},
       }));
