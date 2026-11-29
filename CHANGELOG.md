@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.65.0](https://github.com/introspection-org/recipes/compare/v0.64.0...v0.65.0) (2026-11-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* **mcp:** a session that binds an OAuth server or an httpFetch: "node-http1" server, and the mcp command run outside a session (no MCPORTER_CONFIG), now fail on pi-mcp instead of falling back to mcporter. They must set PI_RECIPES_MCP_CLIENT=mcporter, which is deprecated.
+* **python:** a Recipe whose Python project lives in a subfolder must move it to the root: move python/pyproject.toml and python/uv.lock to the Recipe root, then delete pi.runtime.python.project and pi.runtime.python.lockfile from package.json.
+
+### Features
+
+* **mcp:** mcporter runs only when PI_RECIPES_MCP_CLIENT=mcporter asks for it ([#622](https://github.com/introspection-org/recipes/issues/622)) ([8ee64e3](https://github.com/introspection-org/recipes/commit/8ee64e3fe477a819448cac100f298c03f60c5a49))
+* **python:** a Recipe's Python project is only its root pyproject.toml ([#577](https://github.com/introspection-org/recipes/issues/577)) ([e034399](https://github.com/introspection-org/recipes/commit/e034399a5a5f11bc54127c6b7d1b285a1e8f5e63))
+
+
+### Bug Fixes
+
+* **agents:** closing a subagent run ends the processes it started ([#604](https://github.com/introspection-org/recipes/issues/604)) ([d391fe2](https://github.com/introspection-org/recipes/commit/d391fe21687aa548fb951180a7417428a02bea99))
+* **agents:** one explicit inbox per agent, so no message is lost or reordered ([#607](https://github.com/introspection-org/recipes/issues/607)) ([0b4e86a](https://github.com/introspection-org/recipes/commit/0b4e86aa04711cc60f90b5446f4ece359eea5d64))
+* keep the caught error as cause, and copy Pi's readonly render lines ([#619](https://github.com/introspection-org/recipes/issues/619)) ([841dab2](https://github.com/introspection-org/recipes/commit/841dab2952ff9ceaf85c1cd0e0993facdbd16270))
+
 ## [0.64.0](https://github.com/introspection-org/recipes/compare/v0.63.1...v0.64.0) (2026-11-29)
 
 
