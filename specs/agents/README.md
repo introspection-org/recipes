@@ -11,7 +11,7 @@ as an environment Recipes does not change.
 - `runtime.qnt`: the composition over N agents. The run lifecycle, session slots, waits,
   completion delivery and batches plug in here.
 - `today/`: a model of the inbox as it was before this machine, which the counterexamples below
-  were found against. It is expected to fail, so CI does not run it.
+  were found against. It is expected to fail, and CI checks that it fails where the table below says.
 
 The `specs` workflow runs on a pull request that changes `specs/**` or the runtime it models
 (`src/child/**`, `src/agents.ts`, `src/batch/**`, `src/run-controller.ts`, `src/pi-extension.ts`):
@@ -24,10 +24,10 @@ The `specs` workflow runs on a pull request that changes `specs/**` or the runti
   if it runs out, the job says to shrink the constants or pass `-XX:MaxRAMPercentage=75`. Apalache's
   `quint verify`, which is bounded, did not finish 8 steps in 20 minutes there, and the state graph is
   23 deep, so it is not used.
+- The `today/` models are the negative examples: `quint run` must find each violation the table
+  below lists for them, and no other, or the step fails.
 
-Both also run on every push to main, with no path filter. The `today/` models, which fail by
-design, never run in CI.
-Started by hand, it takes `samples` and `run_steps` for `quint run` (`samples` defaults to 500,000,
+All three also run on every push to main, with no path filter. Started by hand, it takes `samples` and `run_steps` for `quint run` (`samples` defaults to 500,000,
 about 100 s on CI's runner) and `check` (`both`, `run` or `tlc`):
 
 ```sh
