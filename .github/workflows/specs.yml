@@ -39,8 +39,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  TLA_VERSION: v1.7.4
-  TLA_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+  TLA_VERSION: v1.8.0
+  TLA_SHA256: df7cef5d37bcca879817424c001696e07fd094d68a72690449af3045fd972469
   TRACES: ${{ github.event_name == 'workflow_dispatch' && inputs.traces || 50000 }}
   DEPTH: ${{ github.event_name == 'workflow_dispatch' && inputs.depth || 30 }}
   CHECK: ${{ github.event_name == 'workflow_dispatch' && inputs.check || 'all' }}
@@ -71,7 +71,7 @@ jobs:
         id: jar
         with:
           path: ~/.tla/tla2tools.jar
-          key: tla2tools-${{ env.TLA_VERSION }}
+          key: tla2tools-${{ env.TLA_VERSION }}-${{ env.TLA_SHA256 }}
       - name: Fetch tla2tools.jar
         if: steps.want.outputs.run && steps.jar.outputs.cache-hit != 'true'
         run: |

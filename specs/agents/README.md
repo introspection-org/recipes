@@ -25,7 +25,8 @@ TLA_JAR=tla2tools.jar specs/agents/check.sh controls
 
 The `specs` workflow runs on a pull request that changes `specs/**` or the runtime it models
 (`src/child/**`, `src/agents.ts`, `src/batch/**`, `src/run-controller.ts`, `src/pi-extension.ts`),
-and on every push to main. It pins `tla2tools.jar` v1.7.4 by SHA-256 and runs three groups in parallel:
+and on every push to main. It pins `tla2tools.jar` v1.8.0, a pre-release whose tag has been republished, by SHA-256, so a
+changed asset fails until it is reviewed; it runs three groups in parallel:
 
 - `exhaustive`: every reachable state of `Runtime.cfg`, two agents and four messages.
 - `simulate`: `-simulate` over 50,000 traces of up to 30 steps, the quick check.
