@@ -71,7 +71,10 @@ function writeRecipe(root: string) {
 
 /** Child runners that run until finished, recording their options and steers; `steer` can hold a steer open. */
 function runnerPool(
-  hooks: { steer?: (message: string) => Promise<void> } = {},
+  hooks: {
+    steer?: (message: string) => Promise<void>;
+    prompt?: (count: number) => Promise<void>;
+  } = {},
 ) {
   const runs: Array<{
     prompted: number;
@@ -91,6 +94,7 @@ function runnerPool(
       async start() {},
       async prompt() {
         entry.prompted += 1;
+        await hooks.prompt?.(entry.prompted);
         return await done;
       },
       async steer(message: string) {
@@ -584,6 +588,54 @@ describe("send_message", () => {
       await Promise.all([resume("again"), resume("and this")]);
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(pool.runs[0]!.prompted).toBe(2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("waits for a resumed run's new turn when the wait comes with the resume", async () => {
+    const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));
+    let release!: () => void;
+    const resumed = new Promise<void>((resolve) => (release = resolve));
+    try {
+      const { pi, ctx, pool } = await session(root, {
+        prompt: async (count) => {
+          if (count > 1) await resumed;
+        },
+      });
+      const a = (await start(pi, ctx, "a"))?.details?.agent?.agent_run_id;
+      pool.runs[0]!.finish("done");
+      const tool = agentTool(pi);
+      await tool.execute(
+        "wait",
+        { action: "wait", id: a },
+        undefined,
+        undefined,
+        ctx,
+      );
+      void tool.execute(
+        "message",
+        { action: "message", id: a, message: "again" },
+        undefined,
+        undefined,
+        ctx,
+      );
+      const waited = tool.execute(
+        "wait",
+        { action: "wait", id: a },
+        undefined,
+        undefined,
+        ctx,
+      );
+      const first = await Promise.race([
+        waited.then(() => "returned"),
+        new Promise((resolve) =>
+          setTimeout(() => resolve("still waiting"), 50),
+        ),
+      ]);
+      expect(first).toBe("still waiting");
+      release();
+      await waited;
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -1033,16 +1033,15 @@ export function createRecipesExtension(
         });
         return controllerSummary(run);
       }
-      // Claimed before anything yields, so a second caller's message goes to its inbox.
+      // Claimed, and its new turn published, before anything yields: a second caller's
+      // message goes to its inbox, and a wait waits for that turn.
       run.status = "running";
       run.completedAt = undefined;
       run.error = undefined;
       run.output = undefined;
-      await run.inbox.resume();
-      run.promise = executeChildPrompt(
-        run,
-        message,
-        state?.cwd ?? process.cwd(),
+      const resumed = run.inbox.resume();
+      run.promise = resumed.then(() =>
+        executeChildPrompt(run, message, state?.cwd ?? process.cwd()),
       );
       void persistRun(state?.cwd ?? process.cwd(), run);
       return controllerSummary(run);
