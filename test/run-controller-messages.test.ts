@@ -36,6 +36,8 @@ describe("in-process queued run messages", () => {
             }),
             steer: vi.fn(async () => {}),
             followUp: vi.fn(async () => {}),
+            pendingMessageCount: 0,
+            clearQueue: () => ({ steering: [], followUp: [] }),
             abort: vi.fn(async () => {}),
           },
           dispose: vi.fn(async () => {}),

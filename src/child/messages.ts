@@ -243,14 +243,28 @@ export class AgentInbox {
     });
   }
 
-  /** A turn starts: what is held opens it. */
+  /**
+   * A turn starts: what is held opens it, behind what the session was handed
+   * and has not read, which it takes back so the prompt keeps send order.
+   */
   turnStarted(): Promise<AgentRunMessage[]> {
     return this.command(() => {
       if (this.phase === "closed" && !this.finished) return [];
       this.phase = "busy";
       this.finished = false;
-      return this.take();
+      return [...this.takeBackUnread(), ...this.take()];
     });
+  }
+
+  // What the session holds unread, taken out of its queue, in the order it was handed.
+  private takeBackUnread(): AgentRunMessage[] {
+    const back = this.session?.takeBack?.();
+    if (!back) return [];
+    const unread = this.handed.filter((message) =>
+      back.includes(renderAgentMessage(message)),
+    );
+    this.handed = [];
+    return unread;
   }
 
   /**
@@ -261,18 +275,12 @@ export class AgentInbox {
     return this.command(() => {
       if (this.phase === "closed") return [];
       this.phase = "idle";
-      const back = this.session?.takeBack?.();
-      if (back) {
-        const unread = this.handed.filter((message) =>
-          back.includes(renderAgentMessage(message)),
-        );
-        this.held.unshift(
-          ...unread.map((message) => ({
-            ...message,
-            deliver: "followUp" as const,
-          })),
-        );
-      }
+      this.held.unshift(
+        ...this.takeBackUnread().map((message) => ({
+          ...message,
+          deliver: "followUp" as const,
+        })),
+      );
       this.handed = [];
       const held = [...this.held];
       if (held.length > 0) this.onHeld?.();

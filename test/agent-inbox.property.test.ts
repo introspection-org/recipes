@@ -20,12 +20,16 @@ interface Model {
   phase: InboxPhase;
   held: number[];
   next: number;
+  /** A run is going; between the session coming up and its first turn, none is. */
+  running: boolean;
 }
 
 /** The inbox, a Pi-like session (a queue read between model calls), and what happened. */
 class Real {
   readonly queue: AgentRunMessage[] = [];
   readonly read: number[] = [];
+  // What the first prompt carries, from `started`, until that turn opens.
+  opening: AgentRunMessage[] = [];
   readonly dropped: number[] = [];
   readonly accepted: number[] = [];
   readonly inbox = new AgentInbox(
@@ -74,7 +78,13 @@ function invariants(m: Model, r: Real, label: string) {
   if (r.inbox.state !== m.phase)
     fail(`the phase: inbox ${r.inbox.state}, model ${m.phase}`);
   if (r.read.some((n, i) => i > 0 && r.read[i - 1]! >= n)) fail("send order");
-  const places = [...r.read, ...r.queue.map(id), ...r.dropped, ...m.held];
+  const places = [
+    ...r.read,
+    ...r.queue.map(id),
+    ...r.opening.map(id),
+    ...r.dropped,
+    ...m.held,
+  ];
   for (const n of r.accepted)
     if (places.filter((p) => p === n).length !== 1)
       fail(`exactly once for message ${n}`);
@@ -120,17 +130,31 @@ const sessionUp = command(
   "session up",
   (m) => m.phase === "starting",
   async (m, r) => {
-    // The first prompt carries what was held; the run then polls its queue.
-    r.see(await r.inbox.started());
-    r.see(r.queue.splice(0));
+    // The first prompt carries what was held; its turn opens later.
+    r.opening = await r.inbox.started();
     m.phase = "busy";
     m.held = [];
+    m.running = false;
+  },
+);
+
+// The first turn opens: the run reads its prompt, what turnStarted adds, then its queue.
+const firstTurn = command(
+  "first turn opens",
+  (m) => m.phase === "busy" && !m.running,
+  async (m, r) => {
+    const more = await r.inbox.turnStarted();
+    r.see([...r.opening, ...more]);
+    r.opening = [];
+    r.see(r.queue.splice(0));
+    m.held = [];
+    m.running = true;
   },
 );
 
 const modelCall = command(
   "model call",
-  (m) => m.phase === "busy",
+  (m) => m.phase === "busy" && m.running,
   async (_m, r) => {
     r.see(r.queue.splice(0));
   },
@@ -138,7 +162,7 @@ const modelCall = command(
 
 const waitStarted = command(
   "wait starts",
-  (m) => m.phase === "busy",
+  (m) => m.phase === "busy" && m.running,
   async (m, r) => {
     void r.inbox.waitStarted();
     m.phase = "waiting";
@@ -165,7 +189,7 @@ const loopWait = command(
 
 const abortedWait = command(
   "aborted wait",
-  (m) => m.phase === "busy",
+  (m) => m.phase === "busy" && m.running,
   async (m, r) => {
     await r.inbox.waitStarted(AbortSignal.abort());
     r.see(await r.inbox.waitEnded());
@@ -185,12 +209,13 @@ const waitEnded = command(
 
 const turnEnded = command(
   "turn ends",
-  (m) => m.phase === "busy",
+  (m) => m.phase === "busy" && m.running,
   async (m, r) => {
     const back = r.queue.map(id);
     await r.inbox.turnEnded();
     m.held = [...back, ...m.held];
     m.phase = "idle";
+    m.running = false;
   },
 );
 
@@ -199,6 +224,7 @@ const turnStarted = command(
   (m) => m.phase === "idle",
   async (m, r) => {
     r.see(await r.inbox.turnStarted());
+    m.running = true;
     r.see(r.queue.splice(0));
     m.phase = "busy";
     m.held = [];
@@ -241,6 +267,8 @@ const commands = fc.commands(
     fc.constantFrom(send("steer"), send("followUp")),
     fc.constantFrom(send("steer", true), send("followUp", true)),
     fc.constant(sessionUp),
+    fc.constant(firstTurn),
+    fc.constant(firstTurn),
     fc.constant(modelCall),
     fc.constant(waitStarted),
     fc.constant(waitEnded),
@@ -414,21 +442,29 @@ describe("an inbox against its model", () => {
     async () => {
       await assertProperty(
         "inbox-model",
-        // Half the runs start with the session up, so the steps after it get the length.
-        fc.asyncProperty(fc.boolean(), commands, async (up, cmds) => {
-          await fc.asyncModelRun(() => {
-            const real = new Real();
-            if (up) void real.inbox.started();
-            return {
-              model: {
-                phase: (up ? "busy" : "starting") as InboxPhase,
-                held: [],
-                next: 0,
-              },
-              real,
-            };
-          }, cmds);
-        }),
+        // Runs start before the session is up, between it coming up and its first turn, or in that turn,
+        // so the steps after each get the length.
+        fc.asyncProperty(
+          fc.constantFrom("starting", "opening", "running"),
+          commands,
+          async (start, cmds) => {
+            await fc.asyncModelRun(() => {
+              const real = new Real();
+              if (start !== "starting") void real.inbox.started();
+              return {
+                model: {
+                  phase: (start === "starting"
+                    ? "starting"
+                    : "busy") as InboxPhase,
+                  held: [],
+                  next: 0,
+                  running: start === "running",
+                },
+                real,
+              };
+            }, cmds);
+          },
+        ),
       );
     },
     PROPERTY_TIMEOUT,
@@ -459,7 +495,12 @@ describe("an inbox against its model", () => {
     const ran = new Set<string>();
     fc.assert(
       fc.property(commands, (cmds) => {
-        const m: Model = { phase: "starting", held: [], next: 0 };
+        const m: Model = {
+          phase: "starting",
+          held: [],
+          next: 0,
+          running: false,
+        };
         for (const cmd of cmds) {
           if (!cmd.check(m)) continue;
           ran.add(cmd.toString());
@@ -475,9 +516,14 @@ describe("an inbox against its model", () => {
           };
           if (cmd.toString() === "finish") m.phase = "closed";
           else m.phase = next[cmd.toString()] ?? before;
+          const label = cmd.toString();
+          if (label === "first turn opens" || label === "turn starts")
+            m.running = true;
+          if (label === "session up" || label === "turn ends")
+            m.running = false;
         }
       }),
-      { numRuns: 2000 },
+      { numRuns: 6000, seed: 1 },
     );
     expect([...ran].sort()).toEqual(
       [
@@ -491,6 +537,7 @@ describe("an inbox against its model", () => {
         "send steer (same text)",
         "send followUp (same text)",
         "session up",
+        "first turn opens",
         "turn ends",
         "turn starts",
         "wait ends",
