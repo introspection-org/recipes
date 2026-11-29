@@ -202,7 +202,8 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
       const queued = [...batch.runIds].filter(
         (runId) => deps.controller.get(runId)?.queued,
       );
-      for (const runId of queued) await deps.controller.close(runId);
+      // A close leaves the queue before it awaits, so starting them all at once takes every queued row out first.
+      await Promise.all(queued.map((runId) => deps.controller.close(runId)));
       for (const runId of batch.runIds) {
         if (deps.controller.get(runId)?.status !== "running") continue;
         await deps.controller.message(runId, BATCH_STOP_MESSAGE);
