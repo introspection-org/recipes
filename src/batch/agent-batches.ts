@@ -198,9 +198,13 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
     async stopNow(id, graceMs) {
       const batch = require(id);
       batch.stop.abort();
+      // Queued rows go first, so a slot a stopping row frees starts none of them.
+      const queued = [...batch.runIds].filter(
+        (runId) => deps.controller.get(runId)?.queued,
+      );
+      for (const runId of queued) await deps.controller.close(runId);
       for (const runId of batch.runIds) {
-        const current = deps.controller.get(runId);
-        if (current?.status !== "running" || current.queued) continue;
+        if (deps.controller.get(runId)?.status !== "running") continue;
         await deps.controller.message(runId, BATCH_STOP_MESSAGE);
       }
       let timer: NodeJS.Timeout | undefined;

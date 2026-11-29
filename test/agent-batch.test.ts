@@ -152,12 +152,14 @@ describe("agent batch", () => {
       });
       const batch = started?.details?.batch;
       expect(batch.rows).toBe(6);
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      const running = await call(pi, ctx, { action: "status" });
-      const labels = (running?.details?.agents ?? []).map(
-        (run: { label: string }) => run.label,
-      );
-      expect(labels.length).toBeGreaterThan(0);
+      let labels: string[] = [];
+      await vi.waitFor(async () => {
+        const running = await call(pi, ctx, { action: "status" });
+        labels = (running?.details?.agents ?? []).map(
+          (run: { label: string }) => run.label,
+        );
+        expect(labels.length).toBeGreaterThan(0);
+      });
       expect(labels.every((label: string) => /^row-\d$/.test(label))).toBe(
         true,
       );
@@ -445,6 +447,39 @@ describe("agent batch", () => {
           output: "what I have so far",
         }),
       ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("with stop, closes the rows queued for a session slot before the running rows reply", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pi-recipe-batch-"));
+    try {
+      const fleet = stoppable(() => "what I have so far");
+      const { pi, ctx } = await startSession(
+        fleet.createChildAgentRunner,
+        root,
+      );
+      // More rows at once than the session's 4 slots, so 2 wait in its queue.
+      const started = await call(pi, ctx, {
+        action: "batch",
+        name: "explorer",
+        input: rows(6),
+        concurrency: 6,
+      });
+      const id = started?.details?.batch.batch_id;
+      await vi.waitFor(async () => {
+        const status = await call(pi, ctx, { action: "status", id });
+        expect(status?.details?.batch).toMatchObject({ running: 4, queued: 2 });
+      });
+      const runs = fleet.createChildAgentRunner.mock.calls.length;
+      const stopped = await call(pi, ctx, { action: "close", id, stop: true });
+      expect(fleet.steers).toHaveLength(4);
+      expect(fleet.createChildAgentRunner).toHaveBeenCalledTimes(runs);
+      expect(stopped?.details?.batch.outcome).toMatchObject({
+        completed: 4,
+        stopped: true,
+      });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
