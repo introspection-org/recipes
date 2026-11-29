@@ -3,5 +3,10 @@
     "seed": 1786838521,
     "path": "155",
     "counterexample": "[\"opening\",send steer,send followUp,first turn opens /*replayPath=\"ABB:F\"*/]"
+  },
+  {
+    "seed": 106639274,
+    "path": "88",
+    "counterexample": "[\"running\",turn ends,finish,resume scheduled /*replayPath=\"AAAADAA:qA\"*/]"
   }
 ]

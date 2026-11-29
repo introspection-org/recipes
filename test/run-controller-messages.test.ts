@@ -80,6 +80,58 @@ describe("in-process queued run messages", () => {
     expect(controller.list()).toEqual([]);
   });
 
+  it("takes messages for a finished run resumed while it waits for a session slot", async () => {
+    const { recipeDir, workspaceDir, cleanup } = writeFixtureRecipe({
+      subagents: ["helper"],
+    });
+    cleanups.push(cleanup);
+    const gates: Array<() => void> = [];
+    const bus = new AgentMessageBus();
+    const controller = createInProcessRunController({
+      recipe: resolveRecipe({ recipeDir }),
+      cwd: workspaceDir,
+      env: cleanEnv(),
+      concurrency: 1,
+      messages: bus,
+      sessionFactory: async () =>
+        ({
+          session: {
+            messages: [{ role: "assistant", content: "done" }],
+            prompt: vi.fn(async () => {
+              await new Promise<void>((resolve) => gates.push(resolve));
+            }),
+            steer: vi.fn(async () => {}),
+            followUp: vi.fn(async () => {}),
+            pendingMessageCount: 0,
+            clearQueue: () => ({ steering: [], followUp: [] }),
+            abort: vi.fn(async () => {}),
+          },
+          dispose: vi.fn(async () => {}),
+        }) as unknown as RecipeSessionHandle,
+    });
+    const first = await controller.start({
+      name: "helper",
+      prompt: "one",
+      label: "first",
+    });
+    await vi.waitFor(() => expect(gates).toHaveLength(1));
+    gates.shift()!();
+    await controller.wait(first.agent_run_id);
+    const second = await controller.start({
+      name: "helper",
+      prompt: "two",
+      label: "second",
+    });
+    await vi.waitFor(() => expect(gates).toHaveLength(1));
+    // The finished run is resumed, and waits for the slot the second holds.
+    await controller.message(first.agent_run_id, "once more");
+    await expect(
+      bus.send(second.agent_run_id, "first", "and this"),
+    ).resolves.toBe("first");
+    gates.shift()!();
+    await controller.shutdown();
+  });
+
   it("delivers concurrent senders' messages in send order", async () => {
     const sent: string[] = [];
     const inbox = new AgentInbox(async (batch) => {

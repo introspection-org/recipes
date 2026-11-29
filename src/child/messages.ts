@@ -354,6 +354,15 @@ export class AgentInbox {
     });
   }
 
+  /** A finished run is resumed: it holds what arrives until its next turn opens. */
+  resume(): Promise<void> {
+    return this.command(() => {
+      if (this.phase !== "closed" || !this.finished) return;
+      this.phase = "idle";
+      this.finished = false;
+    });
+  }
+
   /** The run closed: nothing more is accepted. Returns what it held, never read. */
   close(): Promise<AgentRunMessage[]> {
     return this.command(() => {

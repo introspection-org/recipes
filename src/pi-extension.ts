@@ -1033,6 +1033,7 @@ export function createRecipesExtension(
         });
         return controllerSummary(run);
       }
+      await run.inbox.resume();
       run.status = "running";
       run.completedAt = undefined;
       run.error = undefined;

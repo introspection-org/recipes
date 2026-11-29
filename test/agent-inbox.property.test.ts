@@ -22,6 +22,8 @@ interface Model {
   next: number;
   /** A run is going; between the session coming up and its first turn, none is. */
   running: boolean;
+  /** Closed by its loop finishing, so a parent's message can resume it. */
+  finished?: boolean;
 }
 
 /** The inbox, a Pi-like session (a queue read between model calls), and what happened. */
@@ -238,6 +240,7 @@ const finish = command(
     const late = await r.inbox.finish();
     if (late.length === 0) {
       m.phase = "closed";
+      m.finished = true;
       return;
     }
     // The loop prompts with them; that turn starts.
@@ -245,6 +248,17 @@ const finish = command(
     m.held = [];
     await r.inbox.turnStarted();
     m.phase = "busy";
+  },
+);
+
+// A parent's message resumes a finished run, which waits for a session slot before its turn.
+const resume = command(
+  "resume scheduled",
+  (m) => m.phase === "closed" && m.finished === true,
+  async (m, r) => {
+    await (r.inbox as { resume?: () => Promise<void> }).resume?.();
+    m.phase = "idle";
+    m.finished = false;
   },
 );
 
@@ -258,6 +272,7 @@ const close = command(
     );
     m.held = [];
     m.phase = "closed";
+    m.finished = false;
   },
 );
 
@@ -282,6 +297,8 @@ const commands = fc.commands(
     fc.constant(turnStarted),
     fc.constant(finish),
     fc.constant(finish),
+    fc.constant(resume),
+    fc.constant(resume),
     fc.constant(close),
   ],
   { maxCommands: 40 },
@@ -514,8 +531,14 @@ describe("an inbox against its model", () => {
             "turn starts": "busy",
             close: "closed",
           };
-          if (cmd.toString() === "finish") m.phase = "closed";
-          else m.phase = next[cmd.toString()] ?? before;
+          if (cmd.toString() === "finish") {
+            m.phase = "closed";
+            m.finished = true;
+          } else if (cmd.toString() === "resume scheduled") {
+            m.phase = "idle";
+            m.finished = false;
+          } else if (cmd.toString() !== "resume scheduled")
+            m.phase = next[cmd.toString()] ?? before;
           const label = cmd.toString();
           if (label === "first turn opens" || label === "turn starts")
             m.running = true;
@@ -523,7 +546,7 @@ describe("an inbox against its model", () => {
             m.running = false;
         }
       }),
-      { numRuns: 6000, seed: 1 },
+      { numRuns: 6000, seed: 2 },
     );
     expect([...ran].sort()).toEqual(
       [
@@ -536,6 +559,7 @@ describe("an inbox against its model", () => {
         "send steer",
         "send steer (same text)",
         "send followUp (same text)",
+        "resume scheduled",
         "session up",
         "first turn opens",
         "turn ends",

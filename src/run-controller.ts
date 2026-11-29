@@ -406,7 +406,8 @@ export function createInProcessRunController(
         return run.summary;
       }
       // A terminal (completed/failed/interrupted) child accepts a follow-up
-      // turn on its existing session.
+      // turn on its existing session; its inbox holds messages until that turn opens.
+      await run.inbox?.resume();
       touch(run, {
         status: "running" satisfies AgentRunStatus,
         completed_at: undefined,
