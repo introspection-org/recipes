@@ -7,7 +7,8 @@
  * which picks the channel (headless, local dialog, pause/resume host, or the
  * plain-chat fallback). This module adds only what that helper leaves to the
  * tool: the schema and usage guidance, a numbered terminal walk with a typed-
- * answer option, several questions per call, and the per-question summary.
+ * answer option, several questions per call (as tabs with a review in the
+ * terminal), and the per-question summary.
  */
 
 import type {
@@ -44,15 +45,15 @@ export const ASK_USER_TYPE_SOMETHING = "Type something.";
 const DONE_OPTION = "Done";
 const BUILTIN_OWNER = "<builtin:ask_user_question>";
 
-const MAX_QUESTIONS = 4;
+const MAX_QUESTIONS = 8;
 
 const description = [
-  "Ask the user one to four multiple-choice questions and wait for the answers.",
+  "Ask the user one to eight multiple-choice questions and wait for the answers.",
   "Prefer this over asking in plain text whenever you need the user to decide something.",
   'Each question gets 2 to 4 options; the user can always give their own answer instead, so never add an "Other" option.',
   "",
   "How to ask well:",
-  "- One decision per question.",
+  "- One decision per question; ask independent questions together in one call.",
   "- Keep each question short enough to read aloud in about 30 seconds.",
   "- Give enough context in the question that a bare option label still makes sense.",
   "- Don't list the options inside the question text; put them in `options`.",
@@ -117,7 +118,7 @@ function parametersSchema(maxQuestions: number) {
           description:
             maxQuestions === 1
               ? "Exactly one question per call in this session."
-              : "One to four questions, asked in order.",
+              : "One to eight independent questions; the user can answer them in any order and review them before submitting.",
         },
       ),
     },
@@ -232,19 +233,12 @@ export async function askInTerminal(
       onDismiss?.();
       return { type: "declined" };
     }
-    const answers = options
-      .filter((_, index) => result.selected.includes(index))
-      .map((option) => option.label);
     const typed =
       result.typed ??
       (result.custom
         ? await typedAnswer(question, ui, dialog, signal)
         : undefined);
-    if (typed && !answers.includes(typed)) answers.push(typed);
-    if (answers.length === 0) return { type: "declined" };
-    return multiSelect
-      ? { type: "answered", answers }
-      : { type: "answered", answer: answers[0]! };
+    return choiceOutcome(options, multiSelect, result.selected, typed);
   }
   if (!multiSelect) {
     const choices = [
@@ -298,6 +292,59 @@ export async function askInTerminal(
     if (selected.has(index)) selected.delete(index);
     else selected.add(index);
   }
+}
+
+function choiceOutcome(
+  options: readonly AskUserOption[],
+  multiSelect: boolean,
+  selected: readonly number[],
+  typed: string | undefined,
+): AskUserOutcome {
+  const answers = options
+    .filter((_, index) => selected.includes(index))
+    .map((option) => option.label);
+  if (typed && !answers.includes(typed)) answers.push(typed);
+  if (answers.length === 0) return { type: "declined" };
+  return multiSelect
+    ? { type: "answered", answers }
+    : { type: "answered", answer: answers[0]! };
+}
+
+/**
+ * Several questions in Pi's terminal: one view with a tab per question and a
+ * Submit tab. Resolves with an outcome per question, or null when dismissed.
+ */
+async function askInTabs(
+  questions: readonly AskUserQuestionInput[],
+  ui: ExtensionUIContext,
+  signal: AbortSignal | undefined,
+): Promise<AskUserOutcome[] | null> {
+  const { showQuestionTabsTui } = await import("./ask-user-question-tui.js");
+  const asked = questions.map((input) => {
+    const options = questionOptions(input);
+    return {
+      question: input.question.trim(),
+      header: input.header.trim() || "Answer",
+      options,
+      multiple: input.multiSelect === true && options.length > 0,
+    };
+  });
+  const results = await showQuestionTabsTui(
+    asked,
+    ui,
+    signal,
+    ASK_USER_TYPE_SOMETHING,
+  );
+  throwIfAborted(signal);
+  if (!results) return null;
+  return asked.map((question, index) =>
+    choiceOutcome(
+      question.options,
+      question.multiple,
+      results[index]!.selected,
+      results[index]!.typed,
+    ),
+  );
 }
 
 function answerLine(answer: AskUserQuestionAnswer): string {
@@ -399,8 +446,10 @@ async function runAskUserQuestion(
   // Esc on the terminal list means "let me reply in the chat": stop the turn
   // and wait for the owner, as other coding tools do, rather than going on.
   let dismissed = false;
+  // Set when the terminal showed every question at once as tabs.
+  let tabbed: AskUserOutcome[] | undefined;
 
-  for (const input of questions) {
+  for (const [index, input] of questions.entries()) {
     const options = questionOptions(input);
     const multiSelect = input.multiSelect === true && options.length > 0;
     const result = await askUserQuestion(
@@ -417,8 +466,22 @@ async function runAskUserQuestion(
         ctx: opts.ctx,
         signal: opts.signal,
         ...(opts.env ? { env: opts.env } : {}),
-        interactive: (ui, dialog) =>
-          askInTerminal(
+        interactive: async (ui, dialog) => {
+          if (
+            index === 0 &&
+            questions.length > 1 &&
+            opts.ctx.mode === "tui" &&
+            typeof ui.custom === "function"
+          ) {
+            const outcomes = await askInTabs(questions, ui, opts.signal);
+            if (!outcomes) {
+              dismissed = true;
+              return { type: "declined" };
+            }
+            tabbed = outcomes;
+            return outcomes[0]!;
+          }
+          return askInTerminal(
             input.question.trim(),
             options,
             multiSelect,
@@ -429,7 +492,8 @@ async function runAskUserQuestion(
             () => {
               dismissed = true;
             },
-          ),
+          );
+        },
       },
     );
 
@@ -453,6 +517,12 @@ async function runAskUserQuestion(
     // No channel at all: the helper's text tells the model to ask in chat.
     // The channel is the same for every question, so this is the first one.
     if (result.outcome.type === "unavailable") return result;
+    if (tabbed) {
+      collected.push(
+        ...questions.map((asked, at) => answerFrom(asked, tabbed![at]!)),
+      );
+      break;
+    }
     collected.push(answerFrom(input, result.outcome));
     if (dismissed) {
       opts.ctx.abort();

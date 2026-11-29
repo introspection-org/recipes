@@ -69,7 +69,7 @@ export function panelScrollFor(
 }
 
 /** The panel footer a dialog shows while it holds the keyboard. */
-const DIALOG_PANEL_HINT = "Shift+↑↓ or PgUp/PgDn to scroll";
+export const DIALOG_PANEL_HINT = "Shift+↑↓ or PgUp/PgDn to scroll";
 
 /** The multi-select list's result, kept for its existing callers. */
 export type MultiSelectTuiResult = ChoiceTuiResult;

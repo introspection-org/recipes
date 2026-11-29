@@ -24,6 +24,8 @@ interface UiCall {
   kind: "select" | "input" | "custom";
   title: string;
   options?: string[];
+  /** A custom view's render after its inputs. */
+  final?: string[];
 }
 
 function fakeCtx(opts: {
@@ -69,6 +71,7 @@ function fakeCtx(opts: {
                 theme: {
                   fg(color: string, text: string): string;
                   bold(text: string): string;
+                  inverse(text: string): string;
                 },
                 keybindings: object,
                 done: (result: T) => void,
@@ -81,20 +84,26 @@ function fakeCtx(opts: {
               let result: T | undefined;
               const component = factory(
                 { requestRender() {} },
-                { fg: (_color, text) => text, bold: (text) => text },
+                {
+                  fg: (_color, text) => text,
+                  bold: (text) => text,
+                  inverse: (text) => text,
+                },
                 {},
                 (value) => {
                   result = value;
                 },
               );
-              calls.push({
+              const call: UiCall = {
                 kind: "custom",
                 title: "",
                 options: component.render(120),
-              });
+              };
+              calls.push(call);
               for (const input of opts.customInputs ?? []) {
                 component.handleInput?.(input);
               }
+              call.final = component.render(120);
               component.dispose?.();
               return result;
             },
@@ -196,7 +205,7 @@ describe("ask_user_question tool", () => {
     }
     const questions = (tool.parameters as any).properties.questions;
     expect(questions.minItems).toBe(1);
-    expect(questions.maxItems).toBe(4);
+    expect(questions.maxItems).toBe(8);
     expect(questions.items.properties.options.minItems).toBe(2);
     expect(questions.items.properties.options.maxItems).toBe(4);
     expect(questions.items.required).toEqual(["question", "header", "options"]);
@@ -442,6 +451,130 @@ describe("ask_user_question tool", () => {
       const result = await run(tool, { questions: [featuresQuestion] }, ctx);
       expect(calls.map((call) => call.kind)).toEqual(["custom"]);
       expect(result.content[0]!.text).toBe("Features: Export, Audit log");
+    });
+  });
+
+  describe("terminal tabs", () => {
+    const tui = (customInputs: string[]) =>
+      fakeCtx({ hasUI: true, mode: "tui", customInputs });
+    const UP = "\x1b[A";
+    const LEFT = "\x1b[D";
+    const TAB = "\t";
+
+    it("shows several questions as tabs in one view, with a Submit tab", async () => {
+      const tool = createAskUserQuestionTool({ env: terminalEnv });
+      // Pick 2 (moves on to Features), toggle 1 and 3, Done, then Submit.
+      const { ctx, calls } = tui(["2", "1", "3", UP, "\r", "\r"]);
+
+      const result = await run(
+        tool,
+        { questions: [authQuestion, featuresQuestion] },
+        ctx,
+      );
+
+      expect(calls.map((call) => call.kind)).toEqual(["custom"]);
+      const first = calls[0]!.options!.join("\n");
+      expect(first).toContain("○ Auth");
+      expect(first).toContain("○ Features");
+      expect(first).toContain("✔ Submit");
+      expect(first).toContain("Which sign-in method should the app use?");
+      expect(first).toContain(`4. ${ASK_USER_TYPE_SOMETHING}`);
+      expect(result.content[0]!.text).toBe(
+        "Auth: Email link\nFeatures: Search, Sharing",
+      );
+      expect(result.details.answers).toEqual({
+        "Which sign-in method should the app use?": "Email link",
+        "Which features should ship in the first release?": "Search, Sharing",
+      });
+    });
+
+    it("goes back to an earlier tab to change its answer", async () => {
+      const tool = createAskUserQuestionTool({ env: terminalEnv });
+      // Email link, back to Auth, Passkeys instead, toggle Export, to Submit, Submit.
+      const { ctx } = tui(["2", LEFT, "1", "2", TAB, "\r"]);
+
+      const result = await run(
+        tool,
+        { questions: [authQuestion, featuresQuestion] },
+        ctx,
+      );
+
+      expect(result.content[0]!.text).toBe("Auth: Passkeys\nFeatures: Export");
+    });
+
+    it("lists every answer on the Submit tab, edits one from there, and submits them all", async () => {
+      const tool = createAskUserQuestionTool({ env: terminalEnv });
+      const { ctx, calls } = tui([
+        "2",
+        "1",
+        TAB,
+        // From Submit, 1 opens the Auth tab; a typed answer replaces Email link
+        // and, with Features answered, Enter returns to Submit.
+        "1",
+        ..."SSO",
+        "\r",
+        "\r",
+      ]);
+
+      const result = await run(
+        tool,
+        { questions: [authQuestion, featuresQuestion] },
+        ctx,
+      );
+
+      const review = calls[0]!.final!.join("\n");
+      expect(review).toContain("Review your answers");
+      expect(review).toContain("2 of 2 answered");
+      expect(review).toContain("Auth: SSO");
+      expect(review).toContain("Features: Search");
+      expect(review).toContain("Submit answers");
+      expect(result.content[0]!.text).toBe("Auth: SSO\nFeatures: Search");
+    });
+
+    it("submits unanswered questions as declined", async () => {
+      const tool = createAskUserQuestionTool({ env: terminalEnv });
+      const { ctx } = tui(["2", TAB, "\r"]);
+
+      const result = await run(
+        tool,
+        { questions: [authQuestion, featuresQuestion] },
+        ctx,
+      );
+
+      expect(result.content[0]!.text).toBe(
+        "Auth: Email link\nFeatures: (no answer)\n\n" +
+          "The user did not answer every question. Proceed with your best judgment for those.",
+      );
+      expect(result.details.questions[1].outcome).toBe("declined");
+    });
+
+    it("takes up to eight questions in one call", async () => {
+      const tool = createAskUserQuestionTool({ env: terminalEnv });
+      const questions = Array.from({ length: 8 }, (_, index) => ({
+        question: `Question ${index + 1}?`,
+        header: `Q${index + 1}`,
+        options: [{ label: "Yes" }, { label: "No" }],
+      }));
+      const { ctx } = tui([...questions.map(() => "1"), "\r"]);
+
+      const result = await run(tool, { questions }, ctx);
+
+      expect(result.details.questions).toHaveLength(8);
+      expect(result.content[0]!.text.split("\n")).toEqual(
+        questions.map((question) => `${question.header}: Yes`),
+      );
+    });
+
+    it("keeps one question in the plain choice list", async () => {
+      const tool = createAskUserQuestionTool({ env: terminalEnv });
+      const { ctx, calls } = tui(["2"]);
+
+      const result = await run(tool, { questions: [authQuestion] }, ctx);
+
+      const shown = calls[0]!.options!.join("\n");
+      expect(shown).toContain("Choose one");
+      expect(shown).not.toContain("Submit");
+      expect(result.content[0]!.text).toBe("Auth: Email link");
     });
   });
 
