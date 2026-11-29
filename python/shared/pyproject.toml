@@ -8,7 +8,7 @@ dependencies = ["paper-docx>=0.2.1", "pypdfium2==5.15.2", "pillow==13.0.0"]
 [project.optional-dependencies]
 # Table cells for fee schedules, SLA grids and price tables. Optional: about 41 MB
 # installed (pdfminer.six, cryptography, Pillow, cffi). Without it, a PDF read returns text.
-tables = ["pdfplumber==0.11.10"]
+tables = ["pdfplumber==0.11.11"]
 
 [tool.uv]
 package = false
