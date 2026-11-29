@@ -101,9 +101,17 @@ jobs:
           echo "MOD=$mod" >> "$GITHUB_ENV"
       - name: TLC finds no violation in any reachable state
         working-directory: ${{ runner.temp }}/tla
+        env:
+          HEAP: 2g
         run: |
           set -o pipefail
-          java -XX:+UseParallelGC -Xmx8g -cp "$RUNNER_TEMP/tla2tools.jar" tlc2.TLC -deadlock -workers auto \
-            -metadir "$RUNNER_TEMP/tlc" -config "$MOD.cfg" "$MOD.tla" 2>&1 | tee tlc.out
-          grep -q 'Model checking completed. No error has been found.' tlc.out
+          # TLC keeps its state queue on disk; the heap holds the fingerprints and the evaluator.
+          /usr/bin/time -v -o time.out java -XX:+UseParallelGC -Xmx"$HEAP" -cp "$RUNNER_TEMP/tla2tools.jar" tlc2.TLC \
+            -deadlock -workers auto -metadir "$RUNNER_TEMP/tlc" -config "$MOD.cfg" "$MOD.tla" 2>&1 | tee tlc.out || true
+          if grep -q 'OutOfMemoryError' tlc.out; then
+            echo "::error::TLC ran out of memory with -Xmx$HEAP: raise HEAP in specs.yml, or shrink the constants in specs/agents/runtime.qnt"
+            exit 1
+          fi
           grep -E 'states generated|depth of the complete state graph|Finished in' tlc.out
+          grep -E 'Maximum resident set size|Elapsed \(wall clock\)' time.out
+          grep -q 'Model checking completed. No error has been found.' tlc.out
