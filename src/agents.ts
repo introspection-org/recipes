@@ -871,3 +871,11 @@ function completionEnvelope(run: AgentRunSummary): ChildCompletionEnvelope {
       : {}),
   };
 }
+
+/** Pi's "to expand" key hint for a tool's rendered result, on a Pi new enough to have one. */
+export function expandHint(context: unknown): string | undefined {
+  const { keyHint } = context as {
+    keyHint?: (id: string, label: string) => string;
+  };
+  return keyHint?.("app.tools.expand", "to expand");
+}

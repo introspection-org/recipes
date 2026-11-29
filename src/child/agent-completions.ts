@@ -53,7 +53,7 @@ function compactTokens(count: number): string {
 }
 
 /** `↑212 ↓53k`, input and output tokens as Pi's footer writes them, each left out at 0. */
-export function tokenText(input: number, output: number): string {
+function tokenText(input: number, output: number): string {
   return [
     ...(input > 0 ? [`↑${compactTokens(input)}`] : []),
     ...(output > 0 ? [`↓${compactTokens(output)}`] : []),
@@ -69,10 +69,7 @@ export interface UsagePricing {
 }
 
 /** `$0.004 (sub)`, to three places as Pi's footer shows cost; none for a run whose models have no price. */
-export function costText(
-  cost: number,
-  pricing?: UsagePricing,
-): string | undefined {
+function costText(cost: number, pricing?: UsagePricing): string | undefined {
   if (pricing?.priced === false) return undefined;
   return `$${cost.toFixed(3)}${pricing?.subscription ? " (sub)" : ""}`;
 }

@@ -82,6 +82,7 @@ import {
   runTotals,
   waitedTotals,
   toolActivity,
+  expandHint,
 } from "./agents.js";
 import { runCwd } from "./agent-tool/run-cwd.js";
 import {
@@ -2287,7 +2288,6 @@ export function createRecipesExtension(
       const summary = asRecord(result.details)?.agent as
         AgentRunSummary | undefined;
       const live = summary ? childRuns.get(summary.agent_run_id) : undefined;
-      // A wait that ended shows one totals line; the output the model read is in the expanded view.
       const totals =
         !options.expanded && !options.isPartial
           ? waitedTotals(
@@ -2297,10 +2297,9 @@ export function createRecipesExtension(
             )
           : undefined;
       if (totals) {
-        const hint = context.keyHint?.("app.tools.expand", "to expand");
-        text.setText(
-          hint ? `${totals} ${themeFg(theme, "muted", `(${hint})`)}` : totals,
-        );
+        const hint = expandHint(context);
+        const suffix = hint ? ` ${themeFg(theme, "muted", `(${hint})`)}` : "";
+        text.setText(`${totals}${suffix}`);
         return text;
       }
       if (!summary || !live) {
