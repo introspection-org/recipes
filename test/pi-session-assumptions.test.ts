@@ -1,5 +1,5 @@
 /**
- * What the agent runtime's spec assumes of Pi (A1-A8 in specs/agents/runtime.qnt),
+ * What the agent runtime's spec assumes of Pi (A1-A8 in specs/agents/Runtime.tla),
  * checked against a real Pi session, so a Pi upgrade that changes them fails here.
  */
 

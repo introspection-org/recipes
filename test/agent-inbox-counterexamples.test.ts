@@ -1,6 +1,6 @@
 /**
  * The paths specs/agents/README.md lists as counterexamples, each over a session
- * that behaves as Pi's does (A1-A6 in specs/agents/runtime.qnt): a queued steer is
+ * that behaves as Pi's does (A1-A6 in specs/agents/Runtime.tla): a queued steer is
  * read between model calls or when the next run starts, and never otherwise.
  */
 

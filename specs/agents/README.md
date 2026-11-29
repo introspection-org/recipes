@@ -1,66 +1,87 @@
 # Agent runtime specs
 
-Quint models of how Recipes moves messages between a session's agents, over Pi's session
-as an environment Recipes does not change.
+TLA+ models of how Recipes moves messages between a session's agents, over Pi's session
+as an environment Recipes does not change, checked by TLC.
 
-- `pi.qnt`: Pi's session, with the assumptions read from Pi's source. `runtime.qnt` lists them,
+- `Pi.tla`: Pi's session, with the assumptions read from Pi's source. `Runtime.tla` lists them,
   and `test/pi-session-assumptions.test.ts` checks them against a real Pi session.
-- `inbox.qnt`: one agent's inbox as an explicit machine, the only path a message takes to its
-  session. `src/child/messages.ts`'s `AgentInbox` implements it. Its operators are named `on…`
-  and imported unqualified: Quint flattens the spec to export it, and cannot resolve a qualified import.
-- `runtime.qnt`: the composition over N agents. The run lifecycle, session slots, waits,
-  completion delivery and batches plug in here.
-- `today/`: a model of the inbox as it was before this machine, which the counterexamples below
-  were found against. It is expected to fail, and CI checks that it fails where the table below says.
+- `Inbox.tla`: one agent's inbox as an explicit machine, the only path a message takes to its
+  session. `src/child/messages.ts`'s `AgentInbox` implements it.
+- `Runtime.tla`: the composition over N agents. The run lifecycle, session slots, waits,
+  completion delivery and batches plug in here. With `Stops`, a turn opens and is prompted in two
+  steps, and a close or an interrupt can land between them. `Bug` reverts one fix at a time.
+- `today/`: a model of the inbox as it was before this machine (`InboxToday.tla`, `RuntimeToday.tla`),
+  which the counterexamples below were found against. It is expected to fail where the inventory says.
+
+Each check is a `.cfg` beside its spec, and `cases.tsv` is the inventory of what each must give:
+`pass`, or the one invariant TLC must report violated. `check.sh` runs it and fails on any other
+verdict, on an error, a timeout or running out of memory, and on a state count or depth that differs
+where the inventory gives one. A `_bug` config reverts a fix and must fail on its named invariant
+(TLC exit 12); its `_fix` twin must pass. A witness must be violated too, showing the behaviour is reachable.
+
+```sh
+TLA_JAR=tla2tools.jar specs/agents/check.sh controls
+```
 
 The `specs` workflow runs on a pull request that changes `specs/**` or the runtime it models
-(`src/child/**`, `src/agents.ts`, `src/batch/**`, `src/run-controller.ts`, `src/pi-extension.ts`):
+(`src/child/**`, `src/agents.ts`, `src/batch/**`, `src/run-controller.ts`, `src/pi-extension.ts`),
+and on every push to main. It pins `tla2tools.jar` v1.7.4 by SHA-256 and runs three groups in parallel:
 
-- `quint run` samples 50,000 traces of up to 30 steps.
-- TLC checks every reachable state of the TLA+ that `quint compile --target tlaplus` writes. This
-  is the exhaustive check: on CI's runner it found no violation in any of the 487,469 distinct states
-  (4,218,053 generated, depth 23), in 17 s with a peak resident set of 1.6 GB on the JVM's default heap ([run 46227671361](https://github.com/introspection-org/recipes/actions/runs/46227671361)). TLC
-  keeps its state queue on disk and runs on the JVM's default heap, a quarter of the runner's memory;
-  if it runs out, the job says to shrink the constants or pass `-XX:MaxRAMPercentage=75`. Apalache's
-  `quint verify`, which is bounded, did not finish 8 steps in 20 minutes there, and the state graph is
-  23 deep, so it is not used.
-- The `today/` models are the negative examples: `quint run` must find each violation the table
-  below lists for them, and no other, or the step fails.
+- `exhaustive`: every reachable state of `Runtime.cfg`, two agents and four messages.
+- `simulate`: `-simulate` over 50,000 traces of up to 30 steps, the quick check.
+- `controls`: the `_bug` and `_fix` pairs, the witnesses and the `today/` models.
 
-All three also run on every push to main, with no path filter. Started by hand, it takes `samples` and `run_steps` for `quint run` (`samples` defaults to 500,000,
-about 100 s on CI's runner) and `check` (`both`, `run` or `tlc`):
+Started by hand, it takes `traces`, `depth` and `check` (`all`, or one group):
 
 ```sh
-gh workflow run specs.yml -f samples=1000000 -f check=run
+gh workflow run specs.yml -f traces=1000000 -f check=simulate
 ```
 
-`quint run` measured about 4,900 traces a second on CI's runner (10.3 s for 50,000), and about
-73,000 on an M-series Mac (7.9 s for 500,000).
+TLC keeps its state queue on disk and runs on the JVM's default heap, a quarter of the runner's memory.
 
-```sh
-npx @informalsystems/quint@0.35.0 run specs/agents/runtime.qnt --main=agents --invariant=safe --max-steps=30 --max-samples=50000
-npx @informalsystems/quint@0.35.0 run specs/agents/today/runtime_today.qnt --main=today --invariant=inOrder --max-steps=30 --max-samples=50000
-```
+## The TLA+ is the Quint spec it replaces
+
+These specs were Quint until #607, and `quint compile --target tlaplus` fed TLC. Checked by TLC on
+CI's runner, the hand-written port reaches the same graph:
+
+| Model | Quint export | TLA+ |
+| --- | --- | --- |
+| `Runtime.cfg`, `safe` | 487,469 distinct states, depth 23, no violation | 487,469 distinct states, depth 23, no violation |
+| `today`, `inOrder`, `nothingStranded`, `nothingToAClosedRun` | violated | violated |
+| `today`, `exactlyOnce` | no violation | no violation |
+| `todayClosingAfterChain`, `nothingStrandedAtFinish` | violated | violated |
+| `todayClosingAfterChain`, `rootNothingStranded` | no violation | no violation |
+
+The export generated 4,218,053 states to the port's 2,266,733: Quint picks a message kind for every
+action, not only for a send. Choosing it the same way, the port generates 4,218,053 too.
+The `today/` state space is too large to exhaust, so its two rows that must pass are sampled with
+`-simulate` as `quint run` sampled them; its violations are found exhaustively.
 
 ## Counterexamples, and what fixes each
 
-Found by `quint run` against `today/runtime_today.qnt`. The three that are real each have a test that
-fails on main and passes here (`test/agent-inbox-counterexamples.test.ts`, `test/agent-messages.test.ts`).
+Found against `today/RuntimeToday.tla`. The three that are real each have a test that fails before
+the fix and passes after it (`test/agent-inbox-counterexamples.test.ts`, `test/agent-messages.test.ts`),
+and a `_bug`/`_fix` pair in `cases.tsv`.
 
-1. **A child's steer lost at finish** (`nothingStrandedAtFinish`). A steer reaches a busy child after
-   Pi's last check for queued messages (A5), its run settles, its loop finds nothing held and no runs,
-   and it finishes: the steer is never read. _Fix:_ a child's turn end takes back what its session
-   holds unread (`clearQueue`) and its loop prompts with it; finishing closes the inbox only with
-   nothing held.
-2. **A message handed to a closed child** (`nothingToAClosedRun`, `nothingStranded`). A message
-   accepted while the child takes messages waits on the delivery chain; the child closes first, and the
-   message goes to a session that never reads again. _Fix:_ closing is a command in the same queue,
-   so it waits for what was accepted before it, and the inbox refuses anything after it.
-3. **A wait reports a newer message ahead of a handed steer** (`inOrder`). A steer is handed while the
-   model produces a wait call; a follow-up arriving during the wait is its result, read before the
-   steer Pi delivers after the tool call (A3). _Fix:_ a wait whose session still has a handed message
-   to read queues what it holds behind it. A child's inbox asks its session; root's tracks what it
-   handed until Pi's `message_end` reports it read (A8).
+1. **A child's steer lost at finish** (`nothingStrandedAtFinish`; `takeback`). A steer reaches a busy
+   child after Pi's last check for queued messages (A5), its run settles, its loop finds nothing held
+   and no runs, and it finishes: the steer is never read. _Fix:_ a child's turn end takes back what its
+   session holds unread (`clearQueue`) and its loop prompts with it; finishing closes the inbox only
+   with nothing held.
+2. **A message handed to a closed child** (`nothingToAClosedRun`, `nothingStranded`; `closed`). A
+   message accepted while the child takes messages waits on the delivery chain; the child closes
+   first, and the message goes to a session that never reads again. _Fix:_ closing is a command in
+   the same queue, so it waits for what was accepted before it, and the inbox refuses anything after it.
+3. **A wait reports a newer message ahead of a handed steer** (`inOrder`; `wait`). A steer is handed
+   while the model produces a wait call; a follow-up arriving during the wait is its result, read
+   before the steer Pi delivers after the tool call (A3). _Fix:_ a wait whose session still has a
+   handed message to read queues what it holds behind it. A child's inbox asks its session; root's
+   tracks what it handed until Pi's `message_end` reports it read (A8).
+4. **A stopped turn prompted, or its messages lost** (`promptOnlyWhileRunning`, `exactlyOnce`;
+   `stops`). A close or an interrupt lands after a turn takes its opening messages from the inbox
+   and before it prompts. _Fix:_ recheck the stop after each inbox await, and end the turn with
+   `turnEnded(unsent)`, which holds what it opened with. TLC then found that a steer handed in that
+   window was taken back ahead of the older opening messages; `turnEnded` now holds them all in send order.
 
 Two more were modelling errors. The first Pi model said a steer queued during `agent_end` waits for the
 next user turn; Pi's `AgentSession` gives it a fresh run (A5, pinned by a test against a real session).
@@ -70,16 +91,3 @@ The property tests found one more against the first version of the machine: a wa
 already aborted ended without what was held. It is fixed, and kept in `test/fixtures/properties/`.
 
 Closing a run drops what it held or had queued; that is what closing means, and the model does not count it.
-
-## Results
-
-`quint run`, 50,000 traces of up to 30 steps, two agents and four messages:
-
-| Model                                                | Invariant                                                        | Result                      |
-| ---------------------------------------------------- | ---------------------------------------------------------------- | --------------------------- |
-| `runtime.qnt`                                        | `safe` (in order, exactly once, nothing read closed or stranded) | no violation                |
-| `runtime.qnt`                                        | `noAgentReadsThree`, `noWaitReportsAMessage` (reachability)      | violated, as they should be |
-| `today/runtime_today.qnt`                            | `inOrder`, `nothingStranded`, `nothingToAClosedRun`              | violated (3, 2 and 2)       |
-| `today/runtime_today.qnt`, close waits for the chain | `nothingStrandedAtFinish`                                        | violated (1)                |
-| `today/runtime_today.qnt`, close waits for the chain | `rootNothingStranded`                                            | no violation                |
-| `today/runtime_today.qnt`                            | `exactlyOnce`                                                    | no violation                |

@@ -124,7 +124,7 @@ export type InboxPhase = "starting" | "idle" | "busy" | "waiting" | "closed";
 /**
  * One agent's incoming messages: the only way a message reaches its session.
  * Every operation is a command applied in arrival order, so messages reach the
- * agent in the order they were sent. Modelled in specs/agents/inbox.qnt.
+ * agent in the order they were sent. Modelled in specs/agents/Inbox.tla.
  *
  * - starting: held, and given with the first prompt.
  * - waiting: held, and the wait ends with them.

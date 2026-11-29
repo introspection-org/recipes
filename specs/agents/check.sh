@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Run the cases.tsv rows of the given groups (default: all) and fail on any unexpected verdict:
+#   check.sh [exhaustive|simulate|controls ...]
+# A pass needs exit 0 and TLC's completion banner (bfs: an empty queue too). A violation needs
+# exit 12, a trace, and exactly the named invariant. Anything else, a timeout included, fails.
+# Env: TLA_JAR (required), TRACES and DEPTH for -simulate (50000, 30), CASE_TIMEOUT (seconds, 900).
+set -uo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+: "${TLA_JAR:?set TLA_JAR to tla2tools.jar}"
+traces="${TRACES:-50000}" depth="${DEPTH:-30}" limit="${CASE_TIMEOUT:-900}"
+logs="${LOGS:-$(mktemp -d)}"
+groups=" ${*:-exhaustive simulate controls} "
+gnu_time=""
+/usr/bin/time -v true >/dev/null 2>&1 && gnu_time=1
+status=0
+rows=()
+
+while IFS=$'\t' read -r group name spec config mode expected distinct depthWant; do
+  [[ -z "$group" || "$group" == \#* || "$groups" != *" $group "* ]] && continue
+  log="$logs/$name.log" timing="$logs/$name.time"
+  args=(-deadlock -workers auto -metadir "$logs/$name.states" -config "$here/$config")
+  [ "$mode" = simulate ] && args+=(-simulate "num=$traces" -depth "$depth")
+  start=$SECONDS
+  if [ -n "$gnu_time" ]; then
+    /usr/bin/time -v -o "$timing" timeout "$limit" java -XX:+UseParallelGC -DTLA-Library="$here" \
+      -cp "$TLA_JAR" tlc2.TLC "${args[@]}" "$here/$spec" >"$log" 2>&1 </dev/null
+  else
+    timeout "$limit" java -XX:+UseParallelGC -DTLA-Library="$here" \
+      -cp "$TLA_JAR" tlc2.TLC "${args[@]}" "$here/$spec" >"$log" 2>&1 </dev/null
+  fi
+  code=$?
+  secs=$((SECONDS - start))
+  rss=$(grep -oP 'Maximum resident set size \(kbytes\): \K\d+' "$timing" 2>/dev/null || echo 0)
+  violated=$(grep -oP '^Error: Invariant \K\S+(?= is violated)' "$log" | sort -u)
+  found=$(grep -oP '\d+(?= distinct states found)' "$log" | tail -1)
+  reached=$(grep -oP 'depth of the complete state graph search is \K\d+' "$log" | tail -1)
+
+  if [ "$code" = 124 ]; then got=timeout
+  elif grep -q 'OutOfMemoryError' "$log"; then got=out-of-memory
+  elif [ "$code" = 0 ] && grep -q 'No error has been found' "$log" \
+    && { [ "$mode" = simulate ] || grep -q ' 0 states left on queue' "$log"; }; then got=pass
+  elif [ "$code" = 12 ] && [ "$(wc -l <<<"$violated")" = 1 ] && [ -n "$violated" ] \
+    && grep -q 'The behavior up to this point is' "$log"; then got=$violated
+  else got="error (exit $code)"
+  fi
+
+  ok=1
+  [ "$got" = "$expected" ] || ok=0
+  [ "$distinct" = - ] || [ "$found" = "$distinct" ] || ok=0
+  [ "$depthWant" = - ] || [ "$reached" = "$depthWant" ] || ok=0
+  if [ "$ok" = 0 ]; then
+    status=1
+    echo "::error::$name: expected $expected${distinct/#-/} ${depthWant/#-/}, got $got ${found:-} ${reached:-}"
+    tail -40 "$log"
+  fi
+  rows+=("| $name | $expected | $got | ${found:--} | ${reached:--} | ${secs}s | $((rss / 1024)) MB |")
+done <"$here/cases.tsv"
+
+{
+  echo "| case | expected | got | distinct states | depth | time | peak RSS |"
+  echo "| --- | --- | --- | --- | --- | --- | --- |"
+  printf '%s\n' "${rows[@]}"
+} | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+exit "$status"

@@ -1,0 +1,22 @@
+# group	name	spec	config	mode	expected	distinct	depth
+# expected: pass, or the one invariant TLC must report violated (exit 12). distinct and depth, where given, must match.
+exhaustive	runtime	Runtime.tla	Runtime.cfg	bfs	pass	487469	23
+simulate	runtime-simulate	Runtime.tla	Runtime.cfg	simulate	pass	-	-
+controls	stops-fix	Runtime.tla	Runtime_stops_fix.cfg	bfs	pass	-	-
+controls	stops-bug	Runtime.tla	Runtime_stops_bug.cfg	bfs	promptOnlyWhileRunning	-	-
+controls	stops-drop-bug	Runtime.tla	Runtime_stopsdrop_bug.cfg	bfs	exactlyOnce	-	-
+controls	takeback-fix	Runtime.tla	Runtime_takeback_fix.cfg	bfs	pass	-	-
+controls	takeback-bug	Runtime.tla	Runtime_takeback_bug.cfg	bfs	nothingStranded	-	-
+controls	closed-fix	Runtime.tla	Runtime_closed_fix.cfg	bfs	pass	-	-
+controls	closed-bug	Runtime.tla	Runtime_closed_bug.cfg	bfs	nothingStranded	-	-
+controls	wait-fix	Runtime.tla	Runtime_wait_fix.cfg	bfs	pass	-	-
+controls	wait-bug	Runtime.tla	Runtime_wait_bug.cfg	bfs	inOrder	-	-
+controls	witness-reads	Runtime.tla	Runtime_witness_reads.cfg	bfs	noAgentReadsThree	-	-
+controls	witness-wait	Runtime.tla	Runtime_witness_wait.cfg	bfs	noWaitReportsAMessage	-	-
+controls	witness-stop	Runtime.tla	Runtime_witness_stop.cfg	bfs	noTurnStopsBeforePrompt	-	-
+controls	today-inOrder	today/RuntimeToday.tla	today/today_inOrder_bug.cfg	bfs	inOrder	-	-
+controls	today-nothingStranded	today/RuntimeToday.tla	today/today_nothingStranded_bug.cfg	bfs	nothingStranded	-	-
+controls	today-nothingToAClosedRun	today/RuntimeToday.tla	today/today_nothingToAClosedRun_bug.cfg	bfs	nothingToAClosedRun	-	-
+controls	today-exactlyOnce	today/RuntimeToday.tla	today/today_exactlyOnce.cfg	simulate	pass	-	-
+controls	todayClosingAfterChain-nothingStrandedAtFinish	today/RuntimeToday.tla	today/todayClosingAfterChain_nothingStrandedAtFinish_bug.cfg	bfs	nothingStrandedAtFinish	-	-
+controls	todayClosingAfterChain-rootNothingStranded	today/RuntimeToday.tla	today/todayClosingAfterChain_rootNothingStranded.cfg	simulate	pass	-	-

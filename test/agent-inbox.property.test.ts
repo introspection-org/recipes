@@ -1,5 +1,5 @@
 /**
- * The inbox against its reference model (specs/agents/inbox.qnt): random
+ * The inbox against its reference model (specs/agents/Inbox.tla): random
  * command sequences drive the real AgentInbox over a Pi-like session, and after
  * every step the inbox is where the model says, each message is in exactly one
  * place, and the agent has read its messages in the order they were sent.
