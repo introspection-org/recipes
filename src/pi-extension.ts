@@ -70,6 +70,7 @@ import {
   type AgentRunEventObserver,
   notifyAgentRunEvent,
   persistsAgentRunEvent,
+  agentLine,
   runProgress,
   toolActivity,
 } from "./agents.js";
@@ -887,21 +888,13 @@ export function createRecipesExtension(
       AGENTS_WIDGET_KEY,
       running.length === 0
         ? undefined
-        : () => {
-            const lines = running.map((run) => {
-              const summary = controllerSummary(run);
-              const label =
-                summary.label && summary.label !== summary.agent_name
-                  ? ` (${summary.label})`
-                  : "";
-              return `▸ ${summary.agent_name}${label} · ${runProgress(summary)}`;
-            });
-            return {
-              render: (width: number) =>
-                lines.map((line) => truncateToWidth(line, width)),
-              invalidate: () => {},
-            };
-          },
+        : () => ({
+            render: (width: number) =>
+              running.map((run) =>
+                truncateToWidth(agentLine(controllerSummary(run)), width),
+              ),
+            invalidate: () => {},
+          }),
       { placement: "belowEditor" },
     );
   };

@@ -112,6 +112,13 @@ function statusLine(text: string): string {
     : line;
 }
 
+/** A run's line in the agents widget: `▸ explorer (a) · ↑1k ↓200 · $0.010 · 00:12 · sleep 3`. */
+export function agentLine(run: AgentRunSummary): string {
+  const label =
+    run.label && run.label !== run.agent_name ? ` (${run.label})` : "";
+  return `▸ ${run.agent_name}${label} · ${runProgress(run)}`;
+}
+
 export function runProgress(run: AgentRunSummary, now = Date.now()): string {
   if (run.queued) return "queued";
   const parts: string[] = [];
