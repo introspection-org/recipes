@@ -169,7 +169,9 @@ describe("background agent run lifecycle", () => {
         ctx,
       );
 
-      expect(runner.steer).toHaveBeenCalledWith("focus on tests");
+      expect(runner.steer).toHaveBeenCalledWith(
+        '<agent_message from="root" id="root">\nfocus on tests\n</agent_message>',
+      );
       expect(messaged?.details?.agent?.status).toBe("running");
       runner.finish("done");
       await agentTool(pi).execute(

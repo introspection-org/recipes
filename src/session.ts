@@ -38,7 +38,9 @@ import {
   type AgentRunEventObserver,
   type AgentRunSummary,
 } from "./agents.js";
+import type { AgentInbox, AgentMessageBus } from "./child/messages.js";
 import { compactionExtensions } from "./compaction.js";
+import { registerGenAiSpansFile } from "./genai-spans-file.js";
 import {
   askUserQuestionExtension,
   wantsAskUserQuestion,
@@ -144,8 +146,8 @@ import {
   type ResolvedRecipeAgent,
   type ResolvedRecipe,
 } from "./recipe/resolve.js";
+import { registerMemoryContext } from "./memory-context.js";
 import {
-  formatMemoryForPrompt,
   loadMemoryIndex,
   type MemoryContextOverride,
   type MemoryContextSource,
@@ -306,6 +308,8 @@ export interface CreateAgentSessionOptions {
   /** Host hooks for the shared `agent` tool UI contract. */
   agentToolOptions?: {
     acknowledgeCompletions?(ids: readonly string[]): void;
+    /** This session's messages: one arriving ends a wait in progress. */
+    inbox?: AgentInbox;
   };
   /**
    * The delegated run this session serves, for a host that runs children
@@ -316,7 +320,11 @@ export interface CreateAgentSessionOptions {
    */
   agentRun?: { id: string; depth: number };
   /** Configuration for the default in-process controller. Ignored when injected. */
-  inProcessRunController?: { concurrency?: number };
+  inProcessRunController?: {
+    concurrency?: number;
+    /** The session's agents: runs started here can message and be messaged. */
+    messages?: AgentMessageBus;
+  };
   /**
    * Extra skill roots beyond the recipe's, added deliberately by the host. The
    * session otherwise offers only the Recipe's resolved skills and the
@@ -361,6 +369,12 @@ export interface CreateAgentSessionInternalOptions extends CreateAgentSessionOpt
   sessionFactory?: (
     options: CreateAgentSessionInternalOptions,
   ) => Promise<RecipeSessionHandle>;
+  /**
+   * @internal A subagent's `send_message`, active whatever its agent's `tools`
+   * list says, as `agent` is. A host's `customTools` only implement tools the
+   * Recipe lists.
+   */
+  sendMessageTool?: ToolDefinition;
 }
 
 export interface RecipeSessionOtelOptions extends Omit<
@@ -789,6 +803,35 @@ async function configureSessionMcp(
   }
 }
 
+/** The memory context, when the host binds a memory index. */
+function memoryExtensions(
+  opts: CreateAgentSessionInternalOptions,
+): InlineExtension[] {
+  const source = opts.memory;
+  const override = opts.memoryOverride;
+  if (!source && !override) return [];
+  return [
+    (pi) => {
+      const start = registerMemoryContext(pi, source?.indexPath, (cwd) => {
+        const loaded = source
+          ? loadMemoryIndex({ ...source, cwd })
+          : { memory: null, diagnostics: [] };
+        return override ? override(loaded) : loaded;
+      });
+      pi.on("session_start", (_event, ctx) => start(ctx));
+    },
+  ];
+}
+
+/** The GenAI spans file, kept by the root session only: a child would replace it. */
+function genAiSpansFileExtensions(
+  opts: CreateAgentSessionInternalOptions,
+  env: NodeJS.ProcessEnv,
+): InlineExtension[] {
+  if (opts.sessionRole !== "root") return [];
+  return [(pi) => registerGenAiSpansFile(pi, env)];
+}
+
 async function createSessionForAgent(
   recipe: ResolvedRecipeAgent,
   opts: CreateAgentSessionInternalOptions,
@@ -802,7 +845,6 @@ async function createSessionForAgent(
   const memoryResult = opts.memoryOverride
     ? opts.memoryOverride(loadedMemory)
     : loadedMemory;
-  const memoryPrompt = formatMemoryForPrompt(memoryResult.memory);
   const otel = opts.otel ? sessionOtel(opts.otel, recipe) : undefined;
 
   // Model + credentials, fail-closed before any MCP runtime starts.
@@ -846,6 +888,23 @@ async function createSessionForAgent(
   const runningAgents = {
     running: () =>
       agentRuns?.list().filter((run) => run.status === "running").length ?? 0,
+    usage: () => {
+      const runs = (agentRuns?.list() ?? []).filter(
+        (run) => run.status === "running" && run.usage,
+      );
+      if (runs.length === 0) return undefined;
+      return {
+        input: runs.reduce(
+          (sum, run) => sum + (run.usage?.input_tokens ?? 0),
+          0,
+        ),
+        output: runs.reduce(
+          (sum, run) => sum + (run.usage?.output_tokens ?? 0),
+          0,
+        ),
+        cost: runs.reduce((sum, run) => sum + (run.usage?.cost_usd ?? 0), 0),
+      };
+    },
     onChange: (listener: () => void) => {
       agentRunsChanged.push(listener);
     },
@@ -924,7 +983,11 @@ async function createSessionForAgent(
     // Recipe extensions load through the shared jiti loader; host extensions
     // append after them, matching the Pi extension host's ordering.
     // The date goes first, so a later handler that forces a prompt keeps it.
-    const inlineExtensions: InlineExtension[] = [currentDateExtension(clock)];
+    const inlineExtensions: InlineExtension[] = [
+      currentDateExtension(clock),
+      ...memoryExtensions(opts),
+      ...genAiSpansFileExtensions(opts, env),
+    ];
     const recipeRegistrations = createRecipeExtensionRegistrationRegistry();
     for (const toolName of [
       "read",
@@ -1115,13 +1178,10 @@ async function createSessionForAgent(
               },
         ),
         systemPromptOverride: (base) => {
-          const resolved = recipe.systemPromptOverride(base);
-          const withMemory = [resolved, memoryPrompt]
-            .filter(Boolean)
-            .join("\n\n");
+          const resolved = recipe.systemPromptOverride(base) ?? "";
           return opts.transformSystemPrompt
-            ? opts.transformSystemPrompt(withMemory)
-            : withMemory || undefined;
+            ? opts.transformSystemPrompt(resolved)
+            : resolved || undefined;
         },
       },
     });
@@ -1205,7 +1265,8 @@ async function createSessionForAgent(
             ...(opts.settingsManager
               ? { settingsManager: opts.settingsManager }
               : {}),
-            concurrency: opts.inProcessRunController?.concurrency,
+            // Its concurrency, and the session's message bus when it has one.
+            ...opts.inProcessRunController,
             depth: (opts.agentRun?.depth ?? 0) + 1,
             ...(opts.agentRun ? { parentAgentRunId: opts.agentRun.id } : {}),
             ...(opts.sessionFactory
@@ -1282,8 +1343,10 @@ async function createSessionForAgent(
         `Recipe tool name '${occupiedSearchTool.name}' is reserved by the session`,
       );
     }
+    const messaging = opts.sendMessageTool ? [opts.sendMessageTool] : [];
     const selectedToolNames = [
       ...tools,
+      ...messaging.map((tool) => tool.name),
       ...connectorLoadout.toolNames,
       ...mcpToolNames,
       ...toolSearchTools.map((tool) => tool.name),
@@ -1313,6 +1376,7 @@ async function createSessionForAgent(
     const customTools = [
       ...(environmentBash ? [environmentBash] : []),
       ...(opts.customTools ?? []).map((tool) => withExposure(tool, exposure)),
+      ...messaging,
       ...(wantsSubagents
         ? [createAgentTool(agentRuns, recipe.subagents, opts.agentToolOptions)]
         : []),

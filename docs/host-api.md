@@ -17,9 +17,7 @@ single session constructor:
 
 ```ts
 import { resolveRecipe } from "@introspection-ai/recipes/recipe";
-import {
-  createAgentSession,
-} from "@introspection-ai/recipes/session";
+import { createAgentSession } from "@introspection-ai/recipes/session";
 
 const recipe = resolveRecipe({ recipeDir });
 const agent = recipe.selectAgent(agentName);
@@ -129,20 +127,35 @@ turn's prompt names the date in that zone, and the built-in `today` tool and
 in-process children. Omitted fields fall back to the host's time zone and
 locale and the system clock; an unknown zone fails construction.
 
+### GenAI spans file
+
+When the session's `env` sets `PI_RECIPE_GENAI_SPANS_FILE`, the root session
+writes its GenAI spans to that path exactly as the
+[Pi extension](pi-extension.md#genai-spans) does, creating the parent
+directory. Child sessions don't write it.
+
 ### Persistent memory context
 
-Hosts can provide one durable memory index through `memory`. Recipes loads the
-index once during session construction and bounds the injected index content to
-200 lines and 25,000 UTF-8 bytes after XML escaping by default. Missing and
-empty indexes render nothing. The host owns the directory, persistence, and
-identity scope; Recipes assumes no filesystem layout.
+Hosts can provide one durable memory index through `memory`. The index never
+enters the system prompt, so the prompt stays the same for every owner. Each
+conversation instead snapshots it once, saves the snapshot in the session, and
+replays it as a `read` of the index right after the first user message: a
+continued or restored conversation sends the bytes it started with, and its
+cached prefix holds even after the agent rewrites the file. Compaction takes a
+new snapshot, since it rewrites the history anyway. The snapshot is bounded to
+200 lines and 25,000 UTF-8 bytes; a missing or empty index adds nothing. The
+host owns the directory, persistence, and identity scope; Recipes assumes no
+filesystem layout.
 
-The index should stay concise and can link to focused files in its directory.
-Recipes injects it without adding usage or precedence instructions.
+Memory is progressive: the index is the one file always loaded, so it stays
+concise and links to focused files in its directory, which the agent reads with
+its tools when the index or its instructions point there. Recipes adds no usage
+or precedence instructions.
 
 `memoryOverride` follows Pi's resource override pattern. It can replace, filter,
-or disable the loaded index before rendering. The exported `loadMemoryIndex`
-and `formatMemoryForPrompt` helpers let custom hosts use the same primitives.
+or disable the loaded index before it is snapshotted. The exported
+`loadMemoryIndex` and `formatMemoryForPrompt` helpers let custom hosts use the
+same primitives.
 Recipe-specific memory behavior belongs in `SYSTEM.md` or agent
 `system_instructions`, while the host binds the actual memory resource.
 
@@ -186,8 +199,9 @@ merge the two streams without copying root events. An injected `runController`
 owns its own observation contract and does not trigger this callback.
 
 The Pi extension records those same envelopes as non-context custom entries,
-so Pi's session and JSON event surfaces preserve child runs through their
-normal event machinery. Embedded hosts receive the observer directly and do
+all but the streaming `message_update` and `tool_execution_update` events, so
+Pi's session and JSON event surfaces preserve child runs through their normal
+event machinery. Embedded hosts receive the observer directly and do
 not need Pi entry transport.
 
 An injected `runController` is owned by the returned session handle.
@@ -251,7 +265,7 @@ host that needs structure-only traces can wrap its exporter with
 In tools mode the `execute_tool` span of an MCP tool carries `mcp.server.id`
 and `mcp.tool.name`, and `mcp.server.binding` when the host says where it bound
 the server from:
-`materializeMcpSession({ bindingOrigins: { attio: "live" } })`, with `live`
+`materializeMcpSession({ bindingOrigins: { crm: "live" } })`, with `live`
 for a project endpoint, `recipe` for an eval task's committed binding to a fake
 and `local` for an `introspection dev` local binding.
 

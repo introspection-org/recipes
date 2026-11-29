@@ -1,5 +1,49 @@
 # Changelog
 
+## [0.64.0](https://github.com/introspection-org/recipes/compare/v0.63.1...v0.64.0) (2026-11-29)
+
+
+### Features
+
+* **agents:** a subagent can message root or another run by name ([#603](https://github.com/introspection-org/recipes/issues/603)) ([839520d](https://github.com/introspection-org/recipes/commit/839520dc5a6474eeddf59dbded5de4366070b141))
+* **agents:** show a subagent's usage while it streams, and what its bash call is doing ([#602](https://github.com/introspection-org/recipes/issues/602)) ([032bfe9](https://github.com/introspection-org/recipes/commit/032bfe94b30125b0fa17d358280a31307c1d8b73))
+
+## [0.63.1](https://github.com/introspection-org/recipes/compare/v0.63.0...v0.63.1) (2026-11-26)
+
+
+### Bug Fixes
+
+* **pi:** keep a child's streaming events out of the parent session ([#600](https://github.com/introspection-org/recipes/issues/600)) ([287e5ea](https://github.com/introspection-org/recipes/commit/287e5eacbbaafb3ca6fe232da0ba2af0d0230505))
+* **pi:** start a session on the first of ai.model and ai.fallbacks with credentials ([#596](https://github.com/introspection-org/recipes/issues/596)) ([676089f](https://github.com/introspection-org/recipes/commit/676089fbf5fe7d726ceeb66a85e7bd5dbbf047c1))
+
+## [0.63.0](https://github.com/introspection-org/recipes/compare/v0.62.0...v0.63.0) (2026-11-23)
+
+
+### Features
+
+* an embedded session keeps the GenAI spans file too, when PI_RECIPE_GENAI_SPANS_FILE names one ([#593](https://github.com/introspection-org/recipes/issues/593)) ([97d436b](https://github.com/introspection-org/recipes/commit/97d436b3df4856571fd2bf3448cf2693db2017a1))
+
+## [0.62.0](https://github.com/introspection-org/recipes/compare/v0.61.1...v0.62.0) (2026-11-23)
+
+
+### Features
+
+* memory enters each conversation as a snapshotted read of MEMORY.md, not the system prompt ([#591](https://github.com/introspection-org/recipes/issues/591)) ([2777c7a](https://github.com/introspection-org/recipes/commit/2777c7a4d1168a05aa674194818808203aa209f0))
+
+## [0.61.1](https://github.com/introspection-org/recipes/compare/v0.61.0...v0.61.1) (2026-11-21)
+
+
+### Bug Fixes
+
+* **python:** locate Recipes' own files from the installed package, so a bundled Recipes finds python/shared ([#578](https://github.com/introspection-org/recipes/issues/578)) ([ea1c93c](https://github.com/introspection-org/recipes/commit/ea1c93c07448aef58269acf63a7c1c6b4fba90ed))
+
+## [0.61.0](https://github.com/introspection-org/recipes/compare/v0.60.1...v0.61.0) (2026-11-21)
+
+
+### Features
+
+* **python:** documents formats share one Python environment, a Recipe's Python project lives at its root ([#569](https://github.com/introspection-org/recipes/issues/569)) ([c29834b](https://github.com/introspection-org/recipes/commit/c29834bb34b0a79fb29448d3319199ae30494c22))
+
 ## [0.60.1](https://github.com/introspection-org/recipes/compare/v0.60.0...v0.60.1) (2026-11-21)
 
 

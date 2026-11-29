@@ -90,6 +90,8 @@ export interface RunBatchOptions extends Partial<Omit<BatchParams, "agent">> {
   directory?: string;
   /** Aborted to stop: no new line starts, and the lines in flight finish. */
   signal?: AbortSignal;
+  /** Aborted when a stopping batch can wait no longer: the lines in flight are closed and recorded canceled. */
+  cancel?: AbortSignal;
   /** Called after every line and when the batch stops. */
   onProgress?: (progress: BatchProgress) => Promise<void>;
   /**
@@ -219,6 +221,7 @@ export async function runBatch(
     controller,
     directory,
     signal,
+    cancel,
     onProgress,
     onResult,
     checkOutput,
@@ -266,6 +269,7 @@ export async function runBatch(
     },
     lineScope: baggageLineScope(batchId, baggage),
     ...(signal ? { signal } : {}),
+    ...(cancel ? { cancel } : {}),
     ...(onProgress ? { onProgress } : {}),
     ...(onResult ? { onResult } : {}),
     ...(checkOutput ? { checkOutput } : {}),
