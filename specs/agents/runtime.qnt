@@ -89,8 +89,23 @@ module runtime {
 
   action waitEnded(a: str): bool = {
     val s = sess.get(a)
-    all { ib.get(a).phase == ix::Waiting,
+    all { ib.get(a).phase == ix::Waiting, ib.get(a).from == ix::Busy,
       apply(a, ix::waitEnded(ib.get(a)), { ...s, inTool: false }, List()), accepted' = accepted, nextId' = nextId }
+  }
+
+  // A child's loop waits on its runs between turns; what it receives opens its next turn.
+  action loopWaitStarted(a: str): bool = all {
+    ib.get(a).phase == ix::Idle, not(sess.get(a).streaming),
+    apply(a, ix::waitStarted(ib.get(a)), sess.get(a), List()), accepted' = accepted, nextId' = nextId,
+  }
+
+  action loopWaitEnded(a: str): bool = {
+    val o = ix::waitEnded(ib.get(a))
+    val r = runStart(sess.get(a), o.result)
+    all { ib.get(a).phase == ix::Waiting, ib.get(a).from == ix::Idle,
+      apply(a, { ...o, result: List(), inbox: { ...o.inbox, phase: if (o.result.length() > 0) ix::Busy else ix::Idle } },
+        if (o.result.length() > 0) r.session else sess.get(a), if (o.result.length() > 0) r.read else List()),
+      accepted' = accepted, nextId' = nextId }
   }
 
   action piWouldStop(a: str): bool = {
@@ -120,7 +135,7 @@ module runtime {
   action step = {
     nondet a = AGENTS.oneOf()
     nondet k = Set(Steer, FollowUp).oneOf()
-    any { send(a, k), sessionUp(a), turnStarted(a), piModelStep(a), waitStarted(a), waitEnded(a), piWouldStop(a), piEndCheck(a), turnEnded(a), close(a) }
+    any { send(a, k), sessionUp(a), turnStarted(a), piModelStep(a), waitStarted(a), waitEnded(a), loopWaitStarted(a), loopWaitEnded(a), piWouldStop(a), piEndCheck(a), turnEnded(a), close(a) }
   }
 
   pure def count(l: List[Msg], id: int): int = l.foldl(0, (n, m) => if (m.id == id) n + 1 else n)
@@ -139,7 +154,13 @@ module runtime {
   val nothingStranded = AGENTS.forall(a => sess.get(a).streaming or sess.get(a).settling or
     (sess.get(a).steerQ.length() == 0 and sess.get(a).followQ.length() == 0))
 
-  val safe = inOrder and exactlyOnce and nothingReadWhileClosed and nothingStranded
+  // A wait between turns with something held has something to end with, so it ends.
+  val waitsWake = AGENTS.forall(a => {
+    val i = ib.get(a)
+    not(i.phase == ix::Waiting and i.from == ix::Idle and i.held.length() > 0 and not(i.woken))
+  })
+
+  val safe = inOrder and exactlyOnce and nothingReadWhileClosed and nothingStranded and waitsWake
 
   // Reachability witnesses: each should be violated, showing the model reads messages at all.
   val noAgentReadsThree = AGENTS.forall(a => seen.get(a).length() < 3)

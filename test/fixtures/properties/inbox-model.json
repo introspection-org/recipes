@@ -1,7 +1,7 @@
 [
   {
-    "seed": -1098302184,
-    "path": "125",
-    "counterexample": "[session up,send followUp,aborted wait /*replayPath=\"CCC:C\"*/]"
+    "seed": -1831241367,
+    "path": "24:3",
+    "counterexample": "[false,session up,send steer,turn ends,loop wait /*replayPath=\"AAAAG:V\"*/]"
   }
 ]

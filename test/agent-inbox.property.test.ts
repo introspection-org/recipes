@@ -144,6 +144,23 @@ const waitStarted = command(
 );
 
 // A wait whose signal has already aborted ends at once, with what is held.
+// The child's loop waits on its runs between turns; a message held already must end that wait at once.
+const loopWait = command(
+  "loop wait",
+  (m) => m.phase === "idle",
+  async (m, r) => {
+    let woke = false;
+    void r.inbox.waitStarted().then(() => (woke = true));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (m.held.length > 0 && !woke)
+      throw new Error(
+        `step ${r.step} (loop wait) broke a wait ending at once on held messages: held [${m.held}]`,
+      );
+    r.see(await r.inbox.waitEnded());
+    m.held = [];
+  },
+);
+
 const abortedWait = command(
   "aborted wait",
   (m) => m.phase === "busy",
@@ -226,6 +243,10 @@ const commands = fc.commands(
     fc.constant(waitStarted),
     fc.constant(waitEnded),
     fc.constant(abortedWait),
+    fc.constant(loopWait),
+    fc.constant(loopWait),
+    fc.constant(loopWait),
+    fc.constant(turnEnded),
     fc.constant(turnEnded),
     fc.constant(turnEnded),
     fc.constant(turnStarted),
@@ -391,14 +412,20 @@ describe("an inbox against its model", () => {
     async () => {
       await assertProperty(
         "inbox-model",
-        fc.asyncProperty(commands, async (cmds) => {
-          await fc.asyncModelRun(
-            () => ({
-              model: { phase: "starting" as InboxPhase, held: [], next: 0 },
-              real: new Real(),
-            }),
-            cmds,
-          );
+        // Half the runs start with the session up, so the steps after it get the length.
+        fc.asyncProperty(fc.boolean(), commands, async (up, cmds) => {
+          await fc.asyncModelRun(() => {
+            const real = new Real();
+            if (up) void real.inbox.started();
+            return {
+              model: {
+                phase: (up ? "busy" : "starting") as InboxPhase,
+                held: [],
+                next: 0,
+              },
+              real,
+            };
+          }, cmds);
         }),
       );
     },
@@ -453,6 +480,7 @@ describe("an inbox against its model", () => {
     expect([...ran].sort()).toEqual(
       [
         "aborted wait",
+        "loop wait",
         "close",
         "finish",
         "model call",

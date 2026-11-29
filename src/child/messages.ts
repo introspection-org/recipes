@@ -304,6 +304,8 @@ export class AgentInbox {
           this.phase === "waiting" ? this.beforeWait : this.phase;
         this.phase = "waiting";
         this.wake = resolve;
+        // Between turns, what is held is what the agent waits for; in a turn, held follow-ups wait for its end.
+        if (this.beforeWait === "idle" && this.held.length > 0) resolve();
       });
       if (signal?.aborted) return resolve();
       signal?.addEventListener("abort", () => resolve(), { once: true });

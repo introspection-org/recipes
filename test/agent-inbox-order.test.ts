@@ -27,3 +27,22 @@ describe("an inbox flush", () => {
     expect(sent).toEqual(["first", "second", "third", "fourth"]);
   });
 });
+
+describe("a wait", () => {
+  it("whose signal has already aborted still ends with what is held", async () => {
+    const inbox = new AgentInbox(async () => {}, { phase: "busy" });
+    await inbox.deliver(message("held", "followUp"));
+    await inbox.waitStarted(AbortSignal.abort());
+    expect((await inbox.waitEnded()).map(({ text }) => text)).toEqual(["held"]);
+  });
+
+  it("entered between turns with a message held ends at once", async () => {
+    const inbox = new AgentInbox(async () => {}, { phase: "busy" });
+    await inbox.turnEnded();
+    await inbox.deliver(message("arrived as the turn ended", "steer"));
+    await inbox.waitStarted();
+    expect((await inbox.waitEnded()).map(({ text }) => text)).toEqual([
+      "arrived as the turn ended",
+    ]);
+  });
+});
