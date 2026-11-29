@@ -42,6 +42,7 @@ const batches: AgentBatches = {
   summary: () => summary,
   settled: () => new Promise(() => {}),
   stop: () => summary,
+  untilBlocked: () => new Promise(() => {}),
   messageBlocked: async () => [],
   stopNow: () => new Promise(() => {}),
   stopAll: async () => {},

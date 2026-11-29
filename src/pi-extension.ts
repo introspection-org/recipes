@@ -268,6 +268,8 @@ interface ChildRun extends ChildRunSnapshot {
   queued?: boolean;
   /** Why it cannot carry on, while it waits for a reply (`send_message` blocked). */
   blocked?: string;
+  /** Waits that also end once it is blocked. */
+  blockedWaiters?: Set<() => void>;
   /** Why its work failed, as it reported (`send_message` failed). */
   reportedFailure?: string;
   /** Its messages, held until its session starts. */
@@ -921,13 +923,13 @@ export function createRecipesExtension(
       );
       return controllerSummary(run);
     },
-    async wait(id, signal) {
+    async wait(id, signal, options) {
       const run = findRunSnapshot(id);
       if (!run) throw new Error(`Unknown agent run: ${id}`);
       if (run.status !== "running" || !childRuns.has(id)) {
         return controllerSummary(run);
       }
-      await waitForRun(childRuns.get(id)!, signal);
+      await waitForRun(childRuns.get(id)!, signal, options?.orBlocked);
       return controllerSummary(findRunSnapshot(id)!);
     },
     async message(id, message) {
@@ -939,6 +941,8 @@ export function createRecipesExtension(
       const run = childRuns.get(id);
       if (!run) throw new Error(`Unknown agent run: ${id}`);
       if (run.status === "running") {
+        // A blocked run takes this as its reply: a wait from now on waits for it again.
+        delete run.blocked;
         // Its inbox keeps this behind older messages; a queued run gets it with its first prompt.
         await run.inbox.deliver({
           from: ROOT_AGENT,
@@ -1902,6 +1906,8 @@ export function createRecipesExtension(
           const current = run as ChildRun;
           if (reason === undefined) delete current.blocked;
           else current.blocked = reason;
+          if (reason !== undefined)
+            for (const wake of current.blockedWaiters ?? []) wake();
           current.notifyUpdate();
         },
         setFailed(reason) {
@@ -1979,19 +1985,22 @@ export function createRecipesExtension(
   async function waitForRun(
     run: ChildRun,
     signal?: AbortSignal,
+    orBlocked = false,
   ): Promise<void> {
-    if (!signal) {
-      await run.promise;
-      return;
-    }
-    if (signal.aborted) return;
+    if (signal?.aborted || (orBlocked && run.blocked !== undefined)) return;
     let onAbort: () => void = () => {};
     const aborted = new Promise<void>((resolve) => {
       onAbort = resolve;
-      signal.addEventListener("abort", onAbort, { once: true });
+      signal?.addEventListener("abort", onAbort, { once: true });
     });
-    await Promise.race([run.promise, aborted]);
-    signal.removeEventListener("abort", onAbort);
+    let onBlocked: () => void = () => {};
+    const blocked = new Promise<void>((resolve) => {
+      onBlocked = resolve;
+      if (orBlocked) (run.blockedWaiters ??= new Set()).add(onBlocked);
+    });
+    await Promise.race([run.promise, aborted, blocked]);
+    signal?.removeEventListener("abort", onAbort);
+    run.blockedWaiters?.delete(onBlocked);
   }
 
   return (pi) => {

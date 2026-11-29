@@ -240,7 +240,12 @@ export interface AgentRunController {
     cwd?: string;
     onUpdate?: (summary: AgentRunSummary) => void | Promise<void>;
   }): Promise<AgentRunSummary>;
-  wait(id: string, signal?: AbortSignal): Promise<AgentRunSummary>;
+  /** Resolves once the run settles, or with `orBlocked`, also while it is blocked. */
+  wait(
+    id: string,
+    signal?: AbortSignal,
+    options?: { orBlocked?: boolean },
+  ): Promise<AgentRunSummary>;
   message(id: string, message: string): Promise<AgentRunSummary>;
   interrupt(id: string): Promise<AgentRunSummary>;
   close(id: string): Promise<AgentRunSummary>;
@@ -694,7 +699,16 @@ export function createAgentTool(
   async function waitForBatch(id: string, signal: AbortSignal | undefined) {
     const batches = opts.batches!;
     const end = await waitOrMessage(
-      (stop) => Promise.race([batches.settled(id), untilAborted(stop)]),
+      (stop) =>
+        Promise.race([
+          batches.settled(id),
+          untilAborted(stop),
+          batches
+            .untilBlocked(id, stop)
+            .then(() =>
+              batches.summary(id).blocked ? ("blocked" as const) : undefined,
+            ),
+        ]),
       signal,
       (messages) => {
         const batch = batches.summary(id);
@@ -702,6 +716,13 @@ export function createAgentTool(
       },
     );
     if ("reply" in end) return end.reply;
+    if (end.value === "blocked") {
+      const batch = batches.summary(id);
+      return batchResult(
+        batch,
+        `${batchLine(batch)}\nIt starts no new row while one is blocked: message the batch id to answer every blocked row, or a row's run id to answer it alone.${heldMessages(end.held)}`,
+      );
+    }
     if (end.value)
       return batchResult(
         end.value,
@@ -729,7 +750,7 @@ export function createAgentTool(
     // after this call returns, and the run may take far longer.
     const end = await waitOrMessage(
       (stop) =>
-        controller.wait(id, stop).then(
+        controller.wait(id, stop, { orBlocked: true }).then(
           (summary) => ({ summary }),
           (error: unknown) => ({ error }),
         ),
@@ -751,6 +772,12 @@ export function createAgentTool(
       run = fallback;
     } else {
       run = end.value.summary;
+    }
+    if (!terminal(run) && run.blocked !== undefined) {
+      return result(
+        run,
+        `${runLine(run)} is blocked: ${run.blocked}\nIt waits for your reply: message it to carry on, or close it.${heldMessages(end.held)}`,
+      );
     }
     if (!terminal(run)) {
       return result(

@@ -59,6 +59,8 @@ export interface AgentBatches {
   settled(id: string): Promise<AgentBatchSummary>;
   /** Stops starting rows; the rows in flight finish. */
   stop(id: string): AgentBatchSummary;
+  /** Resolves while any row is blocked, at once if one is, or when `signal` aborts. */
+  untilBlocked(id: string, signal?: AbortSignal): Promise<void>;
   /** Sends `text` to each blocked row, as the reply it waits for; returns the rows it reached. */
   messageBlocked(id: string, text: string): Promise<string[]>;
   /**
@@ -91,6 +93,7 @@ export interface AgentBatchDeps {
 
 interface Batch {
   summary: AgentBatchSummary;
+  untilBlocked(signal?: AbortSignal): Promise<void>;
   /** The runs its rows started. */
   runIds: Set<string>;
   done: Promise<AgentBatchSummary>;
@@ -265,6 +268,15 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
       };
       const batch: Batch = {
         summary,
+        async untilBlocked(signal) {
+          while (!anyBlocked() && !signal?.aborted)
+            await new Promise<void>((resolve) => {
+              wakers.add(resolve);
+              signal?.addEventListener("abort", () => resolve(), {
+                once: true,
+              });
+            });
+        },
         runIds,
         stop,
         cancel,
@@ -343,6 +355,7 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
       return live(batch);
     },
     has: (id) => batches.has(id),
+    untilBlocked: (id, signal) => require(id).untilBlocked(signal),
     async messageBlocked(id, text) {
       const batch = require(id);
       const reached: string[] = [];

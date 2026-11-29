@@ -268,7 +268,7 @@ describe("agent tool waiting", () => {
       undefined as never,
     );
 
-    expect(runs.wait).toHaveBeenCalledWith(id, signal);
+    expect(runs.wait).toHaveBeenCalledWith(id, signal, { orBlocked: true });
     expect(text(result)).toBe(
       `run ${id} (explorer: Explore) [completed · 00:00]\nfound it`,
     );
@@ -343,7 +343,7 @@ describe("agent tool waiting", () => {
       undefined as never,
     );
 
-    expect(runs.wait).toHaveBeenCalledWith(id, undefined);
+    expect(runs.wait).toHaveBeenCalledWith(id, undefined, { orBlocked: true });
     expect(text(result)).toBe(
       `run ${id} (explorer: Explore) [completed · 00:00]\nfound it`,
     );

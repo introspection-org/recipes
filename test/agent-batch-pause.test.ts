@@ -187,6 +187,14 @@ describe("a row that reports its own outcome", () => {
       "row row-0 blocked: platform unavailable: GET /v1/runtimes 500",
     );
     expect(session.createChildAgentRunner).toHaveBeenCalledTimes(2);
+    // A wait after the notice, and another, return at once: the row still waits for its reply.
+    for (let again = 0; again < 2; again += 1) {
+      const waited = await session.agent({ action: "wait", id });
+      expect(text(waited)).toContain(
+        "row row-0 blocked: platform unavailable: GET /v1/runtimes 500",
+      );
+      expect(waited.details.batch.outcome).toBeUndefined();
+    }
     const sent = await session.agent({
       action: "message",
       id,
@@ -216,6 +224,10 @@ describe("a row that reports its own outcome", () => {
     const run = waited.details.agent.agent_run_id;
     const status = await session.agent({ action: "status", id: run });
     expect(text(status)).toContain("blocked: no credentials");
+    for (let again = 0; again < 2; again += 1) {
+      const waitedAgain = await session.agent({ action: "wait", id: run });
+      expect(text(waitedAgain)).toContain("is blocked: no credentials");
+    }
     await session.agent({ action: "message", id: run, message: "use mine" });
     const done = await session.agent({ action: "wait", id: run });
     expect(done.details.agent.status).toBe("completed");
