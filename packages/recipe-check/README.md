@@ -10,6 +10,8 @@ The checker validates the portable authored contract:
   declared skill or subagent references;
 - package and agent MCP authorization policy;
 - direct-child `judges/*.yaml` definitions (`online` and `mission`) and their typed authored schema;
+- direct-child `training/*.yaml` training specs: their closed shape, the
+  agent they train, the files they name, and that `.recipeignore` keeps them;
 - dependency lockfile presence and npm lockfile identity;
 - the optional `package.json#pi.evals` eval layout (or its `evals/vitest`,
   `evals/harbor`, `evals/lib`, `evals/sources`, `fakes`, `evals/cases`

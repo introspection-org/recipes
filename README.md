@@ -177,6 +177,7 @@ Recipe that was never checked can start with errors the validator would catch.
 - [Interactions](docs/interactions.md)
 - [MCP configuration](docs/mcp-configuration.md)
 - [Recipe judges](docs/recipe-judges.md)
+- [Recipe training specs](docs/recipe-training.md)
 
 ## Contributing
 

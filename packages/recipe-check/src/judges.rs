@@ -16,7 +16,7 @@ use crate::spec::{
     validate_mission_judge as validate_mission_judge_spec, MissionJudgeDefinition,
     LLM_MAX_OUTPUT_TOKENS, MAX_JUDGE_QUESTIONS, MISSION_JUDGE_TYPE, ONLINE_JUDGE_TYPE,
 };
-use crate::{span_from_message, validate_ai_block, AiOwner, CheckContext};
+use crate::{validate_ai_block, AiOwner, CheckContext};
 
 const JUDGES_DIR: &str = "judges";
 const TOP_LEVEL_FIELDS: &[&str] = &[
@@ -76,49 +76,13 @@ pub(super) fn validate_judges(ctx: &mut CheckContext) -> usize {
 }
 
 fn validate_judge(path: &str, ctx: &mut CheckContext) -> ValidatedJudge {
-    let Some(content) = ctx.content(path).map(str::to_owned) else {
-        ctx.error(
-            "judge.unreadable",
-            path,
-            "Judge YAML content was not provided",
-            Some("supply judge YAML content to the validator"),
-        );
+    let Some((content, map)) = crate::read_yaml_mapping(path, "judge", "Judge", ctx) else {
         return ValidatedJudge {
             path: path.to_owned(),
             name: None,
         };
     };
-
-    let parsed: Value = match serde_saphyr::from_str(&content) {
-        Ok(value) => value,
-        Err(err) => {
-            let message = err.to_string();
-            ctx.error_at(
-                "judge.yaml_malformed",
-                path,
-                span_from_message(&message),
-                format!("Judge file is not valid YAML: {message}"),
-                Some("fix the YAML syntax"),
-            );
-            return ValidatedJudge {
-                path: path.to_owned(),
-                name: None,
-            };
-        }
-    };
-
-    let Some(map) = parsed.as_object() else {
-        ctx.error(
-            "judge.invalid",
-            path,
-            "Judge file must contain a YAML mapping",
-            Some("make the top-level YAML value a mapping"),
-        );
-        return ValidatedJudge {
-            path: path.to_owned(),
-            name: None,
-        };
-    };
+    let map = &map;
 
     match map.get("type") {
         None => {}
@@ -269,7 +233,7 @@ fn validate_name(map: &Map<String, Value>, path: &str, ctx: &mut CheckContext) -
     }
 }
 
-fn is_portable_name(name: &str) -> bool {
+pub(crate) fn is_portable_name(name: &str) -> bool {
     !name.is_empty()
         && name.split('-').all(|part| {
             !part.is_empty()
@@ -841,7 +805,7 @@ fn regex_literal(value: &str) -> Result<Option<(&str, &str)>, String> {
     Ok(Some((&value[1..index], flags)))
 }
 
-fn reject_unknown_fields(
+pub(crate) fn reject_unknown_fields(
     map: &Map<String, Value>,
     known: &[&str],
     code: &str,

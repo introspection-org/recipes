@@ -10,6 +10,7 @@ mod prompts;
 pub mod resources;
 pub mod spec;
 pub mod template;
+mod training;
 
 pub use prompts::{Suggestion, SUGGESTION_PLACEHOLDERS};
 
@@ -316,6 +317,7 @@ pub fn check_recipe_files(input: &RecipeFiles) -> Report {
     let mut ctx = CheckContext::new(input);
     let mut resource_counts = BTreeMap::new();
 
+    let mut training_agents = None;
     let package = read_package(&mut ctx);
     if let Some(package) = package {
         validate_package_identity(&package, &mut ctx);
@@ -346,13 +348,14 @@ pub fn check_recipe_files(input: &RecipeFiles) -> Report {
             }
         }
         let uninstalled = uninstalled_agent_dependencies(&package, &ctx);
+        let agent_names = AgentSet {
+            by_name: declared_agent_names(&agent_paths, &ctx),
+            uninstalled: uninstalled.clone(),
+        };
         if let Some(paths) = resources.get("prompts") {
-            let agent_names = AgentSet {
-                by_name: declared_agent_names(&agent_paths, &ctx),
-                uninstalled: uninstalled.clone(),
-            };
             prompts::validate_prompt_templates(paths, &agent_names, &mut ctx);
         }
+        training_agents = Some(agent_names);
         validate_agents(
             &agent_paths,
             &resources,
@@ -367,6 +370,10 @@ pub fn check_recipe_files(input: &RecipeFiles) -> Report {
     let judge_count = judges::validate_judges(&mut ctx);
     if judge_count > 0 {
         resource_counts.insert("judges".to_owned(), judge_count);
+    }
+    let training_count = training::validate_training(training_agents.as_ref(), &mut ctx);
+    if training_count > 0 {
+        resource_counts.insert("training".to_owned(), training_count);
     }
 
     if let Some(source) = ctx.content(PACKAGE_JSON).map(str::to_owned) {
@@ -2236,6 +2243,20 @@ fn eval_path(value: &JsonValue, label: &str, ctx: &mut CheckContext) -> Option<S
         );
         return None;
     };
+    if let Some(reason) = package_path_problem(raw) {
+        ctx.error(
+            EVALS_PATH_INVALID,
+            PACKAGE_JSON,
+            format!("{label} {reason}: '{raw}'"),
+            Some(EVALS_PATH_HELP),
+        );
+        return None;
+    }
+    Some(normalize_relative(raw))
+}
+
+/// Why `raw` is not a plain, normalized path inside the package, if it is not.
+fn package_path_problem(raw: &str) -> Option<&'static str> {
     let reason = if raw.trim().is_empty() {
         Some("must be non-empty")
     } else if raw.contains('\\') {
@@ -2250,7 +2271,7 @@ fn eval_path(value: &JsonValue, label: &str, ctx: &mut CheckContext) -> Option<S
         None
     };
     let normalized = normalize_relative(raw);
-    let reason = reason.or_else(|| {
+    reason.or_else(|| {
         if normalized.is_empty() || normalized == "." {
             Some("must name a directory below the package root")
         } else if normalized
@@ -2261,17 +2282,7 @@ fn eval_path(value: &JsonValue, label: &str, ctx: &mut CheckContext) -> Option<S
         } else {
             None
         }
-    });
-    if let Some(reason) = reason {
-        ctx.error(
-            EVALS_PATH_INVALID,
-            PACKAGE_JSON,
-            format!("{label} {reason}: '{raw}'"),
-            Some(EVALS_PATH_HELP),
-        );
-        return None;
-    }
-    Some(normalized)
+    })
 }
 
 fn validate_eval_suites(layout: &EvalLayout, ctx: &mut CheckContext) {
@@ -2618,7 +2629,7 @@ fn judge_reference_is_path(reference: &str) -> bool {
 
 /// The `name` of every online judge in `judges/`, or `None` when a judge file
 /// was not supplied or does not parse, since a name could hide there.
-fn online_judge_names(ctx: &CheckContext) -> Option<BTreeSet<String>> {
+pub(crate) fn online_judge_names(ctx: &CheckContext) -> Option<BTreeSet<String>> {
     let mut names = BTreeSet::new();
     for file in ctx.child_files("judges") {
         let lower = file.to_ascii_lowercase();
@@ -2947,6 +2958,14 @@ fn recipe_ignore_excludes_dir(path: &str, patterns: &[RecipeIgnorePattern]) -> b
     let segments: Vec<&str> = path.split('/').collect();
     (1..=segments.len())
         .any(|end| recipe_ignore_matches(&segments[..end].join("/"), true, patterns))
+}
+
+/// Whether the runtime leaves out file `path`: an ancestor directory is
+/// pruned, or the file itself is ignored.
+fn recipe_ignore_excludes_file(path: &str, patterns: &[RecipeIgnorePattern]) -> bool {
+    path.rsplit_once('/')
+        .is_some_and(|(directory, _)| recipe_ignore_excludes_dir(directory, patterns))
+        || recipe_ignore_matches(path, false, patterns)
 }
 
 fn resource_patterns(
@@ -6209,6 +6228,52 @@ fn has_glob(value: &str) -> bool {
 
 fn is_yaml_path(path: &str) -> bool {
     matches!(extension(path), Some("yaml" | "yml"))
+}
+
+/// Read a file-discovered YAML resource (a judge, a training spec) as a
+/// mapping, with its source; report `{code}.unreadable`, `{code}.yaml_malformed`
+/// or `{code}.invalid` and return `None` otherwise. `label` starts each message.
+fn read_yaml_mapping(
+    path: &str,
+    code: &str,
+    label: &str,
+    ctx: &mut CheckContext,
+) -> Option<(String, serde_json::Map<String, JsonValue>)> {
+    let Some(content) = ctx.content(path).map(str::to_owned) else {
+        ctx.error(
+            format!("{code}.unreadable"),
+            path,
+            format!("{label} YAML content was not provided"),
+            Some(format!(
+                "supply {} YAML content to the validator",
+                label.to_ascii_lowercase()
+            )),
+        );
+        return None;
+    };
+    match serde_saphyr::from_str::<JsonValue>(&content) {
+        Ok(JsonValue::Object(map)) => Some((content, map)),
+        Ok(_) => {
+            ctx.error(
+                format!("{code}.invalid"),
+                path,
+                format!("{label} file must contain a YAML mapping"),
+                Some("make the top-level YAML value a mapping"),
+            );
+            None
+        }
+        Err(err) => {
+            let message = err.to_string();
+            ctx.error_at(
+                format!("{code}.yaml_malformed"),
+                path,
+                span_from_message(&message),
+                format!("{label} file is not valid YAML: {message}"),
+                Some("fix the YAML syntax"),
+            );
+            None
+        }
+    }
 }
 
 fn is_loadable_extension_file(ctx: &CheckContext, path: &str) -> bool {

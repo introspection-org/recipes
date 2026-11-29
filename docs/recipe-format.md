@@ -390,6 +390,34 @@ defined in [Recipe judges](recipe-judges.md). The Recipe Format owns this
 declarative evaluation contract; [Running judges](judges.md) covers execution,
 and hosts own credentials, persistence, and result processing.
 
+## Training specs
+
+A Recipe MAY include training specs as direct `.yaml` or `.yml` children of
+`training/`. Nested files are not specs. A spec's name is its file name
+without the extension, in lowercase kebab-case. It names the agent it trains,
+the dataset labels it selects, where each example's answer comes from and how
+the model is trained; anything more complex is Recipe code it names in
+`target.script`. A spec ships with the Recipe, so `.recipeignore` MUST NOT
+exclude it.
+
+The fields and their rules are defined in
+[Recipe training specs](recipe-training.md). `recipe-check` reports:
+
+| Code                               | Severity | Rule                                                                                                          |
+| ---------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------- |
+| `training.yaml_malformed`          | error    | A spec is not valid YAML.                                                                                     |
+| `training.unreadable`              | error    | A spec's content was not supplied.                                                                            |
+| `training.invalid`                 | error    | A spec is not a mapping, lacks `select.include`, or has a wrong type, enum value or number, or breaks a rule. |
+| `training.unknown_field`           | error    | A spec has a field the format does not define, anywhere but inside `train.options.<provider>`.                |
+| `training.name_invalid`            | error    | A spec's file name is not lowercase kebab-case.                                                               |
+| `training.name_duplicate`          | error    | `<name>.yaml` and `<name>.yml` both exist.                                                                    |
+| `training.agent_unknown`           | error    | A spec's `agent`, or the default `agent`, names no agent the Recipe declares.                                 |
+| `training.path_invalid`            | error    | A spec's path is absolute, leaves the Recipe or is a glob, or a script is not a `.py` file.                   |
+| `training.path_missing`            | error    | A spec's path names a file that does not exist.                                                               |
+| `training.judge_unknown`           | error    | `train.rl.reward.judge` names no online judge in `judges/`.                                                   |
+| `training.ignored`                 | warning  | `.recipeignore` excludes a spec.                                                                              |
+| `training.recipeignore_unreadable` | warning  | `.recipeignore` content was not supplied, so spec exclusion was not checked.                                  |
+
 ## Instructions, skills, prompts, and extensions
 
 `SYSTEM.md`, when present, is package-wide instruction source. Agent
