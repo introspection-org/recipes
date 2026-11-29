@@ -15,6 +15,7 @@ import {
 import {
   renderAgentMessages,
   type AgentInbox,
+  type AgentRunMessage,
   type ReportedUsage,
 } from "./child/messages.js";
 import type { AgentBatchSummary, AgentBatches } from "./batch/agent-batches.js";
@@ -297,6 +298,31 @@ function batchLine(batch: AgentBatchSummary): string {
   return `batch ${batch.batch_id} (${batch.agent}) [${batch.rows} rows · ${state}] results: ${batch.results_path}`;
 }
 
+const WHILE_YOU_WAITED =
+  "Messages while you waited, in the order they were sent:";
+
+/** A wait's result for messages that ended it before what it waited on. */
+function stillRunning(messages: AgentRunMessage[], line: string): string {
+  return [
+    WHILE_YOU_WAITED,
+    renderAgentMessages(messages),
+    "",
+    `${line} is still running; wait again to keep waiting.`,
+  ].join("\n");
+}
+
+/** Resolves when `signal` aborts, at once when it already has; never without one. */
+function untilAborted(signal: AbortSignal | undefined): Promise<undefined> {
+  return new Promise((resolve) => {
+    if (!signal) return;
+    if (signal.aborted) resolve(undefined);
+    else
+      signal.addEventListener("abort", () => resolve(undefined), {
+        once: true,
+      });
+  });
+}
+
 function batchResult(batch: AgentBatchSummary, text: string) {
   return {
     content: [{ type: "text" as const, text }],
@@ -484,52 +510,70 @@ export function createAgentTool(
     },
   });
 
-  /** Block until the batch ends, or a message arrives; an abort stops the wait, never the batch. */
-  async function waitForBatch(id: string, signal: AbortSignal | undefined) {
-    const batches = opts.batches!;
+  /**
+   * Wait for `settle`, which ends when its signal aborts, unless a message
+   * arrives first and `onMessage` answers with it. A message that arrives as
+   * the wait settles is held again for the next one.
+   */
+  async function waitOrMessage<T, R>(
+    settle: (stop: AbortSignal | undefined) => Promise<T>,
+    signal: AbortSignal | undefined,
+    onMessage: (messages: AgentRunMessage[]) => R | undefined,
+  ): Promise<{ reply: R } | { value: T }> {
     const listening = new AbortController();
     const stopListening = () => listening.abort();
-    const aborted = new Promise<"aborted">((resolve) =>
-      listening.signal.addEventListener("abort", () => resolve("aborted"), {
-        once: true,
-      }),
-    );
     signal?.addEventListener("abort", stopListening, { once: true });
+    // A listener added to an aborted signal never fires.
     if (signal?.aborted) listening.abort();
     const message = opts.inbox?.next(listening.signal);
+    // Without an inbox nothing else ends the wait, so `settle` gets the caller's signal as it is.
+    const settled = settle(opts.inbox ? listening.signal : signal);
     let reported = false;
     try {
       const first = await Promise.race([
-        batches.settled(id).then((batch) => ({ batch })),
-        aborted.then(() => ({ aborted: true as const })),
+        settled.then((value) => ({ value })),
         ...(message ? [message.then((received) => ({ received }))] : []),
       ]);
-      if ("received" in first && first.received) {
-        reported = true;
-        const batch = batches.summary(id);
-        return batchResult(
-          batch,
-          [
-            "Messages while you waited, in the order they were sent:",
-            renderAgentMessages(first.received),
-            "",
-            `${batchLine(batch)} is still running; wait again to keep waiting.`,
-          ].join("\n"),
-        );
-      }
-      if ("batch" in first)
-        return batchResult(first.batch, batchLine(first.batch));
-      const batch = batches.summary(id);
-      return batchResult(
-        batch,
-        `Stopped waiting: ${batchLine(batch)} keeps running.`,
-      );
+      if (!("received" in first)) return first;
+      const reply = first.received ? onMessage(first.received) : undefined;
+      if (reply === undefined) return { value: await settled };
+      reported = true;
+      return { reply };
     } finally {
       signal?.removeEventListener("abort", stopListening);
       listening.abort();
       const late = reported ? undefined : await message;
       if (late?.length) opts.inbox!.restore(late);
     }
+  }
+
+  /** The follow-ups held during a wait, in send order, to end its result with. */
+  function heldMessages(): string {
+    const held = opts.inbox?.take() ?? [];
+    return held.length
+      ? `\n\n${WHILE_YOU_WAITED}\n${renderAgentMessages(held)}`
+      : "";
+  }
+
+  /** Block until the batch ends, or a message arrives; an abort stops the wait, never the batch. */
+  async function waitForBatch(id: string, signal: AbortSignal | undefined) {
+    const batches = opts.batches!;
+    const end = await waitOrMessage(
+      (stop) => Promise.race([batches.settled(id), untilAborted(stop)]),
+      signal,
+      (messages) => {
+        const batch = batches.summary(id);
+        return batchResult(batch, stillRunning(messages, batchLine(batch)));
+      },
+    );
+    if ("reply" in end) return end.reply;
+    if (end.value)
+      return batchResult(end.value, `${batchLine(end.value)}${heldMessages()}`);
+    const batch = batches.summary(id);
+    return batchResult(
+      batch,
+      `Stopped waiting: ${batchLine(batch)} keeps running.${heldMessages()}`,
+    );
   }
 
   /**
@@ -542,82 +586,55 @@ export function createAgentTool(
     onUpdate?: (update: ReturnType<typeof result>) => void,
   ) {
     const id = typeof target === "string" ? target : target.agent_run_id;
+    const current = () =>
+      controller.get(id) ?? (typeof target === "string" ? null : target);
     // The wait is the row on screen while it lasts, so it shows the run's progress.
     const showProgress = () => {
-      const current = controller.get(id);
-      if (current && !terminal(current))
-        onUpdate?.(result(current, `Waiting for ${runLine(current)}`));
+      const run = controller.get(id);
+      if (run && !terminal(run))
+        onUpdate?.(result(run, `Waiting for ${runLine(run)}`));
     };
     const progress = onUpdate ? setInterval(showProgress, 1000) : undefined;
     progress?.unref?.();
     showProgress();
-    // A message ends the wait whichever run it is on: Pi would steer it only
-    // after this call returns, and the run may take far longer.
-    const listening = new AbortController();
-    const stopListening = () => listening.abort();
-    signal?.addEventListener("abort", stopListening, { once: true });
-    // A listener added to an aborted signal never fires.
-    if (signal?.aborted) listening.abort();
-    const message = opts.inbox?.next(listening.signal);
-    let reported = false;
-    let run: AgentRunSummary;
+    let end;
     try {
-      const settled = controller
-        .wait(id, opts.inbox ? listening.signal : signal)
-        .then(
-          (summary) => ({ summary }),
-          (error: unknown) => ({ error }),
-        );
-      const first = await Promise.race([
-        settled,
-        ...(message ? [message.then((received) => ({ received }))] : []),
-      ]);
-      if ("received" in first && first.received) {
-        const current =
-          controller.get(id) ?? (typeof target === "string" ? null : target);
-        if (current) {
-          reported = true;
-          return result(
-            current,
-            [
-              "Messages while you waited, in the order they were sent:",
-              renderAgentMessages(first.received),
-              "",
-              `${runLine(current)} is still running; wait again to keep waiting.`,
-            ].join("\n"),
-          );
-        }
-      }
-      const outcome = "received" in first ? await settled : first;
-      if ("error" in outcome) {
-        const fallback =
-          controller.get(id) ?? (typeof target === "string" ? null : target);
-        if (!signal?.aborted || !fallback) throw outcome.error;
-        run = fallback;
-      } else {
-        run = outcome.summary;
-      }
+      // A message ends the wait whichever run it is on: Pi would steer it only
+      // after this call returns, and the run may take far longer.
+      end = await waitOrMessage(
+        (stop) =>
+          controller.wait(id, stop).then(
+            (summary) => ({ summary }),
+            (error: unknown) => ({ error }),
+          ),
+        signal,
+        (messages) => {
+          const run = current();
+          return run
+            ? result(run, stillRunning(messages, runLine(run)))
+            : undefined;
+        },
+      );
     } finally {
       clearInterval(progress);
-      signal?.removeEventListener("abort", stopListening);
-      listening.abort();
-      // A message that arrived as the run settled was taken by the losing branch.
-      const late = reported ? undefined : await message;
-      if (late?.length) opts.inbox!.restore(late);
     }
-    // Follow-ups held during the wait come with its end, in send order.
-    const held = opts.inbox?.take() ?? [];
-    const messages = held.length
-      ? `\n\nMessages while you waited, in the order they were sent:\n${renderAgentMessages(held)}`
-      : "";
+    if ("reply" in end) return end.reply;
+    let run: AgentRunSummary;
+    if ("error" in end.value) {
+      const fallback = current();
+      if (!signal?.aborted || !fallback) throw end.value.error;
+      run = fallback;
+    } else {
+      run = end.value.summary;
+    }
     if (!terminal(run)) {
       return result(
         run,
-        `Stopped waiting: ${runLine(run)} keeps working; its result reaches you when it finishes.${messages}`,
+        `Stopped waiting: ${runLine(run)} keeps working; its result reaches you when it finishes.${heldMessages()}`,
       );
     }
     acknowledge(run);
-    return result(run, `${statusBlock(run)}${messages}`);
+    return result(run, `${statusBlock(run)}${heldMessages()}`);
   }
 }
 

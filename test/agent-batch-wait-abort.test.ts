@@ -1,4 +1,4 @@
-/** A batch wait under an already-aborted signal returns at once, with or without an inbox. */
+/** A batch wait ends at once under an aborted signal, and hands back the follow-ups held for it. */
 
 import { describe, expect, it } from "vitest";
 import {
@@ -10,6 +10,7 @@ import type {
   AgentBatches,
   AgentBatchSummary,
 } from "../src/batch/agent-batches.js";
+import { AgentInbox } from "../src/child/messages.js";
 
 const summary: AgentBatchSummary = {
   batch_id: "batch-1",
@@ -62,5 +63,41 @@ describe("a batch wait under an aborted signal", () => {
       new Promise<"hung">((resolve) => setTimeout(() => resolve("hung"), 500)),
     ]);
     expect(result).not.toBe("hung");
+  });
+});
+
+describe("a batch wait's end", () => {
+  it("hands back the follow-ups held for busy root, in send order", async () => {
+    const sent: string[] = [];
+    const inbox = new AgentInbox(
+      async (message) => {
+        sent.push(message.text);
+      },
+      () => true,
+    );
+    for (const text of ["first", "second"])
+      await inbox.deliver({
+        from: "a",
+        fromId: "agent-run-1",
+        text,
+        deliver: "followUp",
+      });
+    const done = { ...summary, running: 0 };
+    const tool = createAgentTool(controller, new Map([["explorer", {}]]), {
+      batches: { ...batches, settled: async () => done },
+      inbox,
+    });
+    const result = await tool.execute(
+      "w",
+      { action: "wait", id: summary.batch_id },
+      undefined,
+      undefined,
+      {} as any,
+    );
+    const text =
+      result.content[0]!.type === "text" ? result.content[0]!.text : "";
+    expect(text).toMatch(/Messages while you waited[\s\S]*first[\s\S]*second/);
+    expect(inbox.hasHeld()).toBe(false);
+    expect(sent).toEqual([]);
   });
 });
