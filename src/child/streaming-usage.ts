@@ -19,8 +19,10 @@ interface StreamingUsage {
   output: number;
   cacheRead: number;
   cacheWrite: number;
-  /** Cost the provider has reported so far: input and cache, priced at the start. */
+  /** Cost the provider has reported so far, less its output cost. */
   cost: number;
+  /** Output cost the provider has reported so far, covering `output` tokens. */
+  outputCost: number;
   chars: number;
 }
 
@@ -44,6 +46,14 @@ const asRecord = (value: unknown): Record<string, unknown> | undefined =>
 const number = (value: unknown): number =>
   typeof value === "number" && Number.isFinite(value) ? value : 0;
 
+const reportedCost = (
+  usage: Record<string, unknown> | undefined,
+): { cost: number; outputCost: number } => {
+  const cost = asRecord(usage?.cost);
+  const outputCost = number(cost?.output);
+  return { cost: number(cost?.total) - outputCost, outputCost };
+};
+
 /**
  * Applies one child session event to the run's streaming state. True when a
  * message started, the one moment worth an update of its own; deltas are read
@@ -63,7 +73,7 @@ export function applyStreamingEvent(
       output: number(usage?.output),
       cacheRead: number(usage?.cacheRead),
       cacheWrite: number(usage?.cacheWrite),
-      cost: number(asRecord(usage?.cost)?.total),
+      ...reportedCost(usage),
       chars: 0,
     };
     return true;
@@ -76,7 +86,7 @@ export function applyStreamingEvent(
       state.streaming.output = number(usage.output);
       state.streaming.cacheRead = number(usage.cacheRead);
       state.streaming.cacheWrite = number(usage.cacheWrite);
-      state.streaming.cost = number(asRecord(usage.cost)?.total);
+      Object.assign(state.streaming, reportedCost(usage));
     }
     const delta = asRecord(record.assistantMessageEvent);
     if (
@@ -108,6 +118,7 @@ export function liveUsage(
     const streaming = state.streaming;
     if (!streaming) continue;
     const output = Math.max(streaming.output, Math.ceil(streaming.chars / 4));
+    const covered = streaming.outputCost > 0 ? streaming.output : 0;
     const base = total ?? {
       input: 0,
       output: 0,
@@ -120,7 +131,11 @@ export function liveUsage(
       output: base.output + output,
       cacheRead: base.cacheRead + streaming.cacheRead,
       cacheWrite: base.cacheWrite + streaming.cacheWrite,
-      cost: base.cost + streaming.cost + output * (state.outputRate ?? 0),
+      cost:
+        base.cost +
+        streaming.cost +
+        streaming.outputCost +
+        (output - covered) * (state.outputRate ?? 0),
     };
   }
   return total;

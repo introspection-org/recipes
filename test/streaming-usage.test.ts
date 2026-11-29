@@ -103,4 +103,31 @@ describe("a child message's usage while it streams", () => {
     });
     expect(state.streaming).toBeUndefined();
   });
+
+  it("counts reported output cost once, not again at the completed rate", () => {
+    const state: StreamingState = {};
+    applyStreamingEvent(state, start);
+    applyStreamingEvent(state, {
+      type: "message_end",
+      message: {
+        role: "assistant",
+        usage: { output: 100, cost: { output: 1, total: 1.1 } },
+      },
+    });
+    applyStreamingEvent(state, start);
+    applyStreamingEvent(state, {
+      type: "message_update",
+      message: {
+        role: "assistant",
+        usage: {
+          input: 10,
+          output: 100,
+          cacheRead: 0,
+          cacheWrite: 0,
+          cost: { input: 0.1, output: 1, total: 1.1 },
+        },
+      },
+    });
+    expect(liveUsage(undefined, [state])?.cost).toBeCloseTo(1.1);
+  });
 });
