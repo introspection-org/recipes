@@ -8,6 +8,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import { createSendMessageTool } from "../src/child/messages.js";
 import { createRecipesExtension } from "../src/pi-extension.js";
@@ -15,6 +16,7 @@ import {
   createMockExtensionAPI,
   type MockExtensionAPI,
 } from "./helpers/mock-extension.js";
+import { assertProperty, PROPERTY_TIMEOUT } from "./helpers/properties.js";
 
 function extensionContext(cwd: string, idle: { now: boolean }) {
   return {
@@ -67,8 +69,10 @@ function writeRecipe(root: string) {
   return recipeDir;
 }
 
-/** Child runners that run until finished, recording their options and steers. */
-function runnerPool() {
+/** Child runners that run until finished, recording their options and steers; `steer` can hold a steer open. */
+function runnerPool(
+  hooks: { steer?: (message: string) => Promise<void> } = {},
+) {
   const runs: Array<{
     followUps: string[];
     opts: any;
@@ -87,6 +91,7 @@ function runnerPool() {
         return await done;
       },
       async steer(message: string) {
+        await hooks.steer?.(message);
         steers.push(message);
       },
       async followUp(message: string) {
@@ -101,8 +106,11 @@ function runnerPool() {
   return { createChildAgentRunner, runs };
 }
 
-async function session(root: string) {
-  const pool = runnerPool();
+async function session(
+  root: string,
+  hooks: Parameters<typeof runnerPool>[0] = {},
+) {
+  const pool = runnerPool(hooks);
   const projectDir = join(root, "project");
   mkdirSync(projectDir, { recursive: true });
   const pi = createMockExtensionAPI();
@@ -547,6 +555,106 @@ describe("send_message", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it("hands a closing run nothing after it has shut down", async () => {
+    const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let first = true;
+    try {
+      const { pi, ctx, pool } = await session(root, {
+        steer: async () => {
+          if (!first) return;
+          first = false;
+          await held;
+        },
+      });
+      const a = (await start(pi, ctx, "a"))?.details?.agent?.agent_run_id;
+      await start(pi, ctx, "b");
+      const shutdownAt: number[] = [];
+      const steeredAt: number[] = [];
+      let tick = 0;
+      const runner = pool.createChildAgentRunner.mock.results[0]!.value;
+      const shutdown = runner.shutdown;
+      runner.shutdown = async () => {
+        shutdownAt.push(++tick);
+        await shutdown();
+      };
+      const steer = runner.steer;
+      runner.steer = async (message: string) => {
+        await steer(message);
+        steeredAt.push(++tick);
+      };
+      const send = (message: string) =>
+        sendFrom(pool, 1).execute(
+          "send",
+          { to: "a", message },
+          undefined,
+          undefined,
+          ctx,
+        );
+      const one = send("one");
+      const two = send("two");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const closed = agentTool(pi).execute(
+        "close",
+        { action: "close", id: a },
+        undefined,
+        undefined,
+        ctx,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      release();
+      await Promise.all([one, two, closed]);
+      expect(shutdownAt).toHaveLength(1);
+      expect(steeredAt.every((at) => at < shutdownAt[0]!)).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it(
+    "delivers a sibling's held follow-up ahead of root's later message, whatever order the steers resolve in",
+    async () => {
+      await assertProperty(
+        "parent-message-vs-held-follow-up",
+        fc.asyncProperty(fc.scheduler(), async (s) => {
+          const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));
+          try {
+            const steer = s.scheduleFunction(async (_message: string) => {});
+            const { pi, ctx, pool } = await session(root, { steer });
+            const a = (await start(pi, ctx, "a"))?.details?.agent?.agent_run_id;
+            await start(pi, ctx, "b");
+            const held = sendFrom(pool, 1).execute(
+              "send-a",
+              { to: "a", message: "the old plan", deliver: "followUp" },
+              undefined,
+              undefined,
+              ctx,
+            );
+            const told = agentTool(pi).execute(
+              "message-a",
+              { action: "message", id: a, message: "the new plan" },
+              undefined,
+              undefined,
+              ctx,
+            );
+            await s.waitFor(Promise.all([held, told]));
+            const steers = pool.runs[0]!.steers;
+            expect(
+              steers.findIndex((m) => m.includes("the old plan")),
+            ).toBeLessThan(steers.findIndex((m) => m.includes("the new plan")));
+            expect(
+              steers.filter((m) => m.includes("the old plan")),
+            ).toHaveLength(1);
+          } finally {
+            rmSync(root, { recursive: true, force: true });
+          }
+        }),
+      );
+    },
+    PROPERTY_TIMEOUT,
+  );
 
   it("names the valid recipients for an unknown one or the sender itself", async () => {
     const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));

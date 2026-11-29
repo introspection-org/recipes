@@ -856,10 +856,7 @@ export function createRecipesExtension(
   // Background completions pending delivery to the parent model.
   const completions = new ChildCompletionQueue();
   // Latest extension context, for the idle check gating completion delivery.
-  let sessionCtx: Pick<
-    ExtensionContext,
-    "isIdle" | "hasPendingMessages"
-  > | null = null;
+  let sessionCtx: Pick<ExtensionContext, "isIdle"> | null = null;
   let localAgentContext: ExtensionContext | null = null;
   // Running subagents stay in view above the footer, one line each, redrawn
   // once a second until none is running.
@@ -2113,14 +2110,19 @@ export function createRecipesExtension(
     completions.setDeliverer(deliverCompletions);
     deliverToRoot = deliverCompletions;
 
-    pi.on("agent_start", async () => {
-      await rootInbox.turnStarted({ hand: "steer" });
+    pi.on("message_end", (event) => {
+      const message = event.message as {
+        customType?: string;
+        details?: unknown;
+      };
+      if (message.customType === AGENT_RUN_MESSAGE_TYPE)
+        rootInbox.read(message.details as AgentRunMessage);
     });
 
-    pi.on("agent_end", async (_event, ctx) => {
+    pi.on("agent_end", (_event, ctx) => {
       sessionCtx = ctx;
-      await rootInbox.turnEnded();
-      completions.poke();
+      if (rootInbox.needsTurn()) deliverCompletions();
+      else completions.poke();
     });
 
     // Rendered from the session's entries for now; these should become

@@ -1,0 +1,122 @@
+/**
+ * The paths specs/agents/README.md lists as counterexamples, each over a session
+ * that behaves as Pi's does (A1-A6 in specs/agents/runtime.qnt): a queued steer is
+ * read between model calls or when the next run starts, and never otherwise.
+ */
+
+import { describe, expect, it } from "vitest";
+import {
+  createAgentTool,
+  createDelegatedRuns,
+  type AgentRunController,
+  type AgentRunSummary,
+} from "../src/agents.js";
+import {
+  AgentInbox,
+  renderAgentMessage,
+  type AgentRunMessage,
+} from "../src/child/messages.js";
+
+/** A Pi-like session: what it was handed waits in its queue until it is read. */
+function piSession() {
+  const queue: string[] = [];
+  const read: string[] = [];
+  return {
+    queue,
+    read,
+    // Each version of the inbox hands one message, or several, to its send.
+    send: async (handed: AgentRunMessage | readonly AgentRunMessage[]) => {
+      for (const message of Array.isArray(handed) ? handed : [handed])
+        queue.push(renderAgentMessage(message));
+    },
+    view: {
+      unread: () => queue.length > 0,
+      takeBack: () => queue.splice(0),
+    },
+    /** A run starts: the model reads its prompt, then what is queued. */
+    runStart(prompt: string) {
+      read.push(prompt, ...queue.splice(0));
+    },
+  };
+}
+
+const steer = (text: string): AgentRunMessage => ({
+  from: "b",
+  fromId: "agent-run-2",
+  text,
+  deliver: "steer",
+});
+const followUp = (text: string): AgentRunMessage => ({
+  ...steer(text),
+  deliver: "followUp",
+});
+
+const noRuns = {
+  list: () => [],
+  get: () => null,
+} as unknown as AgentRunController;
+
+describe("a steer reaching a child after Pi's last steering poll", () => {
+  it("is read in a turn of its own instead of being lost when the child finishes", async () => {
+    const pi = piSession();
+    const inbox = new AgentInbox(pi.send);
+    (inbox as { attach?: (view: unknown) => void }).attach?.(pi.view);
+    const delegated = createDelegatedRuns(inbox);
+    let turns = 0;
+    await delegated.run({ agentRuns: noRuns }, "plan", async (input) => {
+      pi.runStart(input);
+      // The turn's last poll has passed when this steer is handed over.
+      if (++turns === 1) await inbox.deliver(steer("late news"));
+    });
+    expect(pi.read.join("\n")).toContain("late news");
+    expect(pi.queue).toEqual([]);
+  });
+});
+
+describe("a wait while the session still has a handed steer to read", () => {
+  it("reports no newer message ahead of it: the newer one is queued behind", async () => {
+    const pi = piSession();
+    const inbox = new AgentInbox(pi.send);
+    (inbox as { attach?: (view: unknown) => void }).attach?.(pi.view);
+    await inbox.deliver(steer("older"));
+    const run: AgentRunSummary = {
+      agent_run_id: "agent-run-1",
+      invocation_name: "explorer",
+      agent_name: "explorer",
+      label: "r",
+      prompt: "p",
+      status: "running",
+      started_at: 0,
+      last_activity_at: 0,
+    };
+    const controller = {
+      list: () => [run],
+      get: () => run,
+      wait: (_id: string, signal?: AbortSignal) =>
+        new Promise((resolve) =>
+          signal?.addEventListener("abort", () => resolve(run)),
+        ),
+    } as unknown as AgentRunController;
+    const tool = createAgentTool(controller, new Map([["explorer", {}]]), {
+      inbox,
+    });
+    const waiting = tool.execute(
+      "w",
+      { action: "wait", id: run.agent_run_id },
+      undefined,
+      undefined,
+      {} as any,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await inbox.deliver(followUp("newer"));
+    const result = await waiting;
+    const text = (result.content[0] as { text: string }).text;
+    // Pi reads the queue after the tool call, so a wait result would come first.
+    expect(text).not.toContain("newer");
+    expect(
+      pi.queue.map((m) =>
+        m.includes("older") ? "older" : m.includes("newer") ? "newer" : m,
+      ),
+    ).toEqual(["older", "newer"]);
+  });
+});

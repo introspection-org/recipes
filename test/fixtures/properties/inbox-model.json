@@ -1,0 +1,7 @@
+[
+  {
+    "seed": -1098302184,
+    "path": "125",
+    "counterexample": "[session up,send followUp,aborted wait /*replayPath=\"CCC:C\"*/]"
+  }
+]

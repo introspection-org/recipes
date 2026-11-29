@@ -117,9 +117,6 @@ export class AgentInbox {
   private readonly held: AgentRunMessage[] = [];
   // Handed to the session and perhaps not read yet, to match what `takeBack` returns.
   private handed: AgentRunMessage[] = [];
-  private stranded = false;
-  // From `turnEnded` until a turn starts: Pi may still stream (agent_end), so nothing goes to it.
-  private ending = false;
   // Closed by `finish`, which a resumed run reopens; `close` is for good.
   private finished = false;
   private queue: Promise<unknown> = Promise.resolve();
@@ -131,7 +128,8 @@ export class AgentInbox {
 
   /**
    * `onHeld`: an idle agent holds a message; its owner should start a turn.
-   * `canStartTurn`: an idle agent the inbox may start a turn for itself, now (root, truly idle).
+   * `canStartTurn`: whether the session is idle, for an agent whose turns the inbox
+   * follows from its session rather than being told (root), and may start itself.
    */
   constructor(
     send: InboxSend,
@@ -152,9 +150,30 @@ export class AgentInbox {
     return this.phase;
   }
 
+  /** The session read a message it was handed (root: Pi's `message_end` for it). */
+  read(message: AgentRunMessage): void {
+    const index = this.handed.findIndex(
+      (handed) =>
+        handed.fromId === message.fromId && handed.text === message.text,
+    );
+    if (index >= 0) this.handed.splice(index, 1);
+  }
+
+  // Without a view of the session's queue, what was handed and not yet reported read.
+  private unread(): boolean {
+    return this.session ? this.session.unread() : this.handed.length > 0;
+  }
+
   /** Let the inbox see the session's queue once the session exists. */
   attach(session: InboxSessionQueue): void {
     this.session = session;
+  }
+
+  // Root's turns are Pi's own: idle when Pi is, which also covers a turn started unseen.
+  private followSession(): void {
+    if (!this.canStartTurn) return;
+    if (this.phase === "idle" || this.phase === "busy")
+      this.phase = this.canStartTurn() ? "idle" : "busy";
   }
 
   private command<T>(apply: () => T | Promise<T>): Promise<T> {
@@ -182,14 +201,7 @@ export class AgentInbox {
   /** Accept a message; refused once the agent is closed. */
   deliver(message: AgentRunMessage): Promise<void> {
     return this.command(async () => {
-      // A turn that started unseen (the extension loaded mid-turn) is a turn all the same.
-      if (
-        this.phase === "idle" &&
-        !this.ending &&
-        this.canStartTurn &&
-        !this.canStartTurn()
-      )
-        this.phase = "busy";
+      this.followSession();
       switch (this.phase) {
         case "closed":
           throw new Error(
@@ -208,9 +220,8 @@ export class AgentInbox {
           return;
         case "idle":
           this.held.push(message);
-          if (this.canStartTurn?.() && !this.stranded) {
+          if (this.canStartTurn) {
             this.phase = "busy";
-            this.ending = false;
             const held = this.take();
             await this.hand(held, kindOf(held));
             return;
@@ -231,21 +242,13 @@ export class AgentInbox {
     });
   }
 
-  /**
-   * A turn starts: what is held opens it. With `hand`, the session already has
-   * its prompt (root's user), and what is held goes to it now instead.
-   */
-  turnStarted(
-    options: { hand?: AgentMessageDelivery } = {},
-  ): Promise<AgentRunMessage[]> {
-    return this.command(async () => {
+  /** A turn starts: what is held opens it. */
+  turnStarted(): Promise<AgentRunMessage[]> {
+    return this.command(() => {
       if (this.phase === "closed" && !this.finished) return [];
       this.phase = "busy";
       this.finished = false;
-      this.ending = false;
-      if (!options.hand) return this.take();
-      await this.hand(this.take(), options.hand);
-      return [];
+      return this.take();
     });
   }
 
@@ -257,7 +260,6 @@ export class AgentInbox {
     return this.command(() => {
       if (this.phase === "closed") return [];
       this.phase = "idle";
-      this.ending = true;
       const back = this.session?.takeBack?.();
       if (back) {
         const unread = this.handed.filter((message) =>
@@ -269,32 +271,22 @@ export class AgentInbox {
             deliver: "followUp" as const,
           })),
         );
-      } else if (this.session?.unread()) {
-        this.stranded = true;
       }
       this.handed = [];
       const held = [...this.held];
-      if (held.length > 0 || this.stranded) this.onHeld?.();
+      if (held.length > 0) this.onHeld?.();
       return held;
     });
   }
 
-  /**
-   * Root's idle delivery: start a turn for what is held, or, when the session
-   * still holds messages from the turn that ended, with `wake`, so it reads them first.
-   */
-  flush(wake: () => Promise<void>): Promise<void> {
+  /** Root's idle delivery: once its session is idle, start a turn for what is held. */
+  flush(): Promise<void> {
     return this.command(async () => {
+      this.followSession();
       if (this.phase !== "idle") return;
-      this.ending = false;
       const held = this.take();
-      if (held.length === 0 && !this.stranded) return;
+      if (held.length === 0) return;
       this.phase = "busy";
-      this.handed = [];
-      if (this.stranded) {
-        this.stranded = false;
-        await wake();
-      }
       await this.hand(held, kindOf(held));
     });
   }
@@ -304,9 +296,8 @@ export class AgentInbox {
    * aborted; it ends only through `waitEnded`.
    */
   waitStarted(signal?: AbortSignal): Promise<void> {
-    const arrived = new Promise<void>((resolve) => {
-      if (signal?.aborted) return resolve();
-      signal?.addEventListener("abort", () => resolve(), { once: true });
+    return new Promise<void>((resolve) => {
+      // Registered even when `signal` has aborted, so the wait still ends with what is held.
       void this.command(() => {
         if (this.phase === "closed") return resolve();
         this.beforeWait =
@@ -314,8 +305,9 @@ export class AgentInbox {
         this.phase = "waiting";
         this.wake = resolve;
       });
+      if (signal?.aborted) return resolve();
+      signal?.addEventListener("abort", () => resolve(), { once: true });
     });
-    return arrived;
   }
 
   /**
@@ -328,7 +320,7 @@ export class AgentInbox {
       if (this.phase !== "waiting") return [];
       this.phase = this.beforeWait;
       this.wake = undefined;
-      if (this.phase === "busy" && this.session?.unread()) {
+      if (this.phase === "busy" && this.unread()) {
         await this.hand(this.take(), "steer");
         return [];
       }
@@ -363,9 +355,9 @@ export class AgentInbox {
     });
   }
 
-  /** Whether messages are held, or the session holds some from a turn that ended. */
+  /** Whether messages are held. */
   needsTurn(): boolean {
-    return this.held.length > 0 || this.stranded;
+    return this.held.length > 0;
   }
 }
 

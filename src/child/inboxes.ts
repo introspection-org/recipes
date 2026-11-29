@@ -37,7 +37,7 @@ export interface RootInbox {
 export function createRootInbox(deps: {
   /** Pi's API, once the extension is up. */
   api: () => Pick<ExtensionAPI, "sendMessage"> | undefined;
-  session: () => Pick<ExtensionContext, "isIdle" | "hasPendingMessages"> | null;
+  session: () => Pick<ExtensionContext, "isIdle"> | null;
   /** Root's idle-gated delivery. */
   onHeld: () => void;
 }): RootInbox {
@@ -61,22 +61,8 @@ export function createRootInbox(deps: {
       canStartTurn: () => deps.session()?.isIdle?.() ?? true,
     },
   );
-  inbox.attach({
-    unread: () => deps.session()?.hasPendingMessages?.() ?? false,
-  });
   return {
     inbox,
-    flush: () =>
-      // Messages Pi queued as root's turn ended are read first, after this wake.
-      inbox.flush(async () => {
-        deps.api()?.sendMessage(
-          {
-            customType: AGENT_RUN_MESSAGE_TYPE,
-            content: "Messages sent as your last turn ended follow.",
-            display: false,
-          },
-          { triggerTurn: true },
-        );
-      }),
+    flush: () => inbox.flush(),
   };
 }

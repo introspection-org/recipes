@@ -46,8 +46,8 @@ describe("the inbox as the only path to a session", () => {
     expect(counts).toEqual(ALLOWED_SESSION_CALLS);
   });
 
-  it("is the only sender of an agent message to root, with its wake", () => {
-    expect(lines(/customType: AGENT_RUN_MESSAGE_TYPE/)).toHaveLength(2);
+  it("is the only sender of an agent message to root", () => {
+    expect(lines(/customType: AGENT_RUN_MESSAGE_TYPE/)).toHaveLength(1);
     expect(
       lines(/customType: AGENT_RUN_MESSAGE_TYPE/).every((site) =>
         site.startsWith("child/inboxes.ts:"),

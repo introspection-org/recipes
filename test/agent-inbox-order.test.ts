@@ -21,7 +21,7 @@ describe("an inbox flush", () => {
       await inbox.deliver(message(text, "followUp"));
     await inbox.turnEnded();
     await Promise.all([
-      inbox.flush(async () => {}),
+      inbox.flush(),
       inbox.deliver(message("fourth", "steer")),
     ]);
     expect(sent).toEqual(["first", "second", "third", "fourth"]);
