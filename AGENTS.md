@@ -17,8 +17,8 @@
 ## Dependencies
 
 - **A peer means the platform provides it; a dependency means the Recipe
-  brings it.** First-party ranges are open lower bounds (`>=x.y.z`),
-  third-party ones carets, Pi `>=1.1.0 <2.0.0`; companions import only Recipes'
+  brings it.** Every range is an open lower bound (`>=x.y.z`), third-party
+  ones too, except Pi's `>=1.1.0 <2.0.0`; companions import only Recipes'
   types. The rest, including what a Recipe may commit as a lockfile, is in
   [CONTRIBUTING.md](CONTRIBUTING.md#dependencies).
 
