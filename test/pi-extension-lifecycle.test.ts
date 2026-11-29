@@ -95,6 +95,8 @@ function hangingRunner() {
     finishRun = resolve;
     failRun = reject;
   });
+  // Cancelled before its prompt, a run's rejection has no reader.
+  void done.catch(() => {});
   const cancel = vi.fn(async () => {
     failRun(new Error("cancelled"));
   });
