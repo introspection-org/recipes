@@ -1,6 +1,11 @@
 // A subagent run's bash leaves processes in the background; closing or interrupting the run ends them.
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { createRunProcesses } from "../src/child/run-processes.js";
 import { createIsolatedChildSession } from "../src/child/session.js";
 import { resolveRecipe } from "../src/recipe/resolve.js";
 import { cleanEnv, writeFixtureRecipe } from "../src/test-utils.js";
@@ -74,3 +79,22 @@ describe.skipIf(process.platform === "win32")(
     }, 20_000);
   },
 );
+
+describe.skipIf(process.platform === "win32")("a tracked bash command", () => {
+  it("runs, and records its group, under a directory whose name has a quote", () => {
+    const root = mkdtempSync(join(tmpdir(), "run-processes-"));
+    try {
+      const dir = join(root, 'it\'s "here" $HOME');
+      mkdirSync(dir);
+      const command = createRunProcesses(dir).track("echo hello");
+      expect(execFileSync("bash", ["-c", command], { encoding: "utf8" })).toBe(
+        "hello\n",
+      );
+      expect(
+        Number(readFileSync(join(dir, "process-groups"), "utf8")),
+      ).toBeGreaterThan(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

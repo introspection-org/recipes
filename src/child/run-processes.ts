@@ -2,6 +2,7 @@
 // interrupting the run ends what it left running in the background.
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { shellQuote } from "../shell-quote.js";
 
 /** A run's bash process groups, and a way to end them. */
 export interface RunProcesses {
@@ -26,7 +27,8 @@ export function createRunProcesses(dir: string): RunProcesses {
     return { track: (command) => command, end: async () => {} };
   }
   return {
-    track: (command) => `printf '%s\\n' "$$" >> '${file}'; ${command}`,
+    track: (command) =>
+      `printf '%s\\n' "$$" >> ${shellQuote(file)}; ${command}`,
     async end(graceMs = DEFAULT_GRACE_MS) {
       const groups = recordedGroups(file);
       rmSync(file, { force: true });
