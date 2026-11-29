@@ -1,7 +1,13 @@
 // A subagent run's bash leaves processes in the background; closing or interrupting the run ends them.
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -94,11 +100,38 @@ describe.skipIf(process.platform === "win32")("a tracked bash command", () => {
       expect(execFileSync("bash", ["-c", command], { encoding: "utf8" })).toBe(
         "hello\n",
       );
-      expect(
-        Number(readFileSync(join(dir, "process-groups"), "utf8")),
-      ).toBeGreaterThan(1);
+      const [group, ...started] = readFileSync(
+        join(dir, "process-groups"),
+        "utf8",
+      )
+        .trim()
+        .split(/\s+/);
+      expect(Number(group)).toBeGreaterThan(1);
+      expect(started.join(" ")).not.toBe("");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 });
+
+describe.skipIf(process.platform === "win32")(
+  "ending a run's processes",
+  () => {
+    it("leaves a group whose id was reused by a process started later", async () => {
+      const root = mkdtempSync(join(tmpdir(), "run-processes-"));
+      const other = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
+      try {
+        // The run recorded this id when another leader, started at another time, had it.
+        appendFileSync(
+          join(root, "process-groups"),
+          `${other.pid} not-this-process\n`,
+        );
+        await createRunProcesses(root).end(0);
+        expect(alive(other.pid!)).toBe(true);
+      } finally {
+        if (alive(other.pid!)) process.kill(-other.pid!, "SIGKILL");
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  },
+);
