@@ -357,9 +357,10 @@ describe("send_message", () => {
         undefined,
         ctx,
       );
-      await vi.waitFor(() => expect(lineOfA()).not.toContain("reported"), {
-        timeout: 3000,
-      });
+      await vi.waitFor(
+        () => expect(lineOfA()).toContain("reported ↑1.2k ↓40 $0.500 · "),
+        { timeout: 3000 },
+      );
       await send.execute(
         "status-2",
         {
@@ -374,8 +375,9 @@ describe("send_message", () => {
       );
       await vi.waitFor(
         () => {
-          expect(lineOfA()).not.toContain("reported");
+          expect(lineOfA()).toContain("reported ↑2.4M ↓80k $3.100");
           expect(lineOfA()).toContain("2/24 series");
+          expect(lineOfA()).not.toContain("$0.500");
         },
         { timeout: 3000 },
       );

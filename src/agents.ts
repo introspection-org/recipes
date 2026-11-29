@@ -128,6 +128,15 @@ export function runProgress(run: AgentRunSummary, now = Date.now()): string {
     const cost = costText(run.usage.cost_usd, run.usage.pricing);
     if (cost) parts.push(cost);
   }
+  const reported = run.reported_usage;
+  if (reported) {
+    const tokens = tokenText(reported.input_tokens, reported.output_tokens);
+    parts.push(
+      ["reported", tokens, costText(reported.cost_usd)]
+        .filter(Boolean)
+        .join(" "),
+    );
+  }
   parts.push(elapsed((run.completed_at ?? now) - run.started_at));
   const activity =
     run.current_activity ??

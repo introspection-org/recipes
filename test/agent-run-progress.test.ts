@@ -193,3 +193,29 @@ describe("waiting on a run", () => {
     }
   });
 });
+
+describe("runProgress with reported usage", () => {
+  it("shows the reported total apart from the run's own usage", () => {
+    const line = runProgress(
+      run({
+        status: "running",
+        usage: {
+          input_tokens: 1_200,
+          output_tokens: 300,
+          cache_read_tokens: 0,
+          cache_write_tokens: 0,
+          cost_usd: 0.01,
+        },
+        reported_usage: {
+          input_tokens: 40_000,
+          output_tokens: 6_000,
+          cost_usd: 0.42,
+        },
+      }),
+      9_000,
+    );
+    expect(line).toBe(
+      "↑1.2k ↓300 · $0.010 · reported ↑40k ↓6.0k $0.420 · 00:09",
+    );
+  });
+});

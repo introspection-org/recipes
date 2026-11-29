@@ -160,9 +160,13 @@ export class AgentInbox {
     return this.held.splice(0);
   }
 
-  /** Send the held messages to the agent's session, at the end of its turn. */
-  async flush(): Promise<void> {
-    for (const message of this.take()) await this.send(message);
+  /** Send the held messages to the agent's session, at the end of its turn, in turn with deliveries. */
+  flush(): Promise<void> {
+    const flushed = this.delivering.then(async () => {
+      for (const message of this.take()) await this.send(message);
+    });
+    this.delivering = flushed.catch(() => {});
+    return flushed;
   }
 
   /**
