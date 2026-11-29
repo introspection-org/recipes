@@ -266,7 +266,7 @@ export function showReviewTui(
             add(
               theme.bold(` ${item.label}`) + theme.fg("dim", `  ${item.path}`),
             );
-            body = document(active).render(inner);
+            body = [...document(active).render(inner)];
           }
           const rows = tui.terminal?.rows ?? 24;
           // At most half the terminal, so the conversation above stays in view.

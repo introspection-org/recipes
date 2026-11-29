@@ -204,6 +204,7 @@ export function readApiBindings(opts: {
   } catch (error) {
     throw new Error(
       `API binding file ${path} cannot be read: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
     );
   }
   if (!text.trim()) return [];
@@ -213,6 +214,7 @@ export function readApiBindings(opts: {
   } catch (error) {
     throw new Error(
       `API binding file ${path} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
     );
   }
   return parseApiLocalConfig(parsed, `API binding file ${path}`, env);
