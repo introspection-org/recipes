@@ -143,6 +143,8 @@ export class AgentInbox {
   private readonly waits: OpenWait[] = [];
   // Waits started since the agent last had none open: Pi returns their results in this order.
   private calls = 0;
+  // A wait in this batch put what it took back among what is held.
+  private requeued = false;
   private session: InboxSessionQueue | undefined;
   private readonly send: InboxSend;
   private readonly onHeld: (() => void) | undefined;
@@ -203,6 +205,20 @@ export class AgentInbox {
 
   private take(): AgentRunMessage[] {
     return this.held.splice(0);
+  }
+
+  // Back among what is held, every message in the order the inbox accepted it.
+  private hold(messages: readonly AgentRunMessage[]): void {
+    this.held.push(...messages);
+    this.held.sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
+  }
+
+  /** Messages a wait took and could not report: held again, in the order they were accepted. */
+  restore(messages: readonly AgentRunMessage[]): Promise<void> {
+    return this.command(() => {
+      if (this.phase === "closed") return;
+      this.hold(messages);
+    });
   }
 
   private async hand(
@@ -379,13 +395,23 @@ export class AgentInbox {
       if (last) this.phase = this.beforeWait;
       if (last && wait.call === this.calls) result.push(...this.take());
       const inTurn = this.beforeWait === "busy";
+      // Behind an older message the session has not read, a wait reports nothing:
+      // what it took goes back among what is held, in the order it was accepted.
       if (inTurn && result.length > 0 && this.unread()) {
-        await this.hand(result, "steer");
+        this.hold(result);
+        this.requeued = true;
         result.length = 0;
       }
-      // Held steers follow the batch; held follow-ups wait for the turn's end.
-      if (last && inTurn && this.held.some((m) => m.deliver === "steer"))
+      // After the batch, held steers and requeued results go to the session together, in
+      // send order; held follow-ups alone wait for the turn's end.
+      if (
+        last &&
+        inTurn &&
+        (this.requeued || this.held.some((m) => m.deliver === "steer"))
+      ) {
+        this.requeued = false;
         await this.hand(this.take(), "steer");
+      }
       return result;
     });
   }

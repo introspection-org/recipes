@@ -633,7 +633,11 @@ export function createAgentTool(
     let run: AgentRunSummary;
     if ("error" in end.value) {
       const fallback = current();
-      if (!signal?.aborted || !fallback) throw end.value.error;
+      if (!signal?.aborted || !fallback) {
+        // The wait fails, so what it took is held again for the next one.
+        await opts.inbox?.restore(end.held);
+        throw end.value.error;
+      }
       run = fallback;
     } else {
       run = end.value.summary;

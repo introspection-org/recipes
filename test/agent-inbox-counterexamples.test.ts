@@ -163,3 +163,50 @@ describe("two waits at once (parallel tool calls)", () => {
     expect(pi.queue).toEqual([]);
   });
 });
+
+describe("parallel waits behind an unread steer, ending in reverse order", () => {
+  it("queue what they took behind it in send order", async () => {
+    const pi = piSession();
+    const inbox = new AgentInbox(pi.send);
+    (inbox as { attach?: (view: unknown) => void }).attach?.(pi.view);
+    await inbox.deliver(steer("older"));
+    const first = inbox.waitStarted();
+    const second = inbox.waitStarted();
+    await inbox.deliver(followUp("A"));
+    await inbox.deliver(followUp("B"));
+    expect(await second.end()).toEqual([]);
+    expect(await first.end()).toEqual([]);
+    expect(pi.queue.map((rendered) => rendered.split("\n")[1])).toEqual([
+      "older",
+      "A",
+      "B",
+    ]);
+  });
+});
+
+describe("a wait on a run the controller cannot find", () => {
+  it("keeps the follow-ups held while it waited", async () => {
+    const pi = piSession();
+    const inbox = new AgentInbox(pi.send);
+    (inbox as { attach?: (view: unknown) => void }).attach?.(pi.view);
+    await inbox.deliver(followUp("held"));
+    const controller = {
+      list: () => [],
+      get: () => null,
+      wait: async () => {
+        throw new Error("Unknown agent run: agent-run-9");
+      },
+    } as unknown as AgentRunController;
+    const tool = createAgentTool(controller, new Map([["explorer", {}]]), {
+      inbox,
+    });
+    await tool.execute(
+      "w",
+      { action: "wait", id: "agent-run-9" },
+      undefined,
+      undefined,
+      {} as any,
+    );
+    expect(inbox.needsTurn()).toBe(true);
+  });
+});
