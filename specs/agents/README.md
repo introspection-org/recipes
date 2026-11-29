@@ -19,8 +19,7 @@ The `specs` workflow runs on a pull request that changes `specs/**` or the runti
 - `quint run` samples 50,000 traces of up to 30 steps.
 - TLC checks every reachable state of the TLA+ that `quint compile --target tlaplus` writes. This
   is the exhaustive check: on CI's runner it found no violation in any of the 487,469 distinct states
-  (4,218,053 generated, depth 23), in about 16 s with a peak resident set of about 1.5 GB
-  ([run 46227355542](https://github.com/introspection-org/recipes/actions/runs/46227355542)). TLC
+  (4,218,053 generated, depth 23), in 17 s with a peak resident set of 1.6 GB on the JVM's default heap ([run 46227671361](https://github.com/introspection-org/recipes/actions/runs/46227671361)). TLC
   keeps its state queue on disk and runs on the JVM's default heap, a quarter of the runner's memory;
   if it runs out, the job says to shrink the constants or pass `-XX:MaxRAMPercentage=75`. Apalache's
   `quint verify`, which is bounded, did not finish 8 steps in 20 minutes there, and the state graph is
