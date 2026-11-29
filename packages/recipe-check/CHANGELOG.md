@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.33.0](https://github.com/introspection-org/recipes/compare/introspection-recipe-check-v0.32.0...introspection-recipe-check-v0.33.0) (2026-11-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* **python:** a Recipe whose Python project lives in a subfolder must move it to the root: move python/pyproject.toml and python/uv.lock to the Recipe root, then delete pi.runtime.python.project and pi.runtime.python.lockfile from package.json.
+
+### Features
+
+* **python:** a Recipe's Python project is only its root pyproject.toml ([#577](https://github.com/introspection-org/recipes/issues/577)) ([e034399](https://github.com/introspection-org/recipes/commit/e034399a5a5f11bc54127c6b7d1b285a1e8f5e63))
+
 ## [0.32.0](https://github.com/introspection-org/recipes/compare/introspection-recipe-check-v0.31.0...introspection-recipe-check-v0.32.0) (2026-11-21)
 
 
