@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.67.0](https://github.com/introspection-org/recipes/compare/v0.66.0...v0.67.0) (2026-11-29)
+
+
+### Features
+
+* **batch:** pause a batch whose rows keep failing fast, and let a row report itself blocked or failed ([#632](https://github.com/introspection-org/recipes/issues/632)) ([b253ad3](https://github.com/introspection-org/recipes/commit/b253ad38a26112fedffd9bccd7301aced89a2eb5))
+
+
+### Bug Fixes
+
+* **agents:** a run that reports usage is never shown as (sub), since it runs work off its subscription ([#631](https://github.com/introspection-org/recipes/issues/631)) ([2b004d0](https://github.com/introspection-org/recipes/commit/2b004d06798587983c64da11a663c03bb81e4e8e))
+
 ## [0.66.0](https://github.com/introspection-org/recipes/compare/v0.65.0...v0.66.0) (2026-11-29)
 
 
