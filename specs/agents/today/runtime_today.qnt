@@ -33,7 +33,8 @@ module runtime_today {
     finished' = false,
   }
 
-  pure def busy(a: str, s: Session): bool = a == "child" or s.streaming
+  // Root is busy until its session settles and isIdle() holds.
+  pure def busy(a: str, s: Session): bool = a == "child" or s.streaming or s.settling
 
   // Hand messages to a's session as today: a child's runner queues them; root's sendMessage
   // queues while streaming (A7) and otherwise starts a turn with them.
@@ -93,9 +94,14 @@ module runtime_today {
       all { upd(a, ib.get(a), r.session, r.read), keep } },
   }
 
-  // agent_end; for the child, its prompt resolves and its delegated loop takes over.
-  action runEnds(a: str): bool = all {
+  action piEndCheck(a: str): bool = all {
     sess.get(a).ending,
+    upd(a, ib.get(a), endCheck(sess.get(a)), List()), keep,
+  }
+
+  // The session settles; for the child, its prompt resolves and its delegated loop takes over.
+  action runEnds(a: str): bool = all {
+    sess.get(a).settling,
     ib' = ib, seen' = seen, accepted' = accepted, dropped' = dropped, running' = running, nextId' = nextId,
     sess' = sess.set(a, runEnded(sess.get(a))),
     between' = if (a == "child") true else between,
@@ -172,7 +178,7 @@ module runtime_today {
   action step = {
     nondet a = AGENTS.oneOf()
     nondet k = Set(Steer, FollowUp).oneOf()
-    any { send(a, k), chainStep(a), sessionUp(a), piModelStep(a), piWouldStop(a), runEnds(a), rootFlush,
+    any { send(a, k), chainStep(a), sessionUp(a), piModelStep(a), piWouldStop(a), piEndCheck(a), runEnds(a), rootFlush,
       waitStarts(a), waitReports(a), waitSettles(a), waitFinally(a), loopNext, closeChild }
   }
 

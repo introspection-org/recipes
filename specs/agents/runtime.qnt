@@ -3,17 +3,19 @@
 // completion delivery and batches plug in here (their models of today's code are in today/).
 //
 // Pi assumptions, read against @earendil-works/pi-coding-agent and pi-agent-core 1.5.2
-// and pinned by test/pi-session-assumptions.test.ts:
-//   A1 steer/followUp queue on the Agent whether or not a run is going; nothing drops them.
+// and pinned by test/pi-session-assumptions.test.ts against a real session:
+//   A1 steer/followUp queue on the session whether or not a run is going; nothing drops them.
 //   A2 a run starts with its prompt, then polls the steering queue.
 //   A3 steers are read between model calls, after the current tool call ends.
-//   A4 a run that would stop reads its follow-ups and goes on; with none it ends, and
-//      anything queued after its last poll waits for the next run.
-//   A5 isStreaming (so !isIdle) stays true through agent_end's listeners.
+//   A4 a run that would stop reads its follow-ups and goes on; with none it emits agent_end.
+//   A5 isStreaming (so !isIdle) stays true through agent_end's listeners; anything queued by
+//      then gets a fresh run (AgentSession), and only what is queued after that last check
+//      waits for the next prompt.
 //   A6 clearQueue empties both queues, returning the steers and follow-ups session.steer/followUp queued.
 //   A7 sendMessage with triggerTurn starts a turn on an idle session, and queues per
 //      deliverAs while one streams.
-//   A8 a child runner's prompt resolves when its run ends; cancel ends the run.
+//   A8 an extension message steered into a streaming session is announced by message_end as it
+//      is read, which is how root's inbox knows what Pi has read (root has no clearQueue).
 module runtime {
   import pi.* from "./pi"
   import inbox as ix from "./inbox"
@@ -98,9 +100,15 @@ module runtime {
       apply(a, ix::out(ib.get(a)), r.session, r.read), accepted' = accepted, nextId' = nextId }
   }
 
-  action turnEnded(a: str): bool = {
+  action piEndCheck(a: str): bool = {
     val s = sess.get(a)
     all { s.ending, ib.get(a).phase == ix::Busy,
+      apply(a, ix::out(ib.get(a)), endCheck(s), List()), accepted' = accepted, nextId' = nextId }
+  }
+
+  action turnEnded(a: str): bool = {
+    val s = sess.get(a)
+    all { s.settling, ib.get(a).phase == ix::Busy,
       apply(a, ix::turnEnded(ib.get(a)), clear(runEnded(s)), List()), accepted' = accepted, nextId' = nextId }
   }
 
@@ -112,7 +120,7 @@ module runtime {
   action step = {
     nondet a = AGENTS.oneOf()
     nondet k = Set(Steer, FollowUp).oneOf()
-    any { send(a, k), sessionUp(a), turnStarted(a), piModelStep(a), waitStarted(a), waitEnded(a), piWouldStop(a), turnEnded(a), close(a) }
+    any { send(a, k), sessionUp(a), turnStarted(a), piModelStep(a), waitStarted(a), waitEnded(a), piWouldStop(a), piEndCheck(a), turnEnded(a), close(a) }
   }
 
   pure def count(l: List[Msg], id: int): int = l.foldl(0, (n, m) => if (m.id == id) n + 1 else n)
@@ -128,7 +136,7 @@ module runtime {
   val nothingReadWhileClosed = not(readWhileClosed)
 
   // Nothing waits in a session with no run going to read it: only a later run would, and none may come.
-  val nothingStranded = AGENTS.forall(a => sess.get(a).streaming or
+  val nothingStranded = AGENTS.forall(a => sess.get(a).streaming or sess.get(a).settling or
     (sess.get(a).steerQ.length() == 0 and sess.get(a).followQ.length() == 0))
 
   val safe = inOrder and exactlyOnce and nothingReadWhileClosed and nothingStranded

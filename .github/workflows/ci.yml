@@ -24,6 +24,7 @@ jobs:
       python: ${{ steps.filter.outputs.python }}
       code: ${{ steps.filter.outputs.code }}
       workflows: ${{ steps.filter.outputs.workflows }}
+      specs: ${{ steps.filter.outputs.specs }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -45,9 +46,10 @@ jobs:
           workflows="$(match '^\.github/')"
           rust="$(match '^(packages/(recipe-check|mcp-client)/|Cargo\.(toml|lock)$|clippy\.toml$|rust-toolchain|\.jscpd\.json$|scripts/package-mcp-client\.mjs$)')"
           python="$(match '^(packages/recipe-check-python/|\.jscpd\.python\.json$)')"
+          specs="$(match '^(specs/agents/|src/child/|src/agents\.ts$|src/batch/|src/run-controller\.ts$)')"
           # Anything but docs/ and Markdown at the root.
           code="$(if grep -Evq '^(docs/|[^/]+\.md$)' <<<"$files"; then echo true; else echo false; fi)"
-          if [ "$workflows" = true ]; then rust=true python=true code=true; fi
+          if [ "$workflows" = true ]; then rust=true python=true code=true specs=true; fi
           if [ "$rust" = true ]; then python=true code=true; fi
           if [ "$python" = true ]; then code=true; fi
           {
@@ -55,6 +57,7 @@ jobs:
             echo "python=$python"
             echo "code=$code"
             echo "workflows=$workflows"
+            echo "specs=$specs"
           } | tee -a "$GITHUB_OUTPUT"
 
   ci:
@@ -283,6 +286,18 @@ jobs:
         if: ${{ !cancelled() }}
         run: npx --yes jscpd@5.4.1 --config .jscpd.python.json
 
+  # The agent runtime's spec holds (specs/agents/README.md); the today/ models are expected to fail.
+  specs:
+    needs: changes
+    if: needs.changes.outputs.specs == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npx --yes @informalsystems/quint@0.35.0 run specs/agents/runtime.qnt --main=agents --invariant=safe --max-steps=30 --max-samples=50000
+
   # The one check to require in branch protection: it fails when any job it
   # needs failed, was cancelled, or was skipped. Add every new job to its
   # needs, and to allowed-skips when it has an `if:`.
@@ -299,10 +314,11 @@ jobs:
       - duplication
       - rust-lint
       - lint
+      - specs
     runs-on: ubuntu-latest
     steps:
       - name: Check that every needed job passed
         uses: re-actors/alls-green@release/v1
         with:
-          allowed-skips: lint, rust-lint, python-bindings, pi-minimum, native-linux-arm64, lint-actions, duplication
+          allowed-skips: lint, rust-lint, python-bindings, pi-minimum, native-linux-arm64, lint-actions, duplication, specs
           jobs: ${{ toJSON(needs) }}
