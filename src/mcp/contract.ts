@@ -1,4 +1,5 @@
 import type { McpToolCatalogEntry } from "./index.js";
+import { shellQuote } from "../shell-quote.js";
 
 type Schema = Record<string, unknown>;
 
@@ -180,10 +181,6 @@ function schemaLines(
 
 function schemaObject(value: unknown): Schema | undefined {
   return record(value);
-}
-
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'"'"'`)}'`;
 }
 
 function shellToken(value: string): string {
