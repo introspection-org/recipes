@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
+import { displayCwd } from "../src/agent-tool/run-cwd.js";
 import {
   createAgentTool,
   runProgress,
+  runTotals,
   toolActivity,
   type AgentRunController,
   type AgentRunSummary,
@@ -37,17 +39,19 @@ describe("runProgress", () => {
     expect(run.current_tool).toBe("bash");
   });
 
-  it("keeps a run's latest status note in view while it blocks in a command", () => {
-    const line = runProgress(
-      run({
-        status_text: "night 2/5 started: task 01a2",
-        current_tool: "bash",
-        current_activity: "seen=$(count); while kill -0 41 2>/dev/null…",
-      }),
-      5_000,
+  it("shows the status note while no command started after it, else the command", () => {
+    const blocked = run({
+      status_text: "night 2/5 started: task 01a2",
+      status_at: 3_000,
+      current_tool: "bash",
+      current_activity: "seen=$(count); while kill -0 41 2>/dev/null…",
+      activity_at: 1_000,
+    });
+    expect(runProgress(blocked, 5_000)).toBe(
+      "00:05 · night 2/5 started: task 01a2",
     );
-    expect(line).toBe(
-      "00:05 · night 2/5 started: task 01a2 · seen=$(count); while kill -0 41 2>/dev/null…",
+    expect(runProgress({ ...blocked, activity_at: 4_000 }, 5_000)).toBe(
+      "00:05 · seen=$(count); while kill -0 41 2>/dev/null…",
     );
   });
 
@@ -155,7 +159,7 @@ describe("toolActivity", () => {
 });
 
 describe("waiting on a run", () => {
-  it("reports the run's progress while it waits", async () => {
+  it("shows nothing while it waits, then the output and the run's totals", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(0);
     try {
@@ -166,6 +170,8 @@ describe("waiting on a run", () => {
       });
       const summary = (): AgentRunSummary =>
         run({
+          cwd: "examples/trivia-night",
+          reported_usage: { input_tokens: 0, output_tokens: 0, cost_usd: 0 },
           status: running ? "running" : "completed",
           ...(running ? {} : { completed_at: 60_000, output: "done" }),
           current_tool: "bash",
@@ -195,28 +201,24 @@ describe("waiting on a run", () => {
         {} as any,
       );
       await vi.advanceTimersByTimeAsync(2_100);
-      expect(updates.length).toBeGreaterThanOrEqual(3);
-      expect(updates.at(-1)).toBe(
-        "Waiting for run agent-run-6 (proposer: preview-attempt-1) [running · ↑1 ↓2.1k · $0.310 · 00:02 · bash]",
-      );
+      expect(updates).toEqual([]);
       running = false;
       finish();
       const result = await waiting;
       expect(result.content[0]).toEqual(
         expect.objectContaining({
-          text: expect.stringContaining("[completed · "),
+          text: "run agent-run-6 (proposer: preview-attempt-1) in examples/trivia-night [completed · 01:00 · $0.310]\ndone",
         }),
       );
-      const count = updates.length;
       await vi.advanceTimersByTimeAsync(3_000);
-      expect(updates.length).toBe(count);
+      expect(updates).toEqual([]);
     } finally {
       vi.useRealTimers();
     }
   });
 });
 
-describe("runProgress with reported usage", () => {
+describe("runProgress with trials usage", () => {
   it("shows the reported total apart from the run's own usage", () => {
     const line = runProgress(
       run({
@@ -236,8 +238,61 @@ describe("runProgress with reported usage", () => {
       }),
       9_000,
     );
-    expect(line).toBe(
-      "↑1.2k ↓300 · $0.010 · reported ↑40k ↓6.0k $0.420 · 00:09",
+    expect(line).toBe("↑1.2k ↓300 · $0.010 · trials ↑40k ↓6.0k $0.420 · 00:09");
+  });
+
+  it("leaves the reported total out while it is empty", () => {
+    const line = runProgress(
+      run({
+        reported_usage: { input_tokens: 0, output_tokens: 0, cost_usd: 0 },
+      }),
+      9_000,
+    );
+    expect(line).toBe("00:09");
+  });
+});
+
+describe("runTotals", () => {
+  const settled = (overrides: Partial<AgentRunSummary> = {}) =>
+    run({
+      status: "completed",
+      completed_at: 520_000,
+      usage: {
+        input_tokens: 9_200,
+        output_tokens: 745,
+        cache_read_tokens: 26_000,
+        cache_write_tokens: 0,
+        cost_usd: 0.012,
+      },
+      ...overrides,
+    });
+
+  it("shows status, time and cost, without tokens", () => {
+    expect(runTotals(settled())).toBe("completed · 08:40 · $0.012");
+  });
+
+  it("adds the reported cost only when it is not zero", () => {
+    const trials = { input_tokens: 40_000, output_tokens: 6_000 };
+    expect(
+      runTotals(settled({ reported_usage: { ...trials, cost_usd: 0.21 } })),
+    ).toBe("completed · 08:40 · $0.012 (+$0.210 trials)");
+    expect(
+      runTotals(settled({ reported_usage: { ...trials, cost_usd: 0 } })),
+    ).toBe("completed · 08:40 · $0.012");
+  });
+});
+
+describe("displayCwd", () => {
+  it("is relative inside the parent's folder, else uses ~ for home", () => {
+    const home = "/Users/me";
+    expect(
+      displayCwd("/Users/me/m4/repo/examples", "/Users/me/m4/repo", home),
+    ).toBe("examples");
+    expect(displayCwd("/Users/me/other", "/Users/me/m4/repo", home)).toBe(
+      "~/other",
+    );
+    expect(displayCwd("/srv/work", "/Users/me/m4/repo", home)).toBe(
+      "/srv/work",
     );
   });
 });

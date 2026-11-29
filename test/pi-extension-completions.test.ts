@@ -483,7 +483,7 @@ describe("subagent usage", () => {
 
       finish("found it");
       await waitForPersistedStatus(projectDir, id, "completed");
-      expect(render()).toContain("[completed · ↑200 ↓2.3k R4.0k · $0.090 · ");
+      expect(render()).toMatch(/\[completed · \d\d:\d\d · \$0\.090\]/);
 
       await pi.emitExtensionEvent(
         { type: "agent_end", messages: [] } as any,
@@ -510,7 +510,7 @@ describe("subagent usage", () => {
       const statusText = status?.content
         ?.map((part) => (part.type === "text" ? part.text : ""))
         .join("");
-      expect(statusText).toContain("↑200 ↓2.3k R4.0k · $0.090");
+      expect(statusText).toMatch(/\[completed · \d\d:\d\d · \$0\.090\]/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -34,7 +34,7 @@ const rows = [
 ];
 
 describe("a batch started with wait: true", () => {
-  it("returns the batch's outcome in the same call, showing its progress while it runs", async () => {
+  it("returns the batch's outcome in the same call, showing nothing while it runs", async () => {
     const session = await piSession();
     const updates: string[] = [];
     const ended = await session.agent(
@@ -49,9 +49,21 @@ describe("a batch started with wait: true", () => {
     expect(text(ended)).toMatch(
       /^batch batch-\w+ \(explorer\) \[2 rows · 2 succeeded · 0 failed · 0 already done\] results: .*results\.jsonl$/,
     );
-    expect(updates[0]).toMatch(
-      /^Waiting for batch batch-\w+ \(explorer\) \[2 rows · .*queued/,
+    expect(updates).toEqual([]);
+  });
+
+  it("leaves a start with wait: true just as quiet until its result", async () => {
+    const session = await piSession();
+    const updates: string[] = [];
+    const ended = await session.agent(
+      { name: "explorer", prompt: "go", wait: true },
+      undefined,
+      (update) => updates.push(text(update)),
     );
+    expect(text(ended)).toMatch(
+      /^run agent-run-\d+ \(explorer: explorer\) \[completed · \d\d:\d\d\]\n/,
+    );
+    expect(updates).toEqual([]);
   });
 
   it("stops waiting on an abort while the batch keeps running", async () => {

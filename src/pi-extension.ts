@@ -76,6 +76,7 @@ import {
   persistsAgentRunEvent,
   agentLine,
   runProgress,
+  runTotals,
   toolActivity,
 } from "./agents.js";
 import { runCwd } from "./agent-tool/run-cwd.js";
@@ -255,8 +256,8 @@ interface ChildRun extends ChildRunSnapshot {
   notifyUpdate(): void;
   /** Take the run off the session's message bus. */
   unregisterMessages(): void;
-  /** Its latest `send_message` status note. */
-  statusNote?: AgentStatusNote;
+  /** Its latest `send_message` status note, and when it arrived in epoch ms. */
+  statusNote?: AgentStatusNote & { at?: number };
   /** Waiting for a slot under the session's subagent limit. */
   queued?: boolean;
   /** Its messages, held until its session starts. */
@@ -607,7 +608,7 @@ function streamFor(run: ChildRun, streamId: string, event: unknown): boolean {
 function controllerSummary(
   run: ChildRunSnapshot &
     Partial<Pick<ChildRun, "streaming">> & {
-      statusNote?: AgentStatusNote;
+      statusNote?: AgentStatusNote & { at?: number };
       queued?: boolean;
     },
   status: AgentRunSummary["status"] = run.status,
@@ -642,7 +643,13 @@ function controllerSummary(
           : Date.now(),
     ...(running ? { current_tool: running.name } : {}),
     ...(currentActivity ? { current_activity: currentActivity } : {}),
+    ...(latest && Number.isFinite(Date.parse(latest.startedAt))
+      ? { activity_at: Date.parse(latest.startedAt) }
+      : {}),
     ...(run.statusNote ? { status_text: run.statusNote.text } : {}),
+    ...(run.statusNote?.at !== undefined
+      ? { status_at: run.statusNote.at }
+      : {}),
     ...(run.statusNote?.usage ? { reported_usage: run.statusNote.usage } : {}),
     nested_tools: run.toolCalls.map((call) => ({
       toolName: call.name,
@@ -1964,7 +1971,11 @@ export function createRecipesExtension(
           const current = run as ChildRun;
           // A note without usage keeps the last reported total.
           const usage = note.usage ?? current.statusNote?.usage;
-          current.statusNote = { text: note.text, ...(usage ? { usage } : {}) };
+          current.statusNote = {
+            text: note.text,
+            at: Date.now(),
+            ...(usage ? { usage } : {}),
+          };
           current.notifyUpdate();
         },
       }),
@@ -2298,7 +2309,7 @@ export function createRecipesExtension(
       const progress =
         current.status === "running"
           ? runProgress(current)
-          : `${current.status} · ${runProgress(current)}`;
+          : runTotals(current);
       const lead = `run ${summary.agent_run_id} (`;
       text.setText(
         content

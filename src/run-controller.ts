@@ -256,7 +256,11 @@ export function createInProcessRunController(
             }
             if (record.type === "tool_execution_start") {
               const tool = String(record.toolName ?? "");
-              touch(run, { current_tool: tool, current_activity: tool });
+              touch(run, {
+                current_tool: tool,
+                current_activity: tool,
+                activity_at: Date.now(),
+              });
             }
             if (record.type === "tool_execution_end") {
               touch(run, { current_tool: undefined });
@@ -363,6 +367,7 @@ export function createInProcessRunController(
           setStatus: (note) =>
             touch(run, {
               status_text: note.text,
+              status_at: Date.now(),
               ...(note.usage ? { reported_usage: note.usage } : {}),
             }),
         });

@@ -58,7 +58,7 @@ describe("agent cwd in a Pi session", () => {
     expect(session.workspaces).toEqual([real]);
     expect(started?.details?.agent?.cwd).toBe(real);
     expect(text(started)).toContain(
-      `(explorer: explorer) in ${real} [completed]`,
+      `(explorer: explorer) in ${real} [completed · `,
     );
   });
 
@@ -174,7 +174,7 @@ describe("agent cwd in process", () => {
     const done = await runs.wait(run.agent_run_id);
     const real = realpathSync(join(workspaceDir, "sub"));
     expect(cwds).toEqual([real]);
-    expect(done.cwd).toBe(real);
+    expect(done.cwd).toBe("sub");
   });
 
   it("refuses a missing cwd before anything starts", async () => {
