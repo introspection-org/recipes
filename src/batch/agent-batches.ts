@@ -2,9 +2,9 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
-import type { AgentRunController } from "./agents.js";
-import type { BatchOutcome, RunBatchOptions } from "./batch/index.js";
-import { parseInputLines, validateInputLines } from "./batch/lines.js";
+import type { AgentRunController } from "../agents.js";
+import type { BatchOutcome, RunBatchOptions } from "./index.js";
+import { parseInputLines, validateInputLines } from "./lines.js";
 
 /** What the `agent` tool's `batch` action asks for. */
 interface AgentBatchRequest {

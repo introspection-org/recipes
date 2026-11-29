@@ -6,7 +6,10 @@ import {
   type AgentRunController,
   type AgentRunSummary,
 } from "../src/agents.js";
-import type { AgentBatches, AgentBatchSummary } from "../src/agent-batches.js";
+import type {
+  AgentBatches,
+  AgentBatchSummary,
+} from "../src/batch/agent-batches.js";
 
 const summary: AgentBatchSummary = {
   batch_id: "batch-1",

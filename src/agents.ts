@@ -17,7 +17,7 @@ import {
   type AgentInbox,
   type ReportedUsage,
 } from "./child/messages.js";
-import type { AgentBatchSummary, AgentBatches } from "./agent-batches.js";
+import type { AgentBatchSummary, AgentBatches } from "./batch/agent-batches.js";
 import type { AgentArguments } from "./agent-tool/arguments.js";
 import { AGENT_ARGUMENTS } from "./agent-tool/arguments.generated.js";
 import { elapsed } from "./skill-progress.js";

@@ -11,7 +11,10 @@ import {
 import { loadMemoryIndex } from "./memory.js";
 import { registerMemoryContext } from "./memory-context.js";
 import { DEFAULT_SUBAGENT_CONCURRENCY } from "./run-controller.js";
-import { createAgentBatches, type AgentBatches } from "./agent-batches.js";
+import {
+  createAgentBatches,
+  type AgentBatches,
+} from "./batch/agent-batches.js";
 import { runBatch } from "./batch/index.js";
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -2103,7 +2106,7 @@ export function createRecipesExtension(
           return;
         }
         // Follow-ups held while root was busy, in send order, go the same idle-gated way.
-        void rootInbox.flush();
+        rootInbox.flush().catch(() => {});
         const batch = completions.consumeBatch();
         if (batch.length === 0) return;
         pi.sendMessage(
