@@ -50,6 +50,27 @@ export interface ChildRunSnapshot {
   toolCalls: ChildToolActivity[];
   usage?: ChildRunUsage;
   pricing?: UsagePricing;
+  /** The folder the run works in, when it is not its parent's working directory. */
+  cwd?: string;
+}
+
+/** A copy of a run's persisted fields, without the live ones a run carries. */
+export function snapshotOf(run: ChildRunSnapshot): ChildRunSnapshot {
+  return {
+    id: run.id,
+    agent: run.agent,
+    label: run.label,
+    prompt: run.prompt,
+    status: run.status,
+    startedAt: run.startedAt,
+    completedAt: run.completedAt,
+    output: run.output,
+    error: run.error,
+    toolCalls: run.toolCalls.map((call) => ({ ...call })),
+    ...(run.usage ? { usage: { ...run.usage } } : {}),
+    ...(run.pricing ? { pricing: { ...run.pricing } } : {}),
+    ...(run.cwd ? { cwd: run.cwd } : {}),
+  };
 }
 
 const RUN_STATUSES: readonly string[] = [

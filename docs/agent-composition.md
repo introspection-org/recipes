@@ -209,9 +209,16 @@ ends its turn. For a short check whose answer it needs now, `start` with
 `wait: true` returns the result in the same call, and `wait` blocks on a
 run by id; an abort stops the wait, not the run.
 
+A run works in its parent's working directory unless `start` names a `cwd`,
+absolute or relative to the parent's, such as a separate git worktree. Its
+tools, memory index and artifact paths then resolve from that folder, and the
+run's line names it (`run <id> (explorer: <label>) in <cwd>`).
+It must be an existing directory, symlinks followed, or nothing starts. A
+`cwd` reaches no further than the parent's own tools already do.
+
 Skill and subagent selection controls prompt exposure and active capability,
-not filesystem isolation. All agents run in the same Recipe package and current
-workspace. Use sandboxing and external authorization for security boundaries.
+not filesystem isolation. All agents run in the same Recipe package. Use
+sandboxing and external authorization for security boundaries.
 
 A session runs at most 4 subagent runs at once; later starts are recorded and wait, shown as `queued`, until a run ends. The Pi extension takes another limit as `subagentConcurrency`, and an embedded host as `inProcessRunController.concurrency`. A queued run can be waited on, read or closed; closing it takes it out of the queue, and a message to it answers that it has not started yet.
 

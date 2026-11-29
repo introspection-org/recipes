@@ -68,6 +68,8 @@ export interface AgentRunSummary {
   output?: string;
   error?: string;
   usage?: AgentRunUsage;
+  /** The folder the run works in, when it is not its parent's working directory. */
+  cwd?: string;
 }
 
 const ACTIVITY_CHARS = 40;
@@ -211,6 +213,8 @@ export interface AgentRunController {
     name: string;
     prompt: string;
     label?: string;
+    /** The folder the run works in, relative to the parent's working directory; checked before the run starts. */
+    cwd?: string;
     onUpdate?: (summary: AgentRunSummary) => void | Promise<void>;
   }): Promise<AgentRunSummary>;
   wait(id: string, signal?: AbortSignal): Promise<AgentRunSummary>;
@@ -236,7 +240,8 @@ function terminal(run: AgentRunSummary): boolean {
 /** The run id leads; the agent and label only describe it. */
 function runLine(run: AgentRunSummary): string {
   const progress = run.usage ? ` · ${runProgress(run)}` : "";
-  return `run ${run.agent_run_id} (${run.agent_name}: ${run.label}) [${run.status}${progress}]`;
+  const cwd = run.cwd ? ` in ${run.cwd}` : "";
+  return `run ${run.agent_run_id} (${run.agent_name}: ${run.label})${cwd} [${run.status}${progress}]`;
 }
 
 function statusBlock(run: AgentRunSummary): string {
@@ -393,6 +398,7 @@ export function createAgentTool(
             name: params.name,
             prompt: params.prompt,
             label: params.label,
+            ...(params.cwd ? { cwd: params.cwd } : {}),
             onUpdate(update) {
               return onUpdate?.({
                 content: [{ type: "text" as const, text: "" }],
@@ -424,6 +430,7 @@ export function createAgentTool(
               ? { concurrency: params.concurrency }
               : {}),
             ...(params.directory ? { directory: params.directory } : {}),
+            ...(params.cwd ? { cwd: params.cwd } : {}),
           });
           return batchResult(batch, `Started ${batchLine(batch)}`);
         }

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import type { AgentRunController } from "../agents.js";
+import { resolveRunCwd } from "../agent-tool/run-cwd.js";
 import type { BatchOutcome, RunBatchOptions } from "./index.js";
 import { parseInputLines, validateInputLines } from "./lines.js";
 
@@ -13,6 +14,8 @@ interface AgentBatchRequest {
   input: string | unknown[];
   concurrency?: number;
   directory?: string;
+  /** The folder every row's run works in, relative to the session's working directory. */
+  cwd?: string;
 }
 
 /** A batch as the `agent` tool reports it. */
@@ -105,6 +108,7 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
     start(request) {
       const cwd = deps.cwd();
       const { rows, input, key } = readRows(request.input, cwd);
+      const runCwd = request.cwd ? resolveRunCwd(cwd, request.cwd) : undefined;
       const batchId = `batch-${createHash("sha256")
         .update(`${request.name}\u0000${key}`)
         .digest("hex")
@@ -126,7 +130,9 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
           if (input.label) started.add(input.label);
           const release = input.label ? deps.quiet?.(input.label) : undefined;
           try {
-            const run = await deps.controller.start(input);
+            const run = await deps.controller.start(
+              runCwd ? { ...input, cwd: runCwd } : input,
+            );
             runIds.add(run.agent_run_id);
             return run;
           } catch (error) {

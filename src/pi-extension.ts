@@ -45,6 +45,7 @@ import {
 } from "./extensions.js";
 import {
   ChildAgentRunStore,
+  snapshotOf,
   type ChildRunSnapshot,
   type ChildToolActivity,
 } from "./child/agent-store.js";
@@ -77,6 +78,7 @@ import {
   runProgress,
   toolActivity,
 } from "./agents.js";
+import { runCwd } from "./agent-tool/run-cwd.js";
 import {
   applyStreamingEvent,
   liveUsage,
@@ -525,23 +527,6 @@ function formatCompletionMessage(
   return blocks.join("\n");
 }
 
-function snapshotOf(run: ChildRunSnapshot): ChildRunSnapshot {
-  return {
-    id: run.id,
-    agent: run.agent,
-    label: run.label,
-    prompt: run.prompt,
-    status: run.status,
-    startedAt: run.startedAt,
-    completedAt: run.completedAt,
-    output: run.output,
-    error: run.error,
-    toolCalls: run.toolCalls.map((call) => ({ ...call })),
-    ...(run.usage ? { usage: { ...run.usage } } : {}),
-    ...(run.pricing ? { pricing: { ...run.pricing } } : {}),
-  };
-}
-
 /** Folds how one assistant message's model is paid for into its run's pricing. */
 function notePricing(
   run: ChildRunSnapshot,
@@ -679,6 +664,7 @@ function controllerSummary(
           },
         }
       : {}),
+    ...(run.cwd ? { cwd: run.cwd } : {}),
   };
 }
 
@@ -1003,6 +989,7 @@ export function createRecipesExtension(
         input.label,
         localAgentContext,
         input.onUpdate,
+        input.cwd,
       );
       return controllerSummary(run);
     },
@@ -1864,12 +1851,14 @@ export function createRecipesExtension(
     label: string | undefined,
     ctx: ExtensionContext,
     onUpdate?: (summary: AgentRunSummary) => void | Promise<void>,
+    requestedCwd?: string,
   ): Promise<ChildRun> {
     if (label !== undefined && messages.hasName(label)) {
       throw new Error(
         `An agent named "${label}" is already running in this session; pick another label.`,
       );
     }
+    const where = runCwd(launchState.cwd, requestedCwd);
     const id = nextChildRunId();
     const inbox = createRunnerInbox(() => run!.runner);
     // `notifyUpdate` reads it and can run before the run record exists.
@@ -1903,7 +1892,7 @@ export function createRecipesExtension(
     const runner = createChildAgentRunner({
       messages: { bus: messages, id, inbox },
       recipe: launchState.resolvedRecipe,
-      workspaceDir: launchState.cwd,
+      workspaceDir: where.cwd,
       env,
       agentName,
       modelRegistry: ctx.modelRegistry,
@@ -1956,6 +1945,7 @@ export function createRecipesExtension(
       startedAt: new Date().toISOString(),
       toolCalls: [],
       streaming: new Map(),
+      ...(where.shown ? { cwd: where.shown } : {}),
       runner,
       promise: Promise.resolve(undefined as never),
       notifyUpdate,

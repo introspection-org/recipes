@@ -38,7 +38,9 @@ or `@rows.jsonl`, relative to the workspace. A tool call has no stdin, so
 any row starts, with the line it is on.
 
 Each row runs under its `custom_id` as its label, so the subagent is told its
-name, and other agents of the session can message it by that name.
+name, and other agents of the session can message it by that name. A `cwd`
+starts every row in that folder, as it does a single run; `input` and
+`directory` still resolve from the session's working directory.
 
 ## Waiting and results
 

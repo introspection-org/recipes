@@ -19,6 +19,8 @@ export interface AgentArguments {
   id?: string;
   /** With message: what to tell the child. */
   message?: string;
+  /** With start or batch: the folder the run works in, absolute or relative to your working directory. Default: your working directory. */
+  cwd?: string;
   /** With start: return the child's result in this call. */
   wait?: boolean;
   /** With batch: the rows ({ custom_id, prompt, metadata? }), or a .jsonl file of them. */
