@@ -116,4 +116,28 @@ describe("a batch row's cwd", () => {
       realpathSync(join(session.root, "b")),
     ]);
   });
+
+  it("never resumes another folder's results, even into the same directory", async () => {
+    const session = await piSession();
+    const rows = [{ custom_id: "a", prompt: "go" }];
+    const batch = (cwd: string, directory?: string) =>
+      session.agent({
+        action: "batch",
+        name: "explorer",
+        input: rows,
+        cwd,
+        ...(directory ? { directory } : {}),
+        wait: true,
+      });
+    const first = await batch("../a");
+    const second = await batch("../b");
+    expect(second?.details?.batch?.batch_id).not.toBe(
+      first?.details?.batch?.batch_id,
+    );
+    await batch("../a", "shared");
+    await batch("../b", "shared");
+    expect(session.workspaces).toEqual(
+      ["a", "b", "a", "b"].map((dir) => realpathSync(join(session.root, dir))),
+    );
+  });
 });

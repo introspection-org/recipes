@@ -68,6 +68,8 @@ export interface BatchRunDeps {
    * from it: a host may checkpoint, persist or copy results here.
    */
   onProgress?: (progress: BatchProgress) => Promise<void>;
+  /** The folder a line's run works in, folded into its fingerprint. */
+  lineFolder?: (customId: string) => string | undefined;
   /** Called with each line's result once it is recorded, in the order lines finish. */
   onResult?: (result: BatchResultLine) => Promise<void> | void;
   /**
@@ -700,7 +702,11 @@ export async function runBatchWith(
       if (taken === "failed") continue;
       const { line, charge } = taken;
       try {
-        const lineFingerprint = inputFingerprint(params.agent, line);
+        const lineFingerprint = inputFingerprint(
+          params.agent,
+          line,
+          deps.lineFolder?.(line.custom_id),
+        );
         fingerprint.set(line.custom_id, lineFingerprint);
         if (done.get(line.custom_id) === lineFingerprint) {
           summary.already_completed += 1;

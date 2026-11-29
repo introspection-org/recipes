@@ -141,8 +141,14 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
         }
         rowCwds.set(row.custom_id, resolveRunCwd(cwd, given));
       }
+      const lineFolder = (id: string) => rowCwds.get(id) ?? runCwd;
+      // The folders are part of the batch, so the same rows in another checkout never resume these results.
+      const folders =
+        runCwd || rowCwds.size > 0
+          ? `\u0000${JSON.stringify([runCwd ?? null, [...rowCwds].sort()])}`
+          : "";
       const batchId = `batch-${createHash("sha256")
-        .update(`${request.name}\u0000${key}`)
+        .update(`${request.name}\u0000${key}${folders}`)
         .digest("hex")
         .slice(0, 12)}`;
       const existing = batches.get(batchId);
@@ -161,7 +167,7 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
         async start(input) {
           if (input.label) started.add(input.label);
           const release = input.label ? deps.quiet?.(input.label) : undefined;
-          const at = (input.label && rowCwds.get(input.label)) ?? runCwd;
+          const at = input.label ? lineFolder(input.label) : runCwd;
           try {
             const run = await deps.controller.start(
               at ? { ...input, cwd: at } : input,
@@ -204,6 +210,7 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
             input,
             controller,
             directory,
+            lineFolder,
             signal: stop.signal,
             cancel: cancel.signal,
             onProgress: async (progress) => {
