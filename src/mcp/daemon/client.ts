@@ -120,8 +120,7 @@ export async function ensureMcpDaemon(
   const { socketPath } = session;
   const serverEnv = { ...process.env, ...env };
   const inProcess =
-    !options.standalone &&
-    mcpRuntimeKind(serverEnv.MCPORTER_CONFIG, serverEnv) === "pi-mcp";
+    !options.standalone && mcpRuntimeKind(serverEnv) === "pi-mcp";
   if (process.platform !== "win32") {
     await mkdir(dirname(socketPath), { recursive: true, mode: 0o700 });
   }

@@ -7,7 +7,7 @@ import {
 } from "@earendil-works/pi-ai/compat";
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi, type TestContext } from "vitest";
 import { McpBindingError } from "../src/mcp/index.js";
 import { registerChannelTools } from "../src/channels/index.js";
 import type { LoadMemoryIndexOptions } from "../src/memory.js";
@@ -30,6 +30,7 @@ import {
   installSlackRecipeConnector,
   SLACK_RECIPE_CHANNEL_PACKAGE,
 } from "./helpers/recipe-connectors.js";
+import { linearMcpBindings, noNativeMcpClient } from "./helpers/mcp-clients.js";
 
 const detachTelemetry = vi.hoisted(() => vi.fn());
 const instrumentSession = vi.hoisted(() =>
@@ -282,7 +283,8 @@ describe("createAgentSession", () => {
   }
 
   /** A Recipe that requires the `linear` MCP server in CLI mode. */
-  function linearMcpFixture() {
+  function linearMcpFixture(ctx: TestContext) {
+    ctx.skip(noNativeMcpClient, "needs the native mcp-client");
     return fixture({
       manifestPi: {
         mcp: {
@@ -300,16 +302,6 @@ describe("createAgentSession", () => {
       ],
     });
   }
-
-  const linearMcpBindings = {
-    servers: [
-      {
-        id: "linear",
-        transport: "streamable_http" as const,
-        url: "http://127.0.0.1:9/mcp",
-      },
-    ],
-  };
 
   /** An env whose MCP session and mcporter config belong to the host. */
   function hostMcpEnv(workspaceDir: string) {
@@ -1350,8 +1342,8 @@ describe("createAgentSession", () => {
     );
   });
 
-  it("fails closed on an unbound required MCP server, naming it", async () => {
-    const { recipeDir, workspaceDir } = linearMcpFixture();
+  it("fails closed on an unbound required MCP server, naming it", async (ctx) => {
+    const { recipeDir, workspaceDir } = linearMcpFixture(ctx);
     await expect(open({ recipeDir, cwd: workspaceDir })).rejects.toSatisfy(
       (err: unknown) => {
         expect(err).toBeInstanceOf(McpBindingError);
@@ -1380,8 +1372,8 @@ describe("createAgentSession", () => {
     );
   });
 
-  it("materializes inline MCP bindings", async () => {
-    const { recipeDir, workspaceDir } = linearMcpFixture();
+  it("materializes inline MCP bindings", async (ctx) => {
+    const { recipeDir, workspaceDir } = linearMcpFixture(ctx);
     const env = cleanEnv();
     const handle = await open({
       recipeDir,
@@ -1409,8 +1401,8 @@ describe("createAgentSession", () => {
     expect(env.MCPORTER_CONFIG).toBe("/host/mcporter.json");
   });
 
-  it("leases and restores a host environment for materialized MCP", async () => {
-    const { recipeDir, workspaceDir } = linearMcpFixture();
+  it("leases and restores a host environment for materialized MCP", async (ctx) => {
+    const { recipeDir, workspaceDir } = linearMcpFixture(ctx);
     const { hostSession, hostMcporter, env } = hostMcpEnv(workspaceDir);
     const options = {
       recipeDir,
@@ -1430,8 +1422,8 @@ describe("createAgentSession", () => {
     expect(env.MCPORTER_CONFIG).toBe(hostMcporter);
   });
 
-  it("rolls back materialized MCP when session construction fails", async () => {
-    const { recipeDir, workspaceDir } = linearMcpFixture();
+  it("rolls back materialized MCP when session construction fails", async (ctx) => {
+    const { recipeDir, workspaceDir } = linearMcpFixture(ctx);
     const { hostSession, hostMcporter, env } = hostMcpEnv(workspaceDir);
     const baseOptions = {
       recipe: resolveRecipe({ recipeDir }),

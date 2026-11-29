@@ -19,6 +19,7 @@ import {
   type RecipeSessionHandle,
 } from "../src/session.js";
 import { cleanEnv, writeFixtureRecipe } from "../src/test-utils.js";
+import { noNativeMcpClient } from "./helpers/mcp-clients.js";
 
 async function credentials(): Promise<InMemoryCredentialStore> {
   const store = new InMemoryCredentialStore();
@@ -220,7 +221,8 @@ describe("canonical Recipe session MCP tools mode", () => {
     ).rejects.toThrow("Required MCP server binding(s) missing: contacts");
   });
 
-  it("applies a private CLI MCP environment to the session bash tool", async () => {
+  it("applies a private CLI MCP environment to the session bash tool", async (ctx) => {
+    ctx.skip(noNativeMcpClient, "needs the native mcp-client");
     const fixture = writeFixtureRecipe({
       tools: ["read", "bash"],
       manifestPi: {
@@ -276,7 +278,8 @@ describe("canonical Recipe session MCP tools mode", () => {
     expect(result.content[0]?.text).toContain("private-cli-env");
   });
 
-  it("applies a host-provisioned CLI MCP environment to the session bash tool", async () => {
+  it("applies a host-provisioned CLI MCP environment to the session bash tool", async (ctx) => {
+    ctx.skip(noNativeMcpClient, "needs the native mcp-client");
     const fixture = writeFixtureRecipe({
       tools: ["read", "bash"],
       manifestPi: {

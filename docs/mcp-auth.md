@@ -31,7 +31,10 @@ Local users may declare OAuth on a server in the workspace- or recipe-local
 }
 ```
 
-Only `auth: "oauth"` enables mcporter OAuth for that local definition. Recipe
+Only `auth: "oauth"` enables mcporter OAuth for that local definition. The
+`mcp` command's default client, pi-mcp, runs no OAuth flow and refuses such a
+server, so a session that binds one sets `PI_RECIPES_MCP_CLIENT=mcporter`,
+which is deprecated and prints one deprecation line per process. Recipe
 startup and the agent-facing `mcp` command use cached credentials only and never
 start a browser flow. A local user completes or refreshes OAuth outside the
 agent session with mcporter directly, using the same server name and OAuth

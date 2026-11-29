@@ -5,10 +5,15 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { expect, it } from "vitest";
+import {
+  noNativeMcpClient,
+  withoutMcporterDeprecation,
+} from "./helpers/mcp-clients.js";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 
-it("starts MCP from a relocated host bundle and its generated session shim", async () => {
+it("starts MCP from a relocated host bundle and its generated session shim", async (ctx) => {
+  ctx.skip(noNativeMcpClient, "needs the native mcp-client");
   const host = mkdtempSync(join(tmpdir(), "mcp-host-"));
   try {
     const modules = join(host, "node_modules", "@introspection-ai");
@@ -97,7 +102,7 @@ it("starts MCP from a relocated host bundle and its generated session shim", asy
       encoding: "utf8",
       timeout: 60_000,
     });
-    expect(child.stderr).toBe("");
+    expect(withoutMcporterDeprecation(child.stderr)).toBe("");
     expect(child.status, child.stdout).toBe(0);
   } finally {
     rmSync(host, { recursive: true, force: true });
