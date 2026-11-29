@@ -5,7 +5,7 @@ import type { AgentRunController, AgentRunSummary } from "../src/agents.js";
 import { createAgentBatches } from "../src/batch/agent-batches.js";
 import type { BatchOutcome } from "../src/batch/index.js";
 
-it("counts a closed row's usage once the batch forgets it", async () => {
+it("counts a closed row's usage, with what it reported, once the batch forgets it", async () => {
   const runs = new Map<string, AgentRunSummary>();
   const summary = (id: string, cost: number): AgentRunSummary =>
     ({
@@ -25,6 +25,7 @@ it("counts a closed row's usage once the batch forgets it", async () => {
         cache_write_tokens: 0,
         cost_usd: cost,
       },
+      reported_usage: { input_tokens: 1_000, output_tokens: 50, cost_usd: 0.5 },
     }) as AgentRunSummary;
   const controller = {
     list: () => [...runs.values()],
@@ -69,6 +70,9 @@ it("counts a closed row's usage once the batch forgets it", async () => {
     directory: "/tmp/agent-batch-usage-test",
   });
   const done = await batches.settled(started.batch_id);
-  expect(done.usage?.cost_usd).toBe(0.25);
-  expect(done.usage?.input_tokens).toBe(100);
+  expect(done.usage).toEqual({
+    input_tokens: 1_100,
+    output_tokens: 60,
+    cost_usd: 0.75,
+  });
 });

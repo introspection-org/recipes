@@ -5,8 +5,8 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
 import {
-  costText,
-  tokenText,
+  combinedUsage,
+  usageParts,
   OUTPUT_PREVIEW_CHARS,
   renderCompletionNotice,
   type ChildCompletionEnvelope,
@@ -138,45 +138,28 @@ function latestActivity(run: AgentRunSummary): string | undefined {
   return activity ?? (status || undefined);
 }
 
-/** `trials ↑40k ↓6.0k $0.420`, the usage a run reports for work it ran elsewhere; none while it is empty. */
-function trialsText(reported: ReportedUsage | undefined): string | undefined {
-  if (!reported) return undefined;
-  const tokens = tokenText(reported.input_tokens, reported.output_tokens);
-  if (!tokens && reported.cost_usd === 0) return undefined;
-  return ["trials", tokens, costText(reported.cost_usd)]
-    .filter(Boolean)
-    .join(" ");
+/** A run's own usage plus what it reported for work it ran elsewhere. */
+function totalUsage(run: AgentRunSummary) {
+  return combinedUsage(run.usage, run.reported_usage);
 }
 
 export function runProgress(run: AgentRunSummary, now = Date.now()): string {
   if (run.queued) return "queued";
-  const parts: string[] = [];
-  if (run.usage) {
-    parts.push(tokenText(run.usage.input_tokens, run.usage.output_tokens));
-    const cost = costText(run.usage.cost_usd, run.usage.pricing);
-    if (cost) parts.push(cost);
-  }
-  const trials = trialsText(run.reported_usage);
-  if (trials) parts.push(trials);
+  const parts = usageParts(totalUsage(run));
   parts.push(elapsed((run.completed_at ?? now) - run.started_at));
   const latest = run.status === "running" ? latestActivity(run) : undefined;
   if (latest) parts.push(latest);
   return parts.join(" · ");
 }
 
-/** `completed · 08:40 · $0.012 (+$0.210 trials)`: a settled run's status, time and cost. */
+/** `completed · 08:40 · ↑9.2k ↓745 · $0.012`: a settled run's status, time and usage. */
 export function runTotals(run: AgentRunSummary): string {
-  const cost = run.usage && costText(run.usage.cost_usd, run.usage.pricing);
-  const trials = run.reported_usage?.cost_usd
-    ? `(+${costText(run.reported_usage.cost_usd)} trials)`
-    : undefined;
-  const money = [cost, trials].filter(Boolean).join(" ");
   return [
     run.status,
     ...(run.completed_at !== undefined
       ? [elapsed(run.completed_at - run.started_at)]
       : []),
-    ...(money ? [money] : []),
+    ...usageParts(totalUsage(run)),
   ].join(" · ");
 }
 
@@ -340,15 +323,25 @@ function unknownRun(id: string, controller: AgentRunController) {
 function batchUsage(batch: AgentBatchSummary): string[] {
   const usage = batch.usage;
   if (!usage || usage.input_tokens + usage.output_tokens === 0) return [];
+  return usageParts(usage);
+}
+
+/** `2 succeeded · 0 failed · 0 already done · ↑12k ↓3k · $0.120 · results: <path>`: an ended batch for its call's row. */
+export function batchTotals(batch: AgentBatchSummary): string {
   return [
-    tokenText(usage.input_tokens, usage.output_tokens),
-    costText(usage.cost_usd)!,
-  ];
+    ...batchState(batch),
+    ...batchUsage(batch),
+    `results: ${batch.results_path}`,
+  ].join(" · ");
 }
 
 /** `batch batch-1a2b (explorer) [6 rows · 3 done · 2 running · 1 queued · ↑12k ↓3k · $0.120] results: <path>`, or its outcome once it ends. */
 function batchLine(batch: AgentBatchSummary): string {
-  const state = batch.error
+  return `batch ${batch.batch_id} (${batch.agent}) [${[`${batch.rows} rows`, ...batchState(batch), ...batchUsage(batch)].join(" · ")}] results: ${batch.results_path}`;
+}
+
+function batchState(batch: AgentBatchSummary): string[] {
+  return batch.error
     ? [`failed: ${batch.error}`]
     : batch.outcome
       ? [
@@ -358,7 +351,27 @@ function batchLine(batch: AgentBatchSummary): string {
           ...(batch.done ? [`${batch.done} done`] : []),
           `${batch.running} running · ${batch.queued} queued`,
         ];
-  return `batch ${batch.batch_id} (${batch.agent}) [${[`${batch.rows} rows`, ...state, ...batchUsage(batch)].join(" · ")}] results: ${batch.results_path}`;
+}
+
+/**
+ * An `agent` call that waited, once what it waited on has ended: its one
+ * totals line, from `current` when the host has the run's latest summary.
+ * Otherwise none.
+ */
+export function waitedTotals(
+  args: { action?: string; wait?: boolean } | undefined,
+  details: unknown,
+  current?: AgentRunSummary,
+): string | undefined {
+  if (args?.action !== "wait" && args?.wait !== true) return undefined;
+  const { batch, agent } = (details ?? {}) as {
+    batch?: AgentBatchSummary;
+    agent?: AgentRunSummary;
+  };
+  if (batch)
+    return batch.outcome || batch.error ? batchTotals(batch) : undefined;
+  const run = current ?? agent;
+  return run && terminal(run) ? runTotals(run) : undefined;
 }
 
 const WHILE_YOU_WAITED =

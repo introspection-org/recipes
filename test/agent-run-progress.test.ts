@@ -5,6 +5,7 @@ import {
   runProgress,
   runTotals,
   toolActivity,
+  waitedTotals,
   type AgentRunController,
   type AgentRunSummary,
 } from "../src/agents.js";
@@ -207,7 +208,7 @@ describe("waiting on a run", () => {
       const result = await waiting;
       expect(result.content[0]).toEqual(
         expect.objectContaining({
-          text: "run agent-run-6 (proposer: preview-attempt-1) in examples/trivia-night [completed · 01:00 · $0.310]\ndone",
+          text: "run agent-run-6 (proposer: preview-attempt-1) in examples/trivia-night [completed · 01:00 · ↑1 ↓2.1k · $0.310]\ndone",
         }),
       );
       await vi.advanceTimersByTimeAsync(3_000);
@@ -218,30 +219,34 @@ describe("waiting on a run", () => {
   });
 });
 
-describe("runProgress with trials usage", () => {
-  it("shows the reported total apart from the run's own usage", () => {
+describe("a run's usage with what it reported", () => {
+  const own = {
+    input_tokens: 1_200,
+    output_tokens: 300,
+    cache_read_tokens: 0,
+    cache_write_tokens: 0,
+    cost_usd: 0.01,
+    pricing: { subscription: true, priced: true },
+  };
+  const reported = { input_tokens: 40_000, output_tokens: 6_000 };
+
+  it("is one figure, without (sub) once the reported part has a cost", () => {
     const line = runProgress(
-      run({
-        status: "running",
-        usage: {
-          input_tokens: 1_200,
-          output_tokens: 300,
-          cache_read_tokens: 0,
-          cache_write_tokens: 0,
-          cost_usd: 0.01,
-        },
-        reported_usage: {
-          input_tokens: 40_000,
-          output_tokens: 6_000,
-          cost_usd: 0.42,
-        },
-      }),
+      run({ usage: own, reported_usage: { ...reported, cost_usd: 0.42 } }),
       9_000,
     );
-    expect(line).toBe("↑1.2k ↓300 · $0.010 · trials ↑40k ↓6.0k $0.420 · 00:09");
+    expect(line).toBe("↑41k ↓6.3k · $0.430 · 00:09");
   });
 
-  it("leaves the reported total out while it is empty", () => {
+  it("keeps (sub) when the reported part has no cost", () => {
+    const line = runProgress(
+      run({ usage: own, reported_usage: { ...reported, cost_usd: 0 } }),
+      9_000,
+    );
+    expect(line).toBe("↑41k ↓6.3k · $0.010 (sub) · 00:09");
+  });
+
+  it("shows nothing for an empty report", () => {
     const line = runProgress(
       run({
         reported_usage: { input_tokens: 0, output_tokens: 0, cost_usd: 0 },
@@ -250,35 +255,48 @@ describe("runProgress with trials usage", () => {
     );
     expect(line).toBe("00:09");
   });
-});
 
-describe("runTotals", () => {
-  const settled = (overrides: Partial<AgentRunSummary> = {}) =>
-    run({
+  it("ends a settled run's line with status, time and that figure", () => {
+    const settled = run({
       status: "completed",
       completed_at: 520_000,
-      usage: {
-        input_tokens: 9_200,
-        output_tokens: 745,
-        cache_read_tokens: 26_000,
-        cache_write_tokens: 0,
-        cost_usd: 0.012,
-      },
-      ...overrides,
+      usage: own,
+      reported_usage: { ...reported, cost_usd: 0.21 },
     });
-
-  it("shows status, time and cost, without tokens", () => {
-    expect(runTotals(settled())).toBe("completed · 08:40 · $0.012");
+    expect(runTotals(settled)).toBe("completed · 08:40 · ↑41k ↓6.3k · $0.220");
+    expect(runTotals({ ...settled, reported_usage: undefined })).toBe(
+      "completed · 08:40 · ↑1.2k ↓300 · $0.010 (sub)",
+    );
   });
+});
 
-  it("adds the reported cost only when it is not zero", () => {
-    const trials = { input_tokens: 40_000, output_tokens: 6_000 };
-    expect(
-      runTotals(settled({ reported_usage: { ...trials, cost_usd: 0.21 } })),
-    ).toBe("completed · 08:40 · $0.012 (+$0.210 trials)");
-    expect(
-      runTotals(settled({ reported_usage: { ...trials, cost_usd: 0 } })),
-    ).toBe("completed · 08:40 · $0.012");
+describe("waitedTotals", () => {
+  it("is a waited call's one line once what it waited on has ended", () => {
+    const batch = {
+      batch_id: "batch-1",
+      agent: "explorer",
+      rows: 2,
+      running: 0,
+      queued: 0,
+      usage: { input_tokens: 1_200, output_tokens: 300, cost_usd: 0.12 },
+      results_path: "out/results.jsonl",
+      outcome: {
+        completed: 2,
+        failed: 0,
+        already_completed: 0,
+        not_started: 0,
+        stopped: false,
+      },
+    };
+    expect(waitedTotals({ action: "batch", wait: true }, { batch })).toBe(
+      "2 succeeded · 0 failed · 0 already done · ↑1.2k ↓300 · $0.120 · results: out/results.jsonl",
+    );
+    const done = run({ status: "completed", completed_at: 3_000 });
+    expect(waitedTotals({ action: "wait" }, { agent: done })).toBe(
+      "completed · 00:03",
+    );
+    expect(waitedTotals({ action: "wait" }, { agent: run() })).toBeUndefined();
+    expect(waitedTotals({ action: "status" }, { agent: done })).toBeUndefined();
   });
 });
 

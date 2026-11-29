@@ -483,7 +483,9 @@ describe("subagent usage", () => {
 
       finish("found it");
       await waitForPersistedStatus(projectDir, id, "completed");
-      expect(render()).toMatch(/\[completed · \d\d:\d\d · \$0\.090\]/);
+      expect(render()).toMatch(
+        /\[completed · \d\d:\d\d · ↑200 ↓2\.3k · \$0\.090\]/,
+      );
 
       await pi.emitExtensionEvent(
         { type: "agent_end", messages: [] } as any,
@@ -510,7 +512,39 @@ describe("subagent usage", () => {
       const statusText = status?.content
         ?.map((part) => (part.type === "text" ? part.text : ""))
         .join("");
-      expect(statusText).toMatch(/\[completed · \d\d:\d\d · \$0\.090\]/);
+      expect(statusText).toMatch(
+        /\[completed · \d\d:\d\d · ↑200 ↓2\.3k · \$0\.090\]\nfound it/,
+      );
+
+      // A wait shows one totals line, and its output only when expanded.
+      const waited = await tool.execute(
+        "call-wait",
+        { action: "wait", id },
+        undefined,
+        undefined,
+        ctx,
+      );
+      expect(JSON.stringify(waited?.content)).toContain("found it");
+      const renderWait = (expanded: boolean) =>
+        tool.renderResult!(
+          waited as any,
+          { expanded, isPartial: false },
+          undefined as any,
+          {
+            args: { action: "wait", id },
+            lastComponent: undefined,
+            invalidate: () => {},
+            toolCallId: "call-wait",
+          } as any,
+        )
+          .render(200)
+          .map((line) => line.trimEnd());
+      expect(renderWait(false)).toEqual([
+        expect.stringMatching(
+          /^completed · \d\d:\d\d · ↑200 ↓2\.3k · \$0\.090$/,
+        ),
+      ]);
+      expect(renderWait(true).join("\n")).toContain("found it");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
