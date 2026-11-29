@@ -117,6 +117,14 @@ describe("toolActivity", () => {
     ).toBe("introspection eval run -r trivia-night");
   });
 
+  it("drops a leading cd that ends with a semicolon", () => {
+    expect(
+      toolActivity("bash", {
+        command: "cd /work/m4/repo/recipe-operator; git status --short",
+      }),
+    ).toBe("git status --short");
+  });
+
   it("cuts a long command to about 40 characters", () => {
     expect(
       toolActivity("bash", {

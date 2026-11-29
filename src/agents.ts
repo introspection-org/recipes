@@ -61,7 +61,7 @@ export interface AgentRunSummary {
   status_text?: string;
   /** The latest total it reported for work it ran elsewhere, apart from `usage`. */
   reported_usage?: ReportedUsage;
-  /** What the running tool is doing, for display: a bash call's command; the tool's name otherwise. */
+  /** What the running tool is doing, or the last one did, for display: a bash call's command; the tool's name otherwise. */
   current_activity?: string;
   nested_tools?: AgentNestedToolSummary[];
   output_preview?: string;
@@ -87,7 +87,7 @@ export function toolActivity(name: string, args: unknown): string {
   for (;;) {
     const next = line
       .replace(/^set -e\s*;\s*/, "")
-      .replace(/^cd\s+[^;&|]*?\s*&&\s*/, "")
+      .replace(/^cd\s+[^;&|]*?\s*(?:&&|;)\s*/, "")
       .trim();
     if (next === line) break;
     line = next;
@@ -124,7 +124,13 @@ export function runProgress(run: AgentRunSummary, now = Date.now()): string {
   if (run.queued) return "queued";
   const parts: string[] = [];
   if (run.usage) {
-    parts.push(tokenText(run.usage.input_tokens, run.usage.output_tokens));
+    parts.push(
+      tokenText(
+        run.usage.input_tokens,
+        run.usage.output_tokens,
+        run.usage.cache_read_tokens,
+      ),
+    );
     const cost = costText(run.usage.cost_usd, run.usage.pricing);
     if (cost) parts.push(cost);
   }
