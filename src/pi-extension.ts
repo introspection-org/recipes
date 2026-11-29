@@ -1032,18 +1032,14 @@ export function createRecipesExtension(
       }
       const run = childRuns.get(id);
       if (!run) throw new Error(`Unknown agent run: ${id}`);
-      if (run.queued) {
-        // Held, and given to it with its first prompt.
+      if (run.status === "running") {
+        // Its inbox keeps this behind older messages; a queued run gets it with its first prompt.
         await run.inbox.deliver({
           from: ROOT_AGENT,
           fromId: ROOT_AGENT,
           text: message,
           deliver: "steer",
         });
-        return controllerSummary(run);
-      }
-      if (run.status === "running") {
-        await run.runner.steer(message);
         return controllerSummary(run);
       }
       run.status = "running";

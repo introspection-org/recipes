@@ -277,6 +277,35 @@ describe("send_message", () => {
     }
   });
 
+  it("delivers a sibling's held follow-up ahead of root's later message to a running run", async () => {
+    const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));
+    try {
+      const { pi, ctx, pool } = await session(root);
+      const a = (await start(pi, ctx, "a"))?.details?.agent?.agent_run_id;
+      await start(pi, ctx, "b");
+      await sendFrom(pool, 1).execute(
+        "send-a",
+        { to: "a", message: "the old plan", deliver: "followUp" },
+        undefined,
+        undefined,
+        ctx,
+      );
+      await agentTool(pi).execute(
+        "message-a",
+        { action: "message", id: a, message: "the new plan" },
+        undefined,
+        undefined,
+        ctx,
+      );
+      const steers = pool.runs[0]!.steers;
+      expect(steers).toHaveLength(2);
+      expect(steers[0]).toContain("the old plan");
+      expect(steers[1]).toContain("the new plan");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("shows a status on the sender's own line, reaching no one and ending no wait", async () => {
     const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));
     try {

@@ -11,6 +11,7 @@ import { notifyAgentRunEvent } from "./agents.js";
 import { promptResultError, promptResultText } from "./child/agent.js";
 import {
   AgentInbox,
+  ROOT_AGENT,
   renderAgentMessage,
   renderAgentMessages,
   type AgentMessageBus,
@@ -330,16 +331,16 @@ export function createInProcessRunController(
         onUpdate: input.onUpdate,
         waiters: [],
       };
+      const inbox = new AgentInbox(async (message) => {
+        const text = renderAgentMessage(message);
+        if (message.deliver === "followUp")
+          await run.handle!.session.followUp(text);
+        else await run.handle!.session.steer(text);
+      });
+      // Held until its session is up, then given to it with its first prompt.
+      inbox.holdUntilStarted();
+      run.inbox = inbox;
       if (opts.messages) {
-        const inbox = new AgentInbox(async (message) => {
-          const text = renderAgentMessage(message);
-          if (message.deliver === "followUp")
-            await run.handle!.session.followUp(text);
-          else await run.handle!.session.steer(text);
-        });
-        // Held until its session is up, then given to it with its first prompt.
-        inbox.holdUntilStarted();
-        run.inbox = inbox;
         run.unregister = opts.messages.register({
           id,
           ...(input.label !== undefined ? { name: input.label } : {}),
@@ -386,11 +387,14 @@ export function createInProcessRunController(
       if (run.summary.status === "closed") {
         throw new Error(`Agent run is closed: ${id}`);
       }
-      if (run.summary.status === "running" && !run.handle) {
-        await run.settled;
-      }
-      if (run.summary.status === "running" && run.handle) {
-        await run.handle.session.steer(message);
+      if (run.summary.status === "running") {
+        // Its inbox keeps this behind older messages, and holds it until the session is up.
+        await run.inbox!.deliver({
+          from: opts.parentAgentRunId ?? ROOT_AGENT,
+          fromId: opts.parentAgentRunId ?? ROOT_AGENT,
+          text: message,
+          deliver: "steer",
+        });
         touch(run, {});
         return run.summary;
       }
