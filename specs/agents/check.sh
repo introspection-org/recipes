@@ -10,6 +10,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 : "${TLA_JAR:?set TLA_JAR to tla2tools.jar}"
 traces="${TRACES:-50000}" depth="${DEPTH:-30}" limit="${CASE_TIMEOUT:-900}"
 logs="${LOGS:-$(mktemp -d)}"
+mkdir -p "$logs"
 groups=" ${*:-exhaustive simulate controls} "
 gnu_time=""
 /usr/bin/time -v true >/dev/null 2>&1 && gnu_time=1
