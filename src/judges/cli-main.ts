@@ -129,6 +129,7 @@ function parseStdin(text: string): JudgeInputLine[] {
     } catch (error) {
       throw new Error(
         `stdin line ${index + 1} is not JSON: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
       );
     }
   });

@@ -62,11 +62,12 @@ export async function runDocumentHelper(
   } catch (error) {
     if (!(error instanceof PythonJsonError)) throw error;
     const reported = helperError(error.output);
-    if (reported !== undefined) throw new Error(reported);
+    if (reported !== undefined) throw new Error(reported, { cause: error });
     const cause =
       error.cause instanceof Error ? error.cause.message : "no output";
     throw new Error(
       `document helper failed: ${(error.stderr || cause).slice(-600)}`,
+      { cause: error },
     );
   }
   const reported = helperError(output);
