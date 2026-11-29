@@ -264,3 +264,17 @@ describe("a failed wait beside a wait that succeeds", () => {
     ]);
   });
 });
+
+describe("a steer handed between a turn opening and a stop", () => {
+  it("is held behind the older messages the turn opened with", async () => {
+    const pi = piSession();
+    const inbox = new AgentInbox(pi.send, { phase: "idle" });
+    inbox.attach(pi.view);
+    await inbox.deliver(followUp("first"));
+    const opening = await inbox.turnStarted();
+    await inbox.deliver(steer("second"));
+    const held = await inbox.turnEnded(opening);
+    expect(held.map((message) => message.text)).toEqual(["first", "second"]);
+    expect(pi.queue).toEqual([]);
+  });
+});

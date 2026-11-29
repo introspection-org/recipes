@@ -306,7 +306,7 @@ export class AgentInbox {
 
   /**
    * The turn is over. What the session was handed and did not read is taken back
-   * ahead of what is held; returns what is held, for the turn the owner starts next.
+   * among what is held, in send order; returns what is held, for the turn the owner starts next.
    * `unsent` is what the turn opened with but never prompted, as when it stopped first.
    */
   turnEnded(
@@ -315,13 +315,14 @@ export class AgentInbox {
     return this.command(() => {
       if (this.phase === "closed") return [];
       this.phase = "idle";
-      this.hold(unsent);
-      this.held.unshift(
+      // A steer handed after the turn opened is newer than what it opened with.
+      this.hold([
         ...this.takeBackUnread().map((message) => ({
           ...message,
           deliver: "followUp" as const,
         })),
-      );
+        ...unsent,
+      ]);
       this.handed = [];
       const held = [...this.held];
       if (held.length > 0) this.onHeld?.();
