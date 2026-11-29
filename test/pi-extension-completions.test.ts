@@ -475,13 +475,13 @@ describe("subagent usage", () => {
           .join("\n");
       expect(render()).toMatch(
         new RegExp(
-          `run ${id} \\(explorer[^\\n]*\\[↓ 2\\.3k tokens · \\$0\\.09 · \\d\\d:\\d\\d\\]`,
+          `run ${id} \\(explorer[^\\n]*\\[↑200 ↓2\\.3k · \\$0\\.090 · \\d\\d:\\d\\d\\]`,
         ),
       );
 
       finish("found it");
       await waitForPersistedStatus(projectDir, id, "completed");
-      expect(render()).toContain("[completed · ↓ 2.3k tokens · $0.09 · ");
+      expect(render()).toContain("[completed · ↑200 ↓2.3k · $0.090 · ");
 
       await pi.emitExtensionEvent(
         { type: "agent_end", messages: [] } as any,
@@ -489,7 +489,7 @@ describe("subagent usage", () => {
       );
       await vi.waitFor(() => expect(completionMessages(pi)).toHaveLength(1));
       expect(completionMessages(pi)[0]!.message.content).toContain(
-        `[completed · ↓ 2.3k tokens · $0.09]`,
+        `[completed · ↑200 ↓2.3k · $0.090]`,
       );
       const status = await tool.execute(
         "call-status",
@@ -508,7 +508,7 @@ describe("subagent usage", () => {
       const statusText = status?.content
         ?.map((part) => (part.type === "text" ? part.text : ""))
         .join("");
-      expect(statusText).toContain("↓ 2.3k tokens · $0.09");
+      expect(statusText).toContain("↑200 ↓2.3k · $0.090");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

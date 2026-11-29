@@ -1936,6 +1936,12 @@ describe("Recipes extension for Pi", () => {
           async prompt() {
             opts.onToolEvent?.({
               type: "start",
+              id: "bash-1",
+              name: "bash",
+              args: { command: "npm test" },
+            });
+            opts.onToolEvent?.({
+              type: "start",
               id: "read-a",
               name: "read",
               args: { path: "src/a.ts" },
@@ -2027,6 +2033,8 @@ describe("Recipes extension for Pi", () => {
           ),
         ),
       ).toBe(true);
+      // A bash call's displayed command is not a second tool.
+      expect(JSON.stringify(updates)).not.toContain('"toolName":"npm test"');
       expect(completed?.content[0]).toEqual(
         expect.objectContaining({
           text: expect.stringContaining("streamed output final"),
@@ -2037,6 +2045,7 @@ describe("Recipes extension for Pi", () => {
           prompt: "inspect auth flow",
           status: "completed",
           nested_tools: [
+            expect.objectContaining({ toolName: "bash" }),
             expect.objectContaining({
               toolName: "read",
               detail: "file a",
