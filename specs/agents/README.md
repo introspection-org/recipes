@@ -21,28 +21,30 @@ npx @informalsystems/quint@0.35.0 run specs/agents/today/runtime_today.qnt --mai
 
 ## Counterexamples, and what fixes each
 
-Found by `quint run` against `today/runtime_today.qnt`. Each has a test that fails on the code before
-the machine and passes with it.
+Found by `quint run` against `today/runtime_today.qnt`. The three that are real each have a test that
+fails on main and passes here (`test/agent-inbox-counterexamples.test.ts`, `test/agent-messages.test.ts`).
 
-1. **A child's steer lost at finish** (`nothingStrandedAtFinish`). A steer reached a busy child after
-   Pi's last steering poll (A4); its run ended, its loop found nothing held and no runs, and it finished.
-   The steer was never read. *Fix:* a child's turn end takes back what its session holds unread
-   (`clearQueue`) and its loop prompts with it; finishing closes the inbox only with nothing held.
-2. **Root's steer waits for the next user turn** (`rootNothingStranded`). A steer reached root during
-   `agent_end`, while Pi still streams (A5), and was queued; root went idle with nothing to start a
-   turn. *Fix:* root holds messages from its turn's end until it is idle; when Pi still holds unread
-   messages at `agent_end`, the idle delivery wakes root with a turn of its own, which reads them first.
-3. **Root reads a newer message first** (`inOrder`). As in 2, then a follow-up reached idle root and
-   became the prompt of a new turn, read before the queued steer (A2). *Fix:* as in 2; the follow-up
-   is held behind the wake.
-4. **A message handed to a closed child** (`nothingToAClosedRun`). A message accepted while the child
-   took messages waited on the delivery chain; the child closed first, and the message went to a session
-   that never reads again. *Fix:* closing is a command in the same queue, so it waits for what was
-   accepted before it, and the inbox refuses anything after it.
-5. **A wait reports a newer message ahead of a handed steer**. A steer was handed while the model
-   produced a wait call; a follow-up arriving during the wait was its result, read before the steer Pi
-   delivers after the tool call. Found in the first version of `inbox.qnt`, and true of the earlier
-   code. *Fix:* a wait whose session still has a handed message to read queues what it holds behind it.
+1. **A child's steer lost at finish** (`nothingStrandedAtFinish`). A steer reaches a busy child after
+   Pi's last check for queued messages (A5), its run settles, its loop finds nothing held and no runs,
+   and it finishes: the steer is never read. _Fix:_ a child's turn end takes back what its session
+   holds unread (`clearQueue`) and its loop prompts with it; finishing closes the inbox only with
+   nothing held.
+2. **A message handed to a closed child** (`nothingToAClosedRun`, `nothingStranded`). A message
+   accepted while the child takes messages waits on the delivery chain; the child closes first, and the
+   message goes to a session that never reads again. _Fix:_ closing is a command in the same queue,
+   so it waits for what was accepted before it, and the inbox refuses anything after it.
+3. **A wait reports a newer message ahead of a handed steer** (`inOrder`). A steer is handed while the
+   model produces a wait call; a follow-up arriving during the wait is its result, read before the
+   steer Pi delivers after the tool call (A3). _Fix:_ a wait whose session still has a handed message
+   to read queues what it holds behind it. A child's inbox asks its session; root's tracks what it
+   handed until Pi's `message_end` reports it read (A8).
+
+Two more were modelling errors. The first Pi model said a steer queued during `agent_end` waits for the
+next user turn; Pi's `AgentSession` gives it a fresh run (A5, pinned by a test against a real session).
+So a steer reaching root during `agent_end` is not stranded, and is read before a later follow-up.
+
+The property tests found one more against the first version of the machine: a wait whose signal had
+already aborted ended without what was held. It is fixed, and kept in `test/fixtures/properties/`.
 
 Closing a run drops what it held or had queued; that is what closing means, and the model does not count it.
 
@@ -50,10 +52,11 @@ Closing a run drops what it held or had queued; that is what closing means, and 
 
 `quint run`, 50,000 traces of up to 30 steps, two agents and four messages:
 
-| Model                                    | Invariant                                                    | Result                    |
-| ---------------------------------------- | ------------------------------------------------------------ | ------------------------- |
-| `runtime.qnt`                            | `safe` (in order, exactly once, nothing read closed or stranded) | no violation          |
-| `runtime.qnt`                            | `noAgentReadsThree`, `noWaitReportsAMessage` (reachability)  | violated, as they should be |
-| `today/runtime_today.qnt`                | `inOrder`, `nothingStranded`, `nothingToAClosedRun`          | violated (3, 2 and 4)     |
-| `today/runtime_today.qnt`, close waits for the chain | `nothingStrandedAtFinish`, `rootNothingStranded` | violated (1 and 2)   |
-| `today/runtime_today.qnt`                | `exactlyOnce`                                                | no violation              |
+| Model                                                | Invariant                                                        | Result                      |
+| ---------------------------------------------------- | ---------------------------------------------------------------- | --------------------------- |
+| `runtime.qnt`                                        | `safe` (in order, exactly once, nothing read closed or stranded) | no violation                |
+| `runtime.qnt`                                        | `noAgentReadsThree`, `noWaitReportsAMessage` (reachability)      | violated, as they should be |
+| `today/runtime_today.qnt`                            | `inOrder`, `nothingStranded`, `nothingToAClosedRun`              | violated (3, 2 and 2)       |
+| `today/runtime_today.qnt`, close waits for the chain | `nothingStrandedAtFinish`                                        | violated (1)                |
+| `today/runtime_today.qnt`, close waits for the chain | `rootNothingStranded`                                            | no violation                |
+| `today/runtime_today.qnt`                            | `exactlyOnce`                                                    | no violation                |
