@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run the cases.tsv rows of the given groups (default: all) and fail on any unexpected verdict:
 #   check.sh [exhaustive|simulate|controls ...]
-# A pass needs exit 0 and TLC's completion banner (bfs: an empty queue too). A violation needs
+# A pass needs exit 0 and TLC's completion banner and, for bfs, an empty queue; -simulate prints no
+# banner, so it needs exit 0 and no error. A violation needs
 # exit 12, a trace, and exactly the named invariant. Anything else, a timeout included, fails.
 # Env: TLA_JAR (required), TRACES and DEPTH for -simulate (50000, 30), CASE_TIMEOUT (seconds, 900).
 set -uo pipefail
@@ -35,12 +36,15 @@ while IFS=$'\t' read -r group name spec config mode expected distinct depthWant;
   rss=$(grep -oP 'Maximum resident set size \(kbytes\): \K\d+' "$timing" 2>/dev/null || echo 0)
   violated=$(grep -oP '^Error: Invariant \K\S+(?= is violated)' "$log" | sort -u)
   found=$(grep -oP '\d+(?= distinct states found)' "$log" | tail -1)
+  [ "$mode" = simulate ] && found=$(grep -oP 'Progress: \K\d+(?= states checked)' "$log" | tail -1)
   reached=$(grep -oP 'depth of the complete state graph search is \K\d+' "$log" | tail -1)
 
   if [ "$code" = 124 ]; then got=timeout
   elif grep -q 'OutOfMemoryError' "$log"; then got=out-of-memory
-  elif [ "$code" = 0 ] && grep -q 'No error has been found' "$log" \
-    && { [ "$mode" = simulate ] || grep -q ' 0 states left on queue' "$log"; }; then got=pass
+  elif [ "$code" = 0 ] && [ "$mode" = bfs ] && grep -q 'No error has been found' "$log" \
+    && grep -q ' 0 states left on queue' "$log"; then got=pass
+  elif [ "$code" = 0 ] && [ "$mode" = simulate ] && grep -q '^Finished in' "$log" \
+    && ! grep -q '^Error:' "$log"; then got=pass
   elif [ "$code" = 12 ] && [ "$(wc -l <<<"$violated")" = 1 ] && [ -n "$violated" ] \
     && grep -q 'The behavior up to this point is' "$log"; then got=$violated
   else got="error (exit $code)"
@@ -59,7 +63,7 @@ while IFS=$'\t' read -r group name spec config mode expected distinct depthWant;
 done <"$here/cases.tsv"
 
 {
-  echo "| case | expected | got | distinct states | depth | time | peak RSS |"
+  echo "| case | expected | got | distinct states (simulate: checked) | depth | time | peak RSS |"
   echo "| --- | --- | --- | --- | --- | --- | --- |"
   printf '%s\n' "${rows[@]}"
 } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"

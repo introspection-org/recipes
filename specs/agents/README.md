@@ -38,24 +38,8 @@ gh workflow run specs.yml -f traces=1000000 -f check=simulate
 ```
 
 TLC keeps its state queue on disk and runs on the JVM's default heap, a quarter of the runner's memory.
-
-## The TLA+ is the Quint spec it replaces
-
-These specs were Quint until #607, and `quint compile --target tlaplus` fed TLC. Checked by TLC on
-CI's runner, the hand-written port reaches the same graph:
-
-| Model | Quint export | TLA+ |
-| --- | --- | --- |
-| `Runtime.cfg`, `safe` | 487,469 distinct states, depth 23, no violation | 487,469 distinct states, depth 23, no violation |
-| `today`, `inOrder`, `nothingStranded`, `nothingToAClosedRun` | violated | violated |
-| `today`, `exactlyOnce` | no violation | no violation |
-| `todayClosingAfterChain`, `nothingStrandedAtFinish` | violated | violated |
-| `todayClosingAfterChain`, `rootNothingStranded` | no violation | no violation |
-
-The export generated 4,218,053 states to the port's 2,266,733: Quint picks a message kind for every
-action, not only for a send. Choosing it the same way, the port generates 4,218,053 too.
 The `today/` state space is too large to exhaust, so its two rows that must pass are sampled with
-`-simulate` as `quint run` sampled them; its violations are found exhaustively.
+`-simulate`; its violations are found exhaustively.
 
 ## Counterexamples, and what fixes each
 
