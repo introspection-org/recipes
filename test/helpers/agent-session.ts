@@ -4,8 +4,8 @@ import { vi } from "vitest";
 import { createRecipesExtension } from "../../src/pi-extension.js";
 import { createMockExtensionAPI } from "./mock-extension.js";
 
-/** A Recipe with a `main` agent that may start an `explorer` subagent. */
-export function writeAgentRecipe(root: string): string {
+/** A Recipe with a `main` agent that may start an `explorer` subagent; `extra` lines end each agent. */
+export function writeAgentRecipe(root: string, extra: string[] = []): string {
   const recipeDir = join(root, "recipe");
   mkdirSync(join(recipeDir, "defs"), { recursive: true });
   writeFileSync(
@@ -25,6 +25,7 @@ export function writeAgentRecipe(root: string): string {
       "tools: []",
       "skills: []",
       `subagents: [${subagents.join(", ")}]`,
+      ...extra,
       "",
     ].join("\n");
   writeFileSync(

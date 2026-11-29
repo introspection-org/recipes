@@ -5,7 +5,7 @@
  * unique per session.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import fc from "fast-check";
@@ -16,6 +16,7 @@ import {
   createMockExtensionAPI,
   type MockExtensionAPI,
 } from "./helpers/mock-extension.js";
+import { writeAgentRecipe } from "./helpers/agent-session.js";
 import { assertProperty, PROPERTY_TIMEOUT } from "./helpers/properties.js";
 
 function extensionContext(cwd: string, idle: { now: boolean }) {
@@ -31,43 +32,12 @@ function extensionContext(cwd: string, idle: { now: boolean }) {
   } as any;
 }
 
-function writeRecipe(root: string) {
-  const recipeDir = join(root, "recipe");
-  mkdirSync(join(recipeDir, "defs"), { recursive: true });
-  writeFileSync(
-    join(recipeDir, "package.json"),
-    JSON.stringify({
-      name: "demo",
-      version: "1.0.0",
-      pi: { agents: ["defs/*.yaml"] },
-    }),
-  );
-  writeFileSync(join(recipeDir, "SYSTEM.md"), "Base recipe prompt");
-  const agent = (name: string, subagents: string[]) =>
-    [
-      `name: ${name}`,
-      "model:",
-      "  name: openai/gpt-4.1",
-      "tools: []",
-      "skills: []",
-      subagents.length
-        ? `subagents: [${subagents.join(", ")}]`
-        : "subagents: []",
-      "system_instructions:",
-      "  mode: append",
-      "  content: prompt",
-      "",
-    ].join("\n");
-  writeFileSync(
-    join(recipeDir, "defs", "main.yaml"),
-    agent("main", ["explorer"]),
-  );
-  writeFileSync(
-    join(recipeDir, "defs", "explorer.yaml"),
-    agent("explorer", []),
-  );
-  return recipeDir;
-}
+const writeRecipe = (root: string) =>
+  writeAgentRecipe(root, [
+    "system_instructions:",
+    "  mode: append",
+    "  content: prompt",
+  ]);
 
 /** Child runners that run until finished, recording their options and steers; `steer` can hold a steer open. */
 function runnerPool(
