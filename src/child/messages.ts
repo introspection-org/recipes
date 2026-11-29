@@ -393,7 +393,11 @@ export class AgentInbox {
       }
       const last = this.waits.length === 0;
       if (last) this.phase = this.beforeWait;
-      if (last && wait.call === this.calls) result.push(...this.take());
+      // Held messages join the newest wait's result in the order they were accepted.
+      if (last && wait.call === this.calls) {
+        result.push(...this.take());
+        result.sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
+      }
       const inTurn = this.beforeWait === "busy";
       // Behind an older message the session has not read, a wait reports nothing:
       // what it took goes back among what is held, in the order it was accepted.

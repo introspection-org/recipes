@@ -245,3 +245,22 @@ describe("a wait that fails as a steer arrives", () => {
     ]);
   });
 });
+
+describe("a failed wait beside a wait that succeeds", () => {
+  it("leaves the other wait's result in send order", async () => {
+    const pi = piSession();
+    const inbox = new AgentInbox(pi.send);
+    (inbox as { attach?: (view: unknown) => void }).attach?.(pi.view);
+    const failing = inbox.waitStarted();
+    const succeeding = inbox.waitStarted();
+    await inbox.deliver(followUp("A"));
+    await inbox.deliver(followUp("B"));
+    await (failing.end as (options?: { keep?: boolean }) => Promise<unknown>)({
+      keep: true,
+    });
+    expect((await succeeding.end()).map(({ text }) => text)).toEqual([
+      "A",
+      "B",
+    ]);
+  });
+});
