@@ -1743,7 +1743,7 @@ function watchAgentRuns(
       changed();
       return run;
     },
-    wait: (id, signal) => controller.wait(id, signal),
+    wait: (id, signal, options) => controller.wait(id, signal, options),
     message: (id, message) => after(controller.message(id, message)),
     interrupt: (id) => after(controller.interrupt(id)),
     close: (id) => after(controller.close(id)),

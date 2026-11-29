@@ -20,3 +20,6 @@ controls	today-nothingToAClosedRun	today/RuntimeToday.tla	today/today_nothingToA
 controls	today-exactlyOnce	today/RuntimeToday.tla	today/today_exactlyOnce.cfg	simulate	pass (simulated)	-	-
 controls	todayClosingAfterChain-nothingStrandedAtFinish	today/RuntimeToday.tla	today/todayClosingAfterChain_nothingStrandedAtFinish_bug.cfg	bfs	nothingStrandedAtFinish	-	-
 controls	todayClosingAfterChain-rootNothingStranded	today/RuntimeToday.tla	today/todayClosingAfterChain_rootNothingStranded.cfg	simulate	pass (simulated)	-	-
+controls	blocked-fix	Blocked.tla	Blocked_fix.cfg	bfs	pass	-	-
+controls	blocked-bug	Blocked.tla	Blocked_bug.cfg	bfs	noWaitOnABlockedRun	-	-
+controls	blocked-admit-bug	Blocked.tla	Blocked_admit_bug.cfg	bfs	noRowStartsWhileBlocked	-	-

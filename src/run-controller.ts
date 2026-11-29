@@ -97,6 +97,10 @@ interface ChildRun {
   settled: Promise<void>;
   onUpdate?: ((summary: AgentRunSummary) => void | Promise<void>) | undefined;
   waiters: Array<() => void>;
+  /** Asked when it gets its slot (`start`'s `admit`). */
+  admit?: () => true | Promise<void>;
+  /** Waits that also end once the run is blocked. */
+  blockedWaiters: Array<() => void>;
   inbox?: AgentInbox;
   unregister?: () => void;
 }
@@ -163,6 +167,8 @@ export function createInProcessRunController(
     void Promise.resolve(run.onUpdate?.(run.summary)).catch(() => {});
     if (run.summary.status !== "running") {
       for (const wake of run.waiters.splice(0)) wake();
+    } else if (run.summary.blocked !== undefined) {
+      for (const wake of run.blockedWaiters.splice(0)) wake();
     }
   }
 
@@ -174,7 +180,26 @@ export function createInProcessRunController(
 
   async function executePrompt(run: ChildRun, prompt: string): Promise<void> {
     await acquireSlot();
+    let held = true;
     try {
+      for (
+        let ready = run.admit?.() ?? true;
+        ready !== true && run.summary.status === "running";
+        ready = run.admit?.() ?? true
+      ) {
+        releaseSlot();
+        held = false;
+        // Ends too when the run closes, so a close never waits on a slot.
+        let onClose!: () => void;
+        const closing = new Promise<void>((resolve) => (onClose = resolve));
+        run.waiters.push(onClose);
+        await Promise.race([ready, closing]);
+        const index = run.waiters.indexOf(onClose);
+        if (index >= 0) run.waiters.splice(index, 1);
+        if (run.summary.status !== "running") return;
+        await acquireSlot();
+        held = true;
+      }
       if (run.summary.status !== "running") return;
       if (!run.handle) {
         run.handle = await createIsolatedChildSession({
@@ -306,7 +331,7 @@ export function createInProcessRunController(
         completed_at: Date.now(),
       });
     } finally {
-      releaseSlot();
+      if (held) releaseSlot();
     }
   }
 
@@ -343,7 +368,9 @@ export function createInProcessRunController(
         handle: null,
         settled: Promise.resolve(),
         onUpdate: input.onUpdate,
+        ...(input.admit ? { admit: input.admit } : {}),
         waiters: [],
+        blockedWaiters: [],
       };
       // Holds messages until its session is up, then gives them with its first prompt.
       const inbox = new AgentInbox(
@@ -370,6 +397,12 @@ export function createInProcessRunController(
               status_at: Date.now(),
               ...(note.usage ? { reported_usage: note.usage } : {}),
             }),
+          setBlocked: (reason) => {
+            const { blocked: _, ...rest } = run.summary;
+            run.summary = rest;
+            touch(run, reason === undefined ? {} : { blocked: reason });
+          },
+          setFailed: (reason) => touch(run, { reported_failure: reason }),
         });
       }
       // Added only once registered: a refused label leaves no run behind.
@@ -378,9 +411,11 @@ export function createInProcessRunController(
       return run.summary;
     },
 
-    async wait(id: string, signal?: AbortSignal): Promise<AgentRunSummary> {
+    async wait(id, signal, options): Promise<AgentRunSummary> {
       const run = requireRun(id);
       if (run.summary.status !== "running") return run.summary;
+      if (options?.orBlocked && run.summary.blocked !== undefined)
+        return run.summary;
       if (signal?.aborted) {
         throw signal.reason ?? new Error("wait aborted");
       }
@@ -390,11 +425,14 @@ export function createInProcessRunController(
           resolve();
         };
         const onAbort = () => {
-          const index = run.waiters.indexOf(wake);
-          if (index >= 0) run.waiters.splice(index, 1);
+          for (const list of [run.waiters, run.blockedWaiters]) {
+            const index = list.indexOf(wake);
+            if (index >= 0) list.splice(index, 1);
+          }
           reject(signal?.reason ?? new Error("wait aborted"));
         };
         run.waiters.push(wake);
+        if (options?.orBlocked) run.blockedWaiters.push(wake);
         signal?.addEventListener("abort", onAbort, { once: true });
         if (signal?.aborted) onAbort();
       });
@@ -407,6 +445,9 @@ export function createInProcessRunController(
         throw new Error(`Agent run is closed: ${id}`);
       }
       if (run.summary.status === "running") {
+        // A blocked run takes this as its reply: a wait from now on waits for it again.
+        const { blocked: _, ...unblocked } = run.summary;
+        run.summary = unblocked;
         // Its inbox keeps this behind older messages, and holds it until the session is up.
         await run.inbox!.deliver({
           from:

@@ -81,10 +81,10 @@ import {
   runProgress,
   runTotals,
   waitedTotals,
-  toolActivity,
   expandHint,
 } from "./agents.js";
 import { runCwd } from "./agent-tool/run-cwd.js";
+import { controllerSummary } from "./child/run-summary.js";
 import {
   applyStreamingEvent,
   liveUsage,
@@ -266,6 +266,16 @@ interface ChildRun extends ChildRunSnapshot {
   statusNote?: AgentStatusNote & { at?: number };
   /** Waiting for a slot under the session's subagent limit. */
   queued?: boolean;
+  /** Why it cannot carry on, while it waits for a reply (`send_message` blocked). */
+  blocked?: string;
+  /** Waits that also end once it is blocked. */
+  blockedWaiters?: Set<() => void>;
+  /** Asked when it gets its slot (`start`'s `admit`). */
+  admit?: () => true | Promise<void>;
+  /** Ends its wait to be admitted, when it leaves the queue. */
+  leaveAdmission?: () => void;
+  /** Why its work failed, as it reported (`send_message` failed). */
+  reportedFailure?: string;
   /** Its messages, held until its session starts. */
   inbox: AgentInbox;
   /** A batch's row, whose completion is reported in the batch's results instead. */
@@ -599,77 +609,6 @@ function streamFor(run: ChildRun, streamId: string, event: unknown): boolean {
   return applyStreamingEvent(state, event);
 }
 
-function controllerSummary(
-  run: ChildRunSnapshot &
-    Partial<Pick<ChildRun, "streaming">> & {
-      statusNote?: AgentStatusNote & { at?: number };
-      queued?: boolean;
-    },
-  status: AgentRunSummary["status"] = run.status,
-): AgentRunSummary {
-  const streaming = run.streaming;
-  const startedAt = Date.parse(run.startedAt);
-  const completedAt = run.completedAt ? Date.parse(run.completedAt) : undefined;
-  const running = [...run.toolCalls]
-    .reverse()
-    .find((call) => call.status === "running");
-  // The last call stays on the line while the model thinks, so it doesn't flash between tools.
-  const latest = running ?? run.toolCalls.at(-1);
-  const currentActivity = latest && toolActivity(latest.name, latest.args);
-  const usage = liveUsage(run.usage, streaming?.values() ?? []);
-  return {
-    agent_run_id: run.id,
-    invocation_name: run.agent,
-    agent_name: run.agent,
-    ...(run.queued ? { queued: true } : {}),
-    label: run.label ?? run.agent,
-    prompt: run.prompt,
-    status,
-    started_at: Number.isFinite(startedAt) ? startedAt : Date.now(),
-    ...(completedAt !== undefined && Number.isFinite(completedAt)
-      ? { completed_at: completedAt }
-      : {}),
-    last_activity_at:
-      completedAt !== undefined && Number.isFinite(completedAt)
-        ? completedAt
-        : Number.isFinite(startedAt)
-          ? startedAt
-          : Date.now(),
-    ...(running ? { current_tool: running.name } : {}),
-    ...(currentActivity ? { current_activity: currentActivity } : {}),
-    ...(latest && Number.isFinite(Date.parse(latest.startedAt))
-      ? { activity_at: Date.parse(latest.startedAt) }
-      : {}),
-    ...(run.statusNote ? { status_text: run.statusNote.text } : {}),
-    ...(run.statusNote?.at !== undefined
-      ? { status_at: run.statusNote.at }
-      : {}),
-    ...(run.statusNote?.usage ? { reported_usage: run.statusNote.usage } : {}),
-    nested_tools: run.toolCalls.map((call) => ({
-      toolName: call.name,
-      verb: call.name,
-      detail: call.output ?? call.error ?? "",
-      ...(asRecord(call.args) ? { toolInput: asRecord(call.args)! } : {}),
-    })),
-    output_preview: run.output,
-    output: run.output,
-    error: run.error,
-    ...(usage
-      ? {
-          usage: {
-            input_tokens: usage.input,
-            output_tokens: usage.output,
-            cache_read_tokens: usage.cacheRead,
-            cache_write_tokens: usage.cacheWrite,
-            cost_usd: usage.cost,
-            ...(run.pricing ? { pricing: run.pricing } : {}),
-          },
-        }
-      : {}),
-    ...(run.cwd ? { cwd: run.cwd } : {}),
-  };
-}
-
 function nameList(names: string[]): string {
   return names.length > 0 ? names.join(", ") : "(none)";
 }
@@ -812,7 +751,33 @@ export function createRecipesExtension(
     next.run.queued = false;
     next.resolve(true);
   };
+  /** A slot for `run` once it is also admitted; false when it left the queue without one. */
+  const takeAdmittedSlot = async (run: ChildRun): Promise<boolean> => {
+    for (;;) {
+      if (!(await takeChildSlot(run))) return false;
+      const ready = run.admit?.() ?? true;
+      if (ready === true) {
+        run.queued = false;
+        return true;
+      }
+      freeChildSlot();
+      // Not announced: an update wakes `ready`, which would ask again at once.
+      run.queued = true;
+      const left = await Promise.race([
+        ready.then(() => false),
+        new Promise<boolean>((resolve) => {
+          run.leaveAdmission = () => resolve(true);
+        }),
+      ]);
+      delete run.leaveAdmission;
+      if (left || run.status !== "running") {
+        run.queued = false;
+        return false;
+      }
+    }
+  };
   const leaveChildQueue = (run: ChildRun) => {
+    run.leaveAdmission?.();
     const index = waitingChildren.findIndex((waiting) => waiting.run === run);
     if (index < 0) return;
     const [waiting] = waitingChildren.splice(index, 1);
@@ -985,16 +950,17 @@ export function createRecipesExtension(
         localAgentContext,
         input.onUpdate,
         input.cwd,
+        input.admit,
       );
       return controllerSummary(run);
     },
-    async wait(id, signal) {
+    async wait(id, signal, options) {
       const run = findRunSnapshot(id);
       if (!run) throw new Error(`Unknown agent run: ${id}`);
       if (run.status !== "running" || !childRuns.has(id)) {
         return controllerSummary(run);
       }
-      await waitForRun(childRuns.get(id)!, signal);
+      await waitForRun(childRuns.get(id)!, signal, options?.orBlocked);
       return controllerSummary(findRunSnapshot(id)!);
     },
     async message(id, message) {
@@ -1006,6 +972,8 @@ export function createRecipesExtension(
       const run = childRuns.get(id);
       if (!run) throw new Error(`Unknown agent run: ${id}`);
       if (run.status === "running") {
+        // A blocked run takes this as its reply: a wait from now on waits for it again.
+        delete run.blocked;
         // Its inbox keeps this behind older messages; a queued run gets it with its first prompt.
         await run.inbox.deliver({
           from: ROOT_AGENT,
@@ -1847,6 +1815,7 @@ export function createRecipesExtension(
     ctx: ExtensionContext,
     onUpdate?: (summary: AgentRunSummary) => void | Promise<void>,
     requestedCwd?: string,
+    admit?: () => true | Promise<void>,
   ): Promise<ChildRun> {
     if (label !== undefined && messages.hasName(label)) {
       throw new Error(
@@ -1945,6 +1914,7 @@ export function createRecipesExtension(
       promise: Promise.resolve(undefined as never),
       notifyUpdate,
       inbox,
+      ...(admit ? { admit } : {}),
       // The batch marked this label for the run it is about to start; no later run inherits it.
       ...(label !== undefined && quietLabels.delete(label)
         ? { batchRow: true }
@@ -1965,6 +1935,19 @@ export function createRecipesExtension(
           };
           current.notifyUpdate();
         },
+        setBlocked(reason) {
+          const current = run as ChildRun;
+          if (reason === undefined) delete current.blocked;
+          else current.blocked = reason;
+          if (reason !== undefined)
+            for (const wake of current.blockedWaiters ?? []) wake();
+          current.notifyUpdate();
+        },
+        setFailed(reason) {
+          const current = run as ChildRun;
+          current.reportedFailure = reason;
+          current.notifyUpdate();
+        },
       }),
     };
     // Registered before the first update, so the widget sees it running and keeps its timer.
@@ -1983,7 +1966,7 @@ export function createRecipesExtension(
     return (async () => {
       let held = false;
       try {
-        held = await takeChildSlot(run);
+        held = await takeAdmittedSlot(run);
         // Closed or interrupted while it waited for a slot.
         if (!held || run.status !== "running") return run;
         run.notifyUpdate();
@@ -2035,19 +2018,22 @@ export function createRecipesExtension(
   async function waitForRun(
     run: ChildRun,
     signal?: AbortSignal,
+    orBlocked = false,
   ): Promise<void> {
-    if (!signal) {
-      await run.promise;
-      return;
-    }
-    if (signal.aborted) return;
+    if (signal?.aborted || (orBlocked && run.blocked !== undefined)) return;
     let onAbort: () => void = () => {};
     const aborted = new Promise<void>((resolve) => {
       onAbort = resolve;
-      signal.addEventListener("abort", onAbort, { once: true });
+      signal?.addEventListener("abort", onAbort, { once: true });
     });
-    await Promise.race([run.promise, aborted]);
-    signal.removeEventListener("abort", onAbort);
+    let onBlocked: () => void = () => {};
+    const blocked = new Promise<void>((resolve) => {
+      onBlocked = resolve;
+      if (orBlocked) (run.blockedWaiters ??= new Set()).add(onBlocked);
+    });
+    await Promise.race([run.promise, aborted, blocked]);
+    signal?.removeEventListener("abort", onAbort);
+    run.blockedWaiters?.delete(onBlocked);
   }
 
   return (pi) => {

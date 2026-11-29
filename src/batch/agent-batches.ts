@@ -21,6 +21,10 @@ interface AgentBatchRequest {
   directory?: string;
   /** The folder every row's run works in, relative to the session's working directory. */
   cwd?: string;
+  /** Rows in a row that fail fast before the batch pauses; 0 never pauses. Default 3. */
+  pause_after_failures?: number;
+  /** How soon after its start a failed row counts as failing fast. Default 60. */
+  fast_failure_seconds?: number;
 }
 
 /** A batch as the `agent` tool reports it. */
@@ -35,6 +39,10 @@ export interface AgentBatchSummary {
   /** Its rows' model usage so far, settled and running. */
   usage?: { input_tokens: number; output_tokens: number; cost_usd: number };
   results_path: string;
+  /** Why the batch stopped starting rows: its last rows failed fast. Starting it again resumes it. */
+  paused?: string;
+  /** Rows that cannot carry on and wait for a reply; no new row starts while any is. */
+  blocked?: Array<{ custom_id: string; reason: string }>;
   /** Set once the batch has ended. */
   outcome?: Pick<
     BatchOutcome,
@@ -51,6 +59,10 @@ export interface AgentBatches {
   settled(id: string): Promise<AgentBatchSummary>;
   /** Stops starting rows; the rows in flight finish. */
   stop(id: string): AgentBatchSummary;
+  /** Resolves while any row is blocked, at once if one is, or when `signal` aborts. */
+  untilBlocked(id: string, signal?: AbortSignal): Promise<void>;
+  /** Sends `text` to each blocked row, as the reply it waits for; returns the rows it reached. */
+  messageBlocked(id: string, text: string): Promise<string[]>;
   /**
    * Stops starting rows and steers each running row to wrap up, then closes
    * the rows still running after `graceMs`. Resolves once the batch has ended.
@@ -59,6 +71,10 @@ export interface AgentBatches {
   /** Stops every batch starting rows, resolving once each has ended. */
   stopAll(): Promise<void>;
 }
+
+const DEFAULT_PAUSE_AFTER_FAILURES = 3;
+const DEFAULT_FAST_FAILURE_SECONDS = 60;
+const PAUSE_REASON_CHARS = 200;
 
 const BATCH_STOP_MESSAGE =
   "This batch is being stopped. Stop your work now: end anything you started (for an eval run, `introspection eval stop <your run>`), then reply with what you have so far.";
@@ -77,6 +93,7 @@ export interface AgentBatchDeps {
 
 interface Batch {
   summary: AgentBatchSummary;
+  untilBlocked(signal?: AbortSignal): Promise<void>;
   /** The runs its rows started. */
   runIds: Set<string>;
   done: Promise<AgentBatchSummary>;
@@ -111,15 +128,22 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
     ) as AgentRunSummary[];
     const usage = { ...batch.forgotten };
     for (const run of runs) addUsage(usage, run);
-    const waiting = batch.stop.signal.aborted
-      ? 0
-      : batch.summary.rows - batch.started.size - batch.alreadyCompleted;
+    const blocked = rows.flatMap((run) =>
+      run.blocked === undefined
+        ? []
+        : [{ custom_id: run.label, reason: run.blocked }],
+    );
+    const waiting =
+      batch.stop.signal.aborted && !batch.summary.paused
+        ? 0
+        : batch.summary.rows - batch.started.size - batch.alreadyCompleted;
     return {
       ...batch.summary,
       running: rows.filter((run) => !run.queued).length,
       queued: rows.filter((run) => run.queued).length + Math.max(0, waiting),
       done: batch.settledRows + batch.alreadyCompleted,
       usage,
+      ...(blocked.length > 0 ? { blocked } : {}),
     };
   };
 
@@ -164,23 +188,82 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
       const stop = new AbortController();
       const cancel = new AbortController();
       const started = new Set<string>();
+      const startedAt = new Map<string, number>();
+      const pauseAfter =
+        request.pause_after_failures ?? DEFAULT_PAUSE_AFTER_FAILURES;
+      const fastMs =
+        (request.fast_failure_seconds ?? DEFAULT_FAST_FAILURE_SECONDS) * 1000;
+      let fastFailures = 0;
+      const wakers = new Set<() => void>();
+      const wake = () => {
+        for (const waker of wakers) waker();
+        wakers.clear();
+      };
+      stop.signal.addEventListener("abort", wake, { once: true });
+      const changed = () => new Promise<void>((resolve) => wakers.add(resolve));
+      // Rows whose session has started, and those the pause took out of the session queue.
+      const admitted = new Set<string>();
+      const unstarted = new Set<string>();
+      const anyBlocked = () =>
+        [...runIds].some(
+          (id) => deps.controller.get(id)?.blocked !== undefined,
+        );
       const closed = new Map<string, AgentRunSummary>();
+      const closeUnstarted = async () => {
+        for (const runId of [...runIds]) {
+          const run = deps.controller.get(runId);
+          if (run?.status !== "running" || admitted.has(run.label)) continue;
+          unstarted.add(runId);
+          await deps.controller.close(runId);
+        }
+      };
       const controller: AgentRunController = {
         ...deps.controller,
         async start(input) {
-          if (input.label) started.add(input.label);
+          if (input.label) {
+            started.add(input.label);
+            startedAt.set(input.label, Date.now());
+          }
           const release = input.label ? deps.quiet?.(input.label) : undefined;
           const at = input.label ? lineFolder(input.label) : runCwd;
           try {
-            const run = await deps.controller.start(
-              at ? { ...input, cwd: at } : input,
-            );
+            const onUpdate = input.onUpdate;
+            const label = input.label;
+            const run = await deps.controller.start({
+              ...input,
+              ...(at ? { cwd: at } : {}),
+              // Checked when the row gets its session slot, so a row queued for one holds too.
+              admit() {
+                if (anyBlocked() || summary.paused !== undefined)
+                  return changed();
+                if (label) {
+                  admitted.add(label);
+                  // A failure is fast or slow from here, not from the time it waited for a slot.
+                  startedAt.set(label, Date.now());
+                }
+                return true;
+              },
+              onUpdate(update) {
+                wake();
+                return onUpdate?.(update);
+              },
+            });
             runIds.add(run.agent_run_id);
             return run;
           } catch (error) {
             release?.();
             throw error;
           }
+        },
+        // A run that reported its work failed is a failed row, however its turn ended.
+        async wait(id, signal) {
+          const run = await deps.controller.wait(id, signal);
+          // Never started, so the runner records it canceled and a resume runs it.
+          if (unstarted.has(id)) return { ...run, status: "running" };
+          return run.status === "completed" &&
+            run.reported_failure !== undefined
+            ? { ...run, status: "failed", error: run.reported_failure }
+            : run;
         },
         // A run's last summary comes from its close: the controller drops the run then, before the batch forgets it.
         async close(id) {
@@ -189,6 +272,7 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
           return run;
         },
         forget(id) {
+          wake();
           if (runIds.delete(id))
             addUsage(
               batch.forgotten,
@@ -210,6 +294,15 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
       };
       const batch: Batch = {
         summary,
+        async untilBlocked(signal) {
+          const onAbort = () => wake();
+          signal?.addEventListener("abort", onAbort, { once: true });
+          try {
+            while (!anyBlocked() && !signal?.aborted) await changed();
+          } finally {
+            signal?.removeEventListener("abort", onAbort);
+          }
+        },
         runIds,
         stop,
         cancel,
@@ -224,8 +317,32 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
             controller,
             directory,
             lineFolder,
+            beforeLine: async () => {
+              while (anyBlocked() && !stop.signal.aborted) await changed();
+            },
             signal: stop.signal,
             cancel: cancel.signal,
+            onResult: async (result) => {
+              const at = startedAt.get(result.custom_id);
+              if (at === undefined) return;
+              if (result.result.type === "errored") {
+                if (Date.now() - at >= fastMs) fastFailures = 0;
+                else fastFailures += 1;
+              } else if (result.result.type !== "canceled") fastFailures = 0;
+              if (
+                pauseAfter > 0 &&
+                fastFailures >= pauseAfter &&
+                !summary.paused
+              ) {
+                const message = result.result.error?.message ?? "";
+                summary.paused = (message.split("\n")[0] ?? "").slice(
+                  0,
+                  PAUSE_REASON_CHARS,
+                );
+                stop.abort();
+                await closeUnstarted();
+              }
+            },
             onProgress: async (progress) => {
               batch.alreadyCompleted = progress.already_completed;
               batch.settledRows = progress.completed + progress.failed;
@@ -241,7 +358,14 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
                 completed: outcome.completed,
                 failed: outcome.failed,
                 already_completed: outcome.already_completed,
-                not_started: outcome.not_started,
+                // Rows given as a list are read as a stream, which a stop leaves unread and uncounted.
+                not_started: Math.max(
+                  outcome.not_started,
+                  rows.length -
+                    outcome.completed -
+                    outcome.failed -
+                    outcome.already_completed,
+                ),
                 stopped: outcome.stopped,
               };
               return live(batch);
@@ -257,6 +381,18 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
       return live(batch);
     },
     has: (id) => batches.has(id),
+    untilBlocked: (id, signal) => require(id).untilBlocked(signal),
+    async messageBlocked(id, text) {
+      const batch = require(id);
+      const reached: string[] = [];
+      for (const runId of batch.runIds) {
+        const run = deps.controller.get(runId);
+        if (run?.status !== "running" || run.blocked === undefined) continue;
+        await deps.controller.message(runId, text);
+        reached.push(run.label);
+      }
+      return reached;
+    },
     summary: (id) => live(require(id)),
     settled: (id) => require(id).done,
     stop(id) {
