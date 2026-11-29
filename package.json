@@ -182,10 +182,10 @@
     "typebox": "*"
   },
   "devDependencies": {
-    "@earendil-works/pi-agent-core": ">=1.5.2",
-    "@earendil-works/pi-ai": ">=1.5.2",
-    "@earendil-works/pi-coding-agent": ">=1.5.2",
-    "@earendil-works/pi-tui": ">=1.5.2",
+    "@earendil-works/pi-agent-core": ">=1.5.2 <2.0.0",
+    "@earendil-works/pi-ai": ">=1.5.2 <2.0.0",
+    "@earendil-works/pi-coding-agent": ">=1.5.2 <2.0.0",
+    "@earendil-works/pi-tui": ">=1.5.2 <2.0.0",
     "@eslint/js": "10.0.1",
     "@opentelemetry/api": "^1.10.0",
     "@pollyjs/adapter-fetch": "^6.0.7",
