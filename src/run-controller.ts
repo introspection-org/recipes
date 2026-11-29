@@ -435,14 +435,15 @@ export function createInProcessRunController(
 
     async close(id: string): Promise<AgentRunSummary> {
       const run = requireRun(id);
-      await run.inbox?.close();
-      if (run.summary.status !== "closed") {
+      // Closed before anything yields, so a queued run that gets its slot now does not start.
+      const wasOpen = run.summary.status !== "closed";
+      if (wasOpen)
         touch(run, {
           status: "closed",
           completed_at: run.summary.completed_at ?? Date.now(),
         });
-        await run.handle?.interrupt().catch(() => {});
-      }
+      await run.inbox?.close();
+      if (wasOpen) await run.handle?.interrupt().catch(() => {});
       await run.handle?.dispose().catch(() => {});
       run.handle = null;
       run.unregister?.();

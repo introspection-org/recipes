@@ -22,6 +22,7 @@ describe("in-process queued run messages", () => {
     const gates: Array<() => void> = [];
     // The most prompts any one session had in flight at once.
     const overlap = { now: 0, most: 0 };
+    const sessions = { created: 0 };
     const bus = new AgentMessageBus();
     const controller = createInProcessRunController({
       recipe: resolveRecipe({ recipeDir }),
@@ -30,7 +31,8 @@ describe("in-process queued run messages", () => {
       concurrency,
       messages: bus,
       sessionFactory: async () =>
-        ({
+        (sessions.created++,
+        {
           session: {
             messages: [{ role: "assistant", content: "done" }],
             prompt: vi.fn(async (text: string) => {
@@ -48,7 +50,7 @@ describe("in-process queued run messages", () => {
           dispose: vi.fn(async () => {}),
         }) as unknown as RecipeSessionHandle,
     });
-    return { controller, bus, prompts, gates, overlap };
+    return { controller, bus, prompts, gates, overlap, sessions };
   }
 
   it("holds a message for a queued run until its session is up", async () => {
@@ -112,6 +114,23 @@ describe("in-process queued run messages", () => {
       bus.send(second.agent_run_id, "first", "and this"),
     ).resolves.toBe("first");
     gates.shift()!();
+    await controller.shutdown();
+  });
+
+  it("marks a queued run closed before close yields, so its slot cannot start it", async () => {
+    const { controller, gates } = gatedController();
+    await controller.start({ name: "helper", prompt: "one", label: "first" });
+    const queued = await controller.start({
+      name: "helper",
+      prompt: "two",
+      label: "second",
+    });
+    await vi.waitFor(() => expect(gates).toHaveLength(1));
+    const closing = controller.close(queued.agent_run_id);
+    // executePrompt checks this status once the slot is its own.
+    expect(controller.get(queued.agent_run_id)?.status).toBe("closed");
+    gates.shift()!();
+    await closing;
     await controller.shutdown();
   });
 
