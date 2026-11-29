@@ -139,7 +139,10 @@ describe("agent batch", () => {
   it("runs each row as a labelled session run, at most `concurrency` at once, and writes one result per row", async () => {
     const root = mkdtempSync(join(tmpdir(), "pi-recipe-batch-"));
     try {
-      const fleet = runners();
+      // Rows hold until released, so the first ones are still running when status is read.
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const fleet = runners(() => held);
       const { pi, ctx } = await startSession(
         fleet.createChildAgentRunner,
         root,
@@ -153,16 +156,20 @@ describe("agent batch", () => {
       const batch = started?.details?.batch;
       expect(batch.rows).toBe(6);
       let labels: string[] = [];
-      await vi.waitFor(async () => {
-        const running = await call(pi, ctx, { action: "status" });
-        labels = (running?.details?.agents ?? []).map(
-          (run: { label: string }) => run.label,
-        );
-        expect(labels.length).toBeGreaterThan(0);
-      });
+      await vi.waitFor(
+        async () => {
+          const running = await call(pi, ctx, { action: "status" });
+          labels = (running?.details?.agents ?? []).map(
+            (run: { label: string }) => run.label,
+          );
+          expect(labels).toHaveLength(2);
+        },
+        { timeout: 10_000 },
+      );
       expect(labels.every((label: string) => /^row-\d$/.test(label))).toBe(
         true,
       );
+      release();
       const done = await call(pi, ctx, { action: "wait", id: batch.batch_id });
       expect(done?.details?.batch.outcome.completed).toBe(6);
       expect(fleet.live.max).toBe(2);
