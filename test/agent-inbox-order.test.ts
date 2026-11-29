@@ -1,7 +1,11 @@
 /** A flush of held follow-ups and a new delivery reach the session in send order. */
 
 import { describe, expect, it } from "vitest";
-import { AgentInbox, type AgentRunMessage } from "../src/child/messages.js";
+import {
+  AgentInbox,
+  renderAgentMessage,
+  type AgentRunMessage,
+} from "../src/child/messages.js";
 
 const message = (
   text: string,
@@ -44,5 +48,23 @@ describe("a wait", () => {
     expect((await inbox.waitEnded()).map(({ text }) => text)).toEqual([
       "arrived as the turn ended",
     ]);
+  });
+});
+
+describe("a turn's end", () => {
+  it("takes back only the copy the session did not read when a sender repeats itself", async () => {
+    const queue: string[] = [];
+    const read: string[] = [];
+    const inbox = new AgentInbox(async (batch) => {
+      queue.push(...batch.map(renderAgentMessage));
+    });
+    inbox.attach({
+      unread: () => queue.length > 0,
+      takeBack: () => queue.splice(0),
+    });
+    await inbox.deliver(message("same", "steer"));
+    await inbox.deliver(message("same", "steer"));
+    read.push(queue.shift()!);
+    expect((await inbox.turnEnded()).map(({ text }) => text)).toEqual(["same"]);
   });
 });

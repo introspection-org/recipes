@@ -105,7 +105,7 @@ describe("a message to a child waiting on its runs", () => {
         }
       },
     );
-    expect(prompts[1]).toContain('<agent_message from="root" id="root">');
+    expect(prompts[1]).toContain('<agent_message from="root" id="root" n="1">');
     expect(prompts[1]).toContain("stop at night 2");
   });
 });

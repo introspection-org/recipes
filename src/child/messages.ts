@@ -38,6 +38,8 @@ export interface AgentRunMessage {
    * progress takes either at once.
    */
   deliver: AgentMessageDelivery;
+  /** Its place in the recipient's inbox, set when the inbox accepts it: what tells two equal texts apart. */
+  id?: number;
 }
 
 /** The ways a message can reach an agent that is not waiting. */
@@ -63,7 +65,7 @@ export interface ReportedUsage {
 /** The model-facing text of a delivered message. */
 export function renderAgentMessage(message: AgentRunMessage): string {
   return [
-    `<agent_message from="${message.from}" id="${message.fromId}">`,
+    `<agent_message from="${message.from}" id="${message.fromId}"${message.id === undefined ? "" : ` n="${message.id}"`}>`,
     message.text,
     "</agent_message>",
   ].join("\n");
@@ -120,6 +122,7 @@ export class AgentInbox {
   // Closed by `finish`, which a resumed run reopens; `close` is for good.
   private finished = false;
   private queue: Promise<unknown> = Promise.resolve();
+  private accepted = 0;
   private wake: (() => void) | undefined;
   private session: InboxSessionQueue | undefined;
   private readonly send: InboxSend;
@@ -152,10 +155,7 @@ export class AgentInbox {
 
   /** The session read a message it was handed (root: Pi's `message_end` for it). */
   read(message: AgentRunMessage): void {
-    const index = this.handed.findIndex(
-      (handed) =>
-        handed.fromId === message.fromId && handed.text === message.text,
-    );
+    const index = this.handed.findIndex((handed) => handed.id === message.id);
     if (index >= 0) this.handed.splice(index, 1);
   }
 
@@ -199,7 +199,8 @@ export class AgentInbox {
   }
 
   /** Accept a message; refused once the agent is closed. */
-  deliver(message: AgentRunMessage): Promise<void> {
+  deliver(sent: AgentRunMessage): Promise<void> {
+    const message = { ...sent, id: ++this.accepted };
     return this.command(async () => {
       this.followSession();
       switch (this.phase) {

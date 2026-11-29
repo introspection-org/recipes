@@ -51,14 +51,16 @@ class Real {
   }
 }
 
-const id = (message: AgentRunMessage) => Number(message.text);
+// The inbox numbers what it accepts from 1, as the model numbers its sends from 0; texts may repeat.
+const id = (message: AgentRunMessage) => message.id! - 1;
 const message = (
   n: number,
   deliver: AgentMessageDelivery,
+  same: boolean,
 ): AgentRunMessage => ({
   from: "b",
   fromId: "agent-run-2",
-  text: String(n),
+  text: same ? "the same again" : String(n),
   deliver,
 });
 
@@ -97,15 +99,15 @@ function command(
   };
 }
 
-const send = (kind: AgentMessageDelivery) =>
+const send = (kind: AgentMessageDelivery, same = false) =>
   command(
-    `send ${kind}`,
+    `send ${kind}${same ? " (same text)" : ""}`,
     () => true,
     async (m, r) => {
       const n = m.next++;
       const refused = m.phase === "closed";
       if (!refused) r.accepted.push(n);
-      await r.inbox.deliver(message(n, kind)).catch((error: unknown) => {
+      await r.inbox.deliver(message(n, kind, same)).catch((error: unknown) => {
         if (!refused) throw error;
       });
       if (refused) return;
@@ -237,7 +239,7 @@ const commands = fc.commands(
   [
     fc.constantFrom(send("steer"), send("followUp")),
     fc.constantFrom(send("steer"), send("followUp")),
-    fc.constantFrom(send("steer"), send("followUp")),
+    fc.constantFrom(send("steer", true), send("followUp", true)),
     fc.constant(sessionUp),
     fc.constant(modelCall),
     fc.constant(waitStarted),
@@ -316,9 +318,9 @@ function rootCommand(
   };
 }
 
-const rootSend = (kind: AgentMessageDelivery) =>
+const rootSend = (kind: AgentMessageDelivery, same = false) =>
   rootCommand(
-    `send ${kind}`,
+    `send ${kind}${same ? " (same text)" : ""}`,
     () => true,
     async (m, r) => {
       const n = m.next++;
@@ -329,7 +331,7 @@ const rootSend = (kind: AgentMessageDelivery) =>
         m.piIdle = false;
       } else if (kind === "steer") m.held = [];
       else m.held.push(n);
-      await r.inbox.deliver(message(n, kind));
+      await r.inbox.deliver(message(n, kind, same));
     },
   );
 
@@ -394,7 +396,7 @@ const flush = rootCommand(
 const rootCommands = fc.commands(
   [
     fc.constantFrom(rootSend("steer"), rootSend("followUp")),
-    fc.constantFrom(rootSend("steer"), rootSend("followUp")),
+    fc.constantFrom(rootSend("steer", true), rootSend("followUp", true)),
     fc.constant(userTurn),
     fc.constant(rootModelCall),
     fc.constant(rootWait),
@@ -486,6 +488,8 @@ describe("an inbox against its model", () => {
         "model call",
         "send followUp",
         "send steer",
+        "send steer (same text)",
+        "send followUp (same text)",
         "session up",
         "turn ends",
         "turn starts",

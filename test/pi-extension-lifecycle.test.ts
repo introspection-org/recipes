@@ -170,7 +170,7 @@ describe("background agent run lifecycle", () => {
       );
 
       expect(runner.steer).toHaveBeenCalledWith(
-        '<agent_message from="root" id="root">\nfocus on tests\n</agent_message>',
+        '<agent_message from="root" id="root" n="1">\nfocus on tests\n</agent_message>',
       );
       expect(messaged?.details?.agent?.status).toBe("running");
       runner.finish("done");
