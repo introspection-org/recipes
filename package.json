@@ -198,7 +198,7 @@
     "eslint": "10.15.0",
     "eslint-config-prettier": "10.1.8",
     "eslint-plugin-only-warn": "1.2.1",
-    "fast-check": ">=4.0.0",
+    "fast-check": "^4.0.0",
     "knip": "6.46.1",
     "prettier": "3.10.1",
     "ts-json-schema-generator": "^2.9.0",

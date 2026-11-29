@@ -73,30 +73,36 @@ describe("a steer reaching a child after Pi's last steering poll", () => {
   });
 });
 
+/** A run that keeps running until its wait is aborted. */
+function runningRun() {
+  const run: AgentRunSummary = {
+    agent_run_id: "agent-run-1",
+    invocation_name: "explorer",
+    agent_name: "explorer",
+    label: "r",
+    prompt: "p",
+    status: "running",
+    started_at: 0,
+    last_activity_at: 0,
+  };
+  const controller = {
+    list: () => [run],
+    get: () => run,
+    wait: (_id: string, signal?: AbortSignal) =>
+      new Promise((resolve) =>
+        signal?.addEventListener("abort", () => resolve(run)),
+      ),
+  } as unknown as AgentRunController;
+  return { run, controller };
+}
+
 describe("a wait while the session still has a handed steer to read", () => {
   it("reports no newer message ahead of it: the newer one is queued behind", async () => {
     const pi = piSession();
     const inbox = new AgentInbox(pi.send);
     (inbox as { attach?: (view: unknown) => void }).attach?.(pi.view);
     await inbox.deliver(steer("older"));
-    const run: AgentRunSummary = {
-      agent_run_id: "agent-run-1",
-      invocation_name: "explorer",
-      agent_name: "explorer",
-      label: "r",
-      prompt: "p",
-      status: "running",
-      started_at: 0,
-      last_activity_at: 0,
-    };
-    const controller = {
-      list: () => [run],
-      get: () => run,
-      wait: (_id: string, signal?: AbortSignal) =>
-        new Promise((resolve) =>
-          signal?.addEventListener("abort", () => resolve(run)),
-        ),
-    } as unknown as AgentRunController;
+    const { run, controller } = runningRun();
     const tool = createAgentTool(controller, new Map([["explorer", {}]]), {
       inbox,
     });
@@ -118,5 +124,42 @@ describe("a wait while the session still has a handed steer to read", () => {
         m.includes("older") ? "older" : m.includes("newer") ? "newer" : m,
       ),
     ).toEqual(["older", "newer"]);
+  });
+});
+
+describe("two waits at once (parallel tool calls)", () => {
+  it("each end with a message of their own, and none is left for the session", async () => {
+    const pi = piSession();
+    const inbox = new AgentInbox(pi.send);
+    (inbox as { attach?: (view: unknown) => void }).attach?.(pi.view);
+    const { run, controller } = runningRun();
+    const tool = createAgentTool(controller, new Map([["explorer", {}]]), {
+      inbox,
+    });
+    const wait = () =>
+      tool.execute(
+        "w",
+        { action: "wait", id: run.agent_run_id },
+        undefined,
+        undefined,
+        {} as any,
+      );
+    const first = wait();
+    const second = wait();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await inbox.deliver(steer("one"));
+    await inbox.deliver(steer("two"));
+    const ended = await Promise.race([
+      Promise.all([first, second]).then((results) =>
+        results.map((result) => (result.content[0] as { text: string }).text),
+      ),
+      new Promise<"still waiting">((resolve) =>
+        setTimeout(() => resolve("still waiting"), 500),
+      ),
+    ]);
+    expect(ended).not.toBe("still waiting");
+    expect((ended as string[]).join("\n")).toContain("one");
+    expect((ended as string[]).join("\n")).toContain("two");
+    expect(pi.queue).toEqual([]);
   });
 });

@@ -537,16 +537,15 @@ export function createAgentTool(
     signal?.addEventListener("abort", stopListening, { once: true });
     // A listener added to an aborted signal never fires.
     if (signal?.aborted) listening.abort();
-    const arrived = inbox
-      .waitStarted(listening.signal)
-      .then(() => ({ arrived: true as const }));
+    const wait = inbox.waitStarted(listening.signal);
+    const arrived = wait.arrived.then(() => ({ arrived: true as const }));
     const settled = settle(listening.signal);
     try {
       const first = await Promise.race([
         settled.then((value) => ({ value })),
         arrived,
       ]);
-      const held = await inbox.waitEnded();
+      const held = await wait.end();
       if ("value" in first) return { value: first.value, held };
       const reply = signal?.aborted ? undefined : onMessage(held);
       if (reply === undefined) return { value: await settled, held };
@@ -744,10 +743,10 @@ export function createDelegatedRuns(inbox?: AgentInbox): DelegatedRuns {
                   .catch(() => undefined),
               ),
             ).then(() => undefined);
-            const arrived = inbox?.waitStarted(listening.signal);
-            await Promise.race([settledAll, ...(arrived ? [arrived] : [])]);
+            const wait = inbox?.waitStarted(listening.signal);
+            await Promise.race([settledAll, ...(wait ? [wait.arrived] : [])]);
             listening.abort();
-            const received = (await inbox?.waitEnded()) ?? [];
+            const received = (await wait?.end()) ?? [];
             if (stopped) return;
             if (received.length > 0) {
               next = renderAgentMessages(received);

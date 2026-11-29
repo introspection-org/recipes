@@ -12,6 +12,7 @@ import {
   renderAgentMessage,
   type AgentMessageDelivery,
   type AgentRunMessage,
+  type InboxWait,
   type InboxPhase,
 } from "../src/child/messages.js";
 import { assertProperty, PROPERTY_TIMEOUT } from "./helpers/properties.js";
@@ -24,6 +25,8 @@ interface Model {
   running: boolean;
   /** Closed by its loop finishing, so a parent's message can resume it. */
   finished?: boolean;
+  /** Waits open at once: several when the agent's tool calls run in parallel. */
+  openWaits?: number;
 }
 
 /** The inbox, a Pi-like session (a queue read between model calls), and what happened. */
@@ -42,12 +45,34 @@ class Real {
   );
   step = 0;
   readAfterClose = false;
+  // The batch's waits in call order; Pi reads their results together once all have ended.
+  readonly waits: Array<{ wait: InboxWait; result?: AgentRunMessage[] }> = [];
 
   constructor() {
     this.inbox.attach({
       unread: () => this.queue.length > 0,
       takeBack: () => this.queue.splice(0).map(renderAgentMessage),
     });
+  }
+
+  startWait(signal?: AbortSignal): InboxWait {
+    const wait = this.inbox.waitStarted(signal);
+    this.waits.push({ wait });
+    return wait;
+  }
+
+  /** End the oldest or newest open wait; the last to end makes Pi read the batch's results. */
+  async endWait(newest: boolean): Promise<void> {
+    const open = this.waits.filter((entry) => !entry.result);
+    const entry = newest ? open.at(-1)! : open[0]!;
+    entry.result = await entry.wait.end();
+    if (this.waits.every((one) => one.result))
+      this.see(this.waits.splice(0).flatMap((one) => one.result!));
+  }
+
+  /** Results ended but not yet read. */
+  pendingResults(): number[] {
+    return this.waits.flatMap((entry) => (entry.result ?? []).map(id));
   }
 
   see(messages: readonly AgentRunMessage[]) {
@@ -126,8 +151,19 @@ const command = stepsOf<Model, Real>(
     if (r.inbox.state !== m.phase)
       fail(`the phase: inbox ${r.inbox.state}, model ${m.phase}`);
     if (r.readAfterClose) fail("nothing read by a closed run");
+    // What the inbox holds is whatever was accepted and is nowhere else; which wait holds it is its own.
+    const elsewhere = new Set([
+      ...r.read,
+      ...r.queue.map(id),
+      ...r.opening.map(id),
+      ...r.dropped,
+      ...r.pendingResults(),
+    ]);
+    m.held = r.accepted.filter((n) => !elsewhere.has(n));
+    if (r.inbox.holding() !== m.held.length)
+      fail(`what is held: inbox ${r.inbox.holding()}, model ${m.held.length}`);
   },
-  (r) => [...r.opening.map(id), ...r.dropped],
+  (r) => [...r.opening.map(id), ...r.dropped, ...r.pendingResults()],
 );
 
 const send = (kind: AgentMessageDelivery, same = false) =>
@@ -183,9 +219,12 @@ const modelCall = command(
 
 const waitStarted = command(
   "wait starts",
-  (m) => m.phase === "busy" && m.running,
+  (m) =>
+    (m.phase === "busy" && m.running) ||
+    (m.phase === "waiting" && (m.openWaits ?? 0) === 1 && m.running),
   async (m, r) => {
-    void r.inbox.waitStarted();
+    r.startWait();
+    m.openWaits = (m.openWaits ?? 0) + 1;
     m.phase = "waiting";
   },
 );
@@ -197,36 +236,35 @@ const loopWait = command(
   (m) => m.phase === "idle",
   async (m, r) => {
     let woke = false;
-    void r.inbox.waitStarted().then(() => (woke = true));
+    void r.startWait().arrived.then(() => (woke = true));
     await new Promise((resolve) => setTimeout(resolve, 0));
     if (m.held.length > 0 && !woke)
       throw new Error(
         `step ${r.step} (loop wait) broke a wait ending at once on held messages: held [${m.held}]`,
       );
-    r.see(await r.inbox.waitEnded());
-    m.held = [];
+    await r.endWait(false);
   },
 );
 
 const abortedWait = command(
   "aborted wait",
   (m) => m.phase === "busy" && m.running,
-  async (m, r) => {
-    await r.inbox.waitStarted(AbortSignal.abort());
-    r.see(await r.inbox.waitEnded());
-    m.held = [];
+  async (_m, r) => {
+    await r.startWait(AbortSignal.abort()).arrived;
+    await r.endWait(false);
   },
 );
 
-const waitEnded = command(
-  "wait ends",
-  (m) => m.phase === "waiting",
-  async (m, r) => {
-    r.see(await r.inbox.waitEnded());
-    m.phase = "busy";
-    m.held = [];
-  },
-);
+const waitEnded = (newest: boolean) =>
+  command(
+    newest ? "newest wait ends" : "wait ends",
+    (m) => m.phase === "waiting" && m.running,
+    async (m, r) => {
+      await r.endWait(newest);
+      m.openWaits = (m.openWaits ?? 1) - 1;
+      if (m.openWaits === 0) m.phase = "busy";
+    },
+  );
 
 const turnEnded = command(
   "turn ends",
@@ -303,7 +341,8 @@ const commands = fc.commands(
     ...weighted(fc.constant(firstTurn), 2),
     fc.constant(modelCall),
     fc.constant(waitStarted),
-    fc.constant(waitEnded),
+    fc.constant(waitEnded(false)),
+    fc.constant(waitEnded(true)),
     fc.constant(abortedWait),
     ...weighted(fc.constant(loopWait), 3),
     ...weighted(fc.constant(turnEnded), 3),
@@ -392,8 +431,8 @@ const rootWait = rootCommand(
   "wait",
   (m) => !m.piIdle,
   async (m, r) => {
-    void r.inbox.waitStarted();
-    r.read.push(...(await r.inbox.waitEnded()).map(id));
+    const wait = r.inbox.waitStarted();
+    r.read.push(...(await wait.end()).map(id));
     m.held = [];
   },
 );
@@ -508,6 +547,7 @@ describe("an inbox against its model", () => {
             "session up": "busy",
             "wait starts": "waiting",
             "wait ends": "busy",
+            "newest wait ends": "busy",
             "turn ends": "idle",
             "turn starts": "busy",
             close: "closed",
@@ -527,7 +567,7 @@ describe("an inbox against its model", () => {
             m.running = false;
         }
       }),
-      { numRuns: 6000, seed: 2 },
+      { numRuns: 6000, seed: 3 },
     );
     expect([...ran].sort()).toEqual(
       [
@@ -546,6 +586,7 @@ describe("an inbox against its model", () => {
         "turn ends",
         "turn starts",
         "wait ends",
+        "newest wait ends",
         "wait starts",
       ].sort(),
     );

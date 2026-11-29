@@ -99,6 +99,22 @@ function kindOf(messages: readonly AgentRunMessage[]): AgentMessageDelivery {
     : "followUp";
 }
 
+/** A wait in progress on an inbox. */
+export interface InboxWait {
+  /** Resolves when a message comes for this wait, or its signal aborts. */
+  arrived: Promise<void>;
+  /** End the wait: its result, in send order. */
+  end(): Promise<AgentRunMessage[]>;
+}
+
+interface OpenWait {
+  got: AgentRunMessage[];
+  woken: boolean;
+  resolve: () => void;
+  /** Its place among the waits of one batch of tool calls. */
+  call: number;
+}
+
 /** Where an agent is, as its inbox sees it. */
 export type InboxPhase = "starting" | "idle" | "busy" | "waiting" | "closed";
 
@@ -123,7 +139,10 @@ export class AgentInbox {
   private finished = false;
   private queue: Promise<unknown> = Promise.resolve();
   private accepted = 0;
-  private wake: (() => void) | undefined;
+  // The waits in progress, oldest first: several when the agent's tools run in parallel.
+  private readonly waits: OpenWait[] = [];
+  // Waits started since the agent last had none open: Pi returns their results in this order.
+  private calls = 0;
   private session: InboxSessionQueue | undefined;
   private readonly send: InboxSend;
   private readonly onHeld: (() => void) | undefined;
@@ -215,10 +234,17 @@ export class AgentInbox {
           }
           this.held.push(message);
           return;
-        case "waiting":
+        case "waiting": {
           this.held.push(message);
-          this.wake?.();
+          // The oldest wait not yet woken ends with it, and with what was held before it.
+          const wait = this.waits.find((open) => !open.woken);
+          if (wait) {
+            wait.got = this.take();
+            wait.woken = true;
+            wait.resolve();
+          }
           return;
+        }
         case "idle":
           this.held.push(message);
           if (this.canStartTurn) {
@@ -301,41 +327,66 @@ export class AgentInbox {
   }
 
   /**
-   * A wait starts. Resolves when a message arrives, or at once if `signal` has
-   * aborted; it ends only through `waitEnded`.
+   * A wait starts. `arrived` resolves when a message comes for it, or once
+   * `signal` aborts; the wait ends only through its own `end`.
    */
-  waitStarted(signal?: AbortSignal): Promise<void> {
-    return new Promise<void>((resolve) => {
-      // Registered even when `signal` has aborted, so the wait still ends with what is held.
-      void this.command(() => {
-        if (this.phase === "closed") return resolve();
-        this.beforeWait =
-          this.phase === "waiting" ? this.beforeWait : this.phase;
-        this.phase = "waiting";
-        this.wake = resolve;
-        // Between turns, what is held is what the agent waits for; in a turn, held follow-ups wait for its end.
-        if (this.beforeWait === "idle" && this.held.length > 0) resolve();
-      });
+  waitStarted(signal?: AbortSignal): InboxWait {
+    const wait: OpenWait = {
+      got: [],
+      woken: false,
+      resolve: () => {},
+      call: 0,
+    };
+    const arrived = new Promise<void>((resolve) => {
+      wait.resolve = resolve;
       if (signal?.aborted) return resolve();
       signal?.addEventListener("abort", () => resolve(), { once: true });
     });
+    // Registered even when `signal` has aborted, so the wait still ends with what is held.
+    void this.command(() => {
+      if (this.phase === "closed") return wait.resolve();
+      if (this.waits.length === 0) {
+        this.beforeWait = this.phase;
+        this.calls = 0;
+      }
+      this.phase = "waiting";
+      wait.call = ++this.calls;
+      this.waits.push(wait);
+      // Between turns, what is held is what the agent waits for; in a turn, held follow-ups wait for its end.
+      if (this.beforeWait === "idle" && this.held.length > 0) {
+        wait.got = this.take();
+        wait.woken = true;
+        wait.resolve();
+      }
+    });
+    return { arrived, end: () => this.waitEnded(wait) };
   }
 
   /**
-   * The wait is over, however it ended: its result is what is held. When the
-   * session still has an older message to read, they go to it as steers
-   * behind that one instead, and the result is empty.
+   * A wait is over, however it ended: its result is what came for it. Pi reads
+   * a batch's results in call order, so what is held when the last wait ends
+   * joins the newest wait's result, or else follows the batch. When the session
+   * still has an older message to read, a result goes to it as steers behind
+   * that one instead, and comes back empty.
    */
-  waitEnded(): Promise<AgentRunMessage[]> {
+  private waitEnded(wait: OpenWait): Promise<AgentRunMessage[]> {
     return this.command(async () => {
-      if (this.phase !== "waiting") return [];
-      this.phase = this.beforeWait;
-      this.wake = undefined;
-      if (this.phase === "busy" && this.unread()) {
-        await this.hand(this.take(), "steer");
-        return [];
+      const index = this.waits.indexOf(wait);
+      if (index < 0) return wait.got.splice(0);
+      this.waits.splice(index, 1);
+      const result = wait.got.splice(0);
+      const last = this.waits.length === 0;
+      if (last) this.phase = this.beforeWait;
+      if (last && wait.call === this.calls) result.push(...this.take());
+      const inTurn = this.beforeWait === "busy";
+      if (inTurn && result.length > 0 && this.unread()) {
+        await this.hand(result, "steer");
+        result.length = 0;
       }
-      return this.take();
+      // Held steers follow the batch; held follow-ups wait for the turn's end.
+      if (last && inTurn && this.held.some((m) => m.deliver === "steer"))
+        await this.hand(this.take(), "steer");
+      return result;
     });
   }
 
@@ -368,11 +419,19 @@ export class AgentInbox {
     return this.command(() => {
       this.phase = "closed";
       this.finished = false;
-      this.wake?.();
-      this.wake = undefined;
+      const dropped = this.waits.flatMap((wait) => wait.got.splice(0));
+      for (const wait of this.waits.splice(0)) wait.resolve();
       this.handed = [];
-      return this.take();
+      return [...dropped, ...this.take()];
     });
+  }
+
+  /** How many messages it holds, its waits' included, none of them handed over yet. */
+  holding(): number {
+    return (
+      this.held.length +
+      this.waits.reduce((count, wait) => count + wait.got.length, 0)
+    );
   }
 
   /** Whether messages are held. */
