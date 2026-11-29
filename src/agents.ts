@@ -61,7 +61,7 @@ export interface AgentRunSummary {
   status_text?: string;
   /** The latest total it reported for work it ran elsewhere, apart from `usage`. */
   reported_usage?: ReportedUsage;
-  /** What the running tool is doing, for display: a bash call's command; the tool's name otherwise. */
+  /** What the running tool is doing, or the last one did, for display: a bash call's command; the tool's name otherwise. */
   current_activity?: string;
   nested_tools?: AgentNestedToolSummary[];
   output_preview?: string;
@@ -87,7 +87,7 @@ export function toolActivity(name: string, args: unknown): string {
   for (;;) {
     const next = line
       .replace(/^set -e\s*;\s*/, "")
-      .replace(/^cd\s+[^;&|]*?\s*&&\s*/, "")
+      .replace(/^cd\s+[^;&|]*?\s*(?:&&|;)\s*/, "")
       .trim();
     if (next === line) break;
     line = next;
