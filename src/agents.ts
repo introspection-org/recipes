@@ -239,6 +239,11 @@ export interface AgentRunController {
     /** The folder the run works in, relative to the parent's working directory; checked before the run starts. */
     cwd?: string;
     onUpdate?: (summary: AgentRunSummary) => void | Promise<void>;
+    /**
+     * Asked when the run gets its session slot: true starts it. Otherwise it gives the
+     * slot back, stays queued, and asks again once the promise resolves.
+     */
+    admit?: () => true | Promise<void>;
   }): Promise<AgentRunSummary>;
   /** Resolves once the run settles, or with `orBlocked`, also while it is blocked. */
   wait(

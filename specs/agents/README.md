@@ -13,6 +13,8 @@ as an environment Recipes does not change, checked by TLC.
 - `Blocked.tla`: a parent's wait on a run that reports itself blocked and waits for a reply. A wait
   on a blocked run returns at once, and a run that blocks ends a wait on it, so no wait deadlocks
   against a run waiting for that parent (`noWaitOnABlockedRun`); `Blocked_bug.cfg` reverts that.
+  A row queued for a session slot is admitted only when it gets one, so none starts while another
+  row is blocked (`noRowStartsWhileBlocked`); `Blocked_admit_bug.cfg` checks only at the queue.
   It stands apart from `Runtime.tla` because blocking adds no inbox state: the notice is a steer
   and the run's wait an ordinary inbox wait, both modelled there.
 - `today/`: a model of the inbox as it was before this machine (`InboxToday.tla`, `RuntimeToday.tla`),

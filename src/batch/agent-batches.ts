@@ -200,11 +200,23 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
         wakers.clear();
       };
       stop.signal.addEventListener("abort", wake, { once: true });
+      const changed = () => new Promise<void>((resolve) => wakers.add(resolve));
+      // Rows whose session has started, and those the pause took out of the session queue.
+      const admitted = new Set<string>();
+      const unstarted = new Set<string>();
       const anyBlocked = () =>
         [...runIds].some(
           (id) => deps.controller.get(id)?.blocked !== undefined,
         );
       const closed = new Map<string, AgentRunSummary>();
+      const closeUnstarted = async () => {
+        for (const runId of [...runIds]) {
+          const run = deps.controller.get(runId);
+          if (run?.status !== "running" || admitted.has(run.label)) continue;
+          unstarted.add(runId);
+          await deps.controller.close(runId);
+        }
+      };
       const controller: AgentRunController = {
         ...deps.controller,
         async start(input) {
@@ -216,9 +228,17 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
           const at = input.label ? lineFolder(input.label) : runCwd;
           try {
             const onUpdate = input.onUpdate;
+            const label = input.label;
             const run = await deps.controller.start({
               ...input,
               ...(at ? { cwd: at } : {}),
+              // Checked when the row gets its session slot, so a row queued for one holds too.
+              admit() {
+                if (anyBlocked() || summary.paused !== undefined)
+                  return changed();
+                if (label) admitted.add(label);
+                return true;
+              },
               onUpdate(update) {
                 wake();
                 return onUpdate?.(update);
@@ -234,6 +254,8 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
         // A run that reported its work failed is a failed row, however its turn ended.
         async wait(id, signal) {
           const run = await deps.controller.wait(id, signal);
+          // Never started, so the runner records it canceled and a resume runs it.
+          if (unstarted.has(id)) return { ...run, status: "running" };
           return run.status === "completed" &&
             run.reported_failure !== undefined
             ? { ...run, status: "failed", error: run.reported_failure }
@@ -269,13 +291,13 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
       const batch: Batch = {
         summary,
         async untilBlocked(signal) {
-          while (!anyBlocked() && !signal?.aborted)
-            await new Promise<void>((resolve) => {
-              wakers.add(resolve);
-              signal?.addEventListener("abort", () => resolve(), {
-                once: true,
-              });
-            });
+          const onAbort = () => wake();
+          signal?.addEventListener("abort", onAbort, { once: true });
+          try {
+            while (!anyBlocked() && !signal?.aborted) await changed();
+          } finally {
+            signal?.removeEventListener("abort", onAbort);
+          }
         },
         runIds,
         stop,
@@ -292,12 +314,11 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
             directory,
             lineFolder,
             beforeLine: async () => {
-              while (anyBlocked() && !stop.signal.aborted)
-                await new Promise<void>((resolve) => wakers.add(resolve));
+              while (anyBlocked() && !stop.signal.aborted) await changed();
             },
             signal: stop.signal,
             cancel: cancel.signal,
-            onResult: (result) => {
+            onResult: async (result) => {
               const at = startedAt.get(result.custom_id);
               if (at === undefined) return;
               if (result.result.type === "errored") {
@@ -315,6 +336,7 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
                   PAUSE_REASON_CHARS,
                 );
                 stop.abort();
+                await closeUnstarted();
               }
             },
             onProgress: async (progress) => {

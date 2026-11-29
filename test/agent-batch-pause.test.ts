@@ -232,4 +232,57 @@ describe("a row that reports its own outcome", () => {
     const done = await session.agent({ action: "wait", id: run });
     expect(done.details.agent.status).toBe("completed");
   });
+
+  it("holds a row queued for a session slot while another row is blocked, whatever the batch's concurrency", async () => {
+    const prompted: string[] = [];
+    const session = await piSession(async (opts, prompt) => {
+      prompted.push(prompt);
+      await new Promise((resolve) =>
+        setTimeout(resolve, prompt.includes("block") ? 10 : 50),
+      );
+      if (!prompt.includes("block")) return;
+      await sendMessage(opts, {
+        to: "root",
+        message: "platform unavailable",
+        deliver: "blocked",
+      });
+    });
+    // Eight rows at once over the session's four slots: four wait in its queue.
+    const blocked = await session.agent({
+      action: "batch",
+      name: "explorer",
+      input: rows(["block", ...Array(7).fill("ok")]),
+      concurrency: 8,
+      wait: true,
+    });
+    const id = blocked.details.batch.batch_id;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(prompted).toHaveLength(4);
+    const status = await session.agent({ action: "status", id });
+    expect(status.details.batch.queued).toBe(4);
+    await session.agent({ action: "message", id, message: "carry on" });
+    const ended = await session.agent({ action: "wait", id });
+    expect(ended.details.batch.outcome).toMatchObject({ completed: 8 });
+    expect(prompted).toHaveLength(8);
+  });
+
+  it("starts no row queued for a slot once it pauses, and still ends", async () => {
+    const prompted: string[] = [];
+    const session = await piSession(async (opts, prompt) => {
+      prompted.push(prompt);
+      await failFast(opts, prompt);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    // Rows 0-2 fail at once, and their slots go to rows 4-6; row 7 still waits for one.
+    const ended = await session.agent({
+      action: "batch",
+      name: "explorer",
+      input: rows([...Array(3).fill("fail"), ...Array(9).fill("ok")]),
+      concurrency: 8,
+      wait: true,
+    });
+    expect(ended.details.batch.paused).toBe("GET /v1/runtimes 500");
+    expect(prompted).toHaveLength(7);
+    expect(results(ended.details.batch)).toContain("canceled");
+  });
 });

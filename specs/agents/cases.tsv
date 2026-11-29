@@ -22,3 +22,4 @@ controls	todayClosingAfterChain-nothingStrandedAtFinish	today/RuntimeToday.tla	t
 controls	todayClosingAfterChain-rootNothingStranded	today/RuntimeToday.tla	today/todayClosingAfterChain_rootNothingStranded.cfg	simulate	pass (simulated)	-	-
 controls	blocked-fix	Blocked.tla	Blocked_fix.cfg	bfs	pass	-	-
 controls	blocked-bug	Blocked.tla	Blocked_bug.cfg	bfs	noWaitOnABlockedRun	-	-
+controls	blocked-admit-bug	Blocked.tla	Blocked_admit_bug.cfg	bfs	noRowStartsWhileBlocked	-	-

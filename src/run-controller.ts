@@ -97,6 +97,8 @@ interface ChildRun {
   settled: Promise<void>;
   onUpdate?: ((summary: AgentRunSummary) => void | Promise<void>) | undefined;
   waiters: Array<() => void>;
+  /** Asked when it gets its slot (`start`'s `admit`). */
+  admit?: () => true | Promise<void>;
   /** Waits that also end once the run is blocked. */
   blockedWaiters: Array<() => void>;
   inbox?: AgentInbox;
@@ -178,7 +180,26 @@ export function createInProcessRunController(
 
   async function executePrompt(run: ChildRun, prompt: string): Promise<void> {
     await acquireSlot();
+    let held = true;
     try {
+      for (
+        let ready = run.admit?.() ?? true;
+        ready !== true && run.summary.status === "running";
+        ready = run.admit?.() ?? true
+      ) {
+        releaseSlot();
+        held = false;
+        // Ends too when the run closes, so a close never waits on a slot.
+        let onClose!: () => void;
+        const closing = new Promise<void>((resolve) => (onClose = resolve));
+        run.waiters.push(onClose);
+        await Promise.race([ready, closing]);
+        const index = run.waiters.indexOf(onClose);
+        if (index >= 0) run.waiters.splice(index, 1);
+        if (run.summary.status !== "running") return;
+        await acquireSlot();
+        held = true;
+      }
       if (run.summary.status !== "running") return;
       if (!run.handle) {
         run.handle = await createIsolatedChildSession({
@@ -310,7 +331,7 @@ export function createInProcessRunController(
         completed_at: Date.now(),
       });
     } finally {
-      releaseSlot();
+      if (held) releaseSlot();
     }
   }
 
@@ -347,6 +368,7 @@ export function createInProcessRunController(
         handle: null,
         settled: Promise.resolve(),
         onUpdate: input.onUpdate,
+        ...(input.admit ? { admit: input.admit } : {}),
         waiters: [],
         blockedWaiters: [],
       };

@@ -270,6 +270,10 @@ interface ChildRun extends ChildRunSnapshot {
   blocked?: string;
   /** Waits that also end once it is blocked. */
   blockedWaiters?: Set<() => void>;
+  /** Asked when it gets its slot (`start`'s `admit`). */
+  admit?: () => true | Promise<void>;
+  /** Ends its wait to be admitted, when it leaves the queue. */
+  leaveAdmission?: () => void;
   /** Why its work failed, as it reported (`send_message` failed). */
   reportedFailure?: string;
   /** Its messages, held until its session starts. */
@@ -747,7 +751,33 @@ export function createRecipesExtension(
     next.run.queued = false;
     next.resolve(true);
   };
+  /** A slot for `run` once it is also admitted; false when it left the queue without one. */
+  const takeAdmittedSlot = async (run: ChildRun): Promise<boolean> => {
+    for (;;) {
+      if (!(await takeChildSlot(run))) return false;
+      const ready = run.admit?.() ?? true;
+      if (ready === true) {
+        run.queued = false;
+        return true;
+      }
+      freeChildSlot();
+      // Not announced: an update wakes `ready`, which would ask again at once.
+      run.queued = true;
+      const left = await Promise.race([
+        ready.then(() => false),
+        new Promise<boolean>((resolve) => {
+          run.leaveAdmission = () => resolve(true);
+        }),
+      ]);
+      delete run.leaveAdmission;
+      if (left || run.status !== "running") {
+        run.queued = false;
+        return false;
+      }
+    }
+  };
   const leaveChildQueue = (run: ChildRun) => {
+    run.leaveAdmission?.();
     const index = waitingChildren.findIndex((waiting) => waiting.run === run);
     if (index < 0) return;
     const [waiting] = waitingChildren.splice(index, 1);
@@ -920,6 +950,7 @@ export function createRecipesExtension(
         localAgentContext,
         input.onUpdate,
         input.cwd,
+        input.admit,
       );
       return controllerSummary(run);
     },
@@ -1784,6 +1815,7 @@ export function createRecipesExtension(
     ctx: ExtensionContext,
     onUpdate?: (summary: AgentRunSummary) => void | Promise<void>,
     requestedCwd?: string,
+    admit?: () => true | Promise<void>,
   ): Promise<ChildRun> {
     if (label !== undefined && messages.hasName(label)) {
       throw new Error(
@@ -1882,6 +1914,7 @@ export function createRecipesExtension(
       promise: Promise.resolve(undefined as never),
       notifyUpdate,
       inbox,
+      ...(admit ? { admit } : {}),
       // The batch marked this label for the run it is about to start; no later run inherits it.
       ...(label !== undefined && quietLabels.delete(label)
         ? { batchRow: true }
@@ -1933,7 +1966,7 @@ export function createRecipesExtension(
     return (async () => {
       let held = false;
       try {
-        held = await takeChildSlot(run);
+        held = await takeAdmittedSlot(run);
         // Closed or interrupted while it waited for a slot.
         if (!held || run.status !== "running") return run;
         run.notifyUpdate();
