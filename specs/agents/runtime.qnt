@@ -170,13 +170,3 @@ module runtime {
 module agents {
   import runtime(AGENTS = Set("root", "child"), MESSAGES = 4).*
 }
-
-// What `quint verify` can explore within a pull request's time: one agent's inbox over Pi,
-// and the smallest composition in which agents interact.
-module oneAgent {
-  import runtime(AGENTS = Set("child"), MESSAGES = 3).*
-}
-
-module twoAgents {
-  import runtime(AGENTS = Set("root", "child"), MESSAGES = 2).*
-}

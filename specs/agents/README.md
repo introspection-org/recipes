@@ -7,7 +7,7 @@ as an environment Recipes does not change.
   and `test/pi-session-assumptions.test.ts` checks them against a real Pi session.
 - `inbox.qnt`: one agent's inbox as an explicit machine, the only path a message takes to its
   session. `src/child/messages.ts`'s `AgentInbox` implements it. Its operators are named `on…`
-  and imported unqualified: `quint verify` flattens the spec and cannot resolve a qualified import.
+  and imported unqualified: Quint flattens the spec to export it, and cannot resolve a qualified import.
 - `runtime.qnt`: the composition over N agents. The run lifecycle, session slots, waits,
   completion delivery and batches plug in here.
 - `today/`: a model of the inbox as it was before this machine, which the counterexamples below
@@ -15,21 +15,23 @@ as an environment Recipes does not change.
 
 The `specs` workflow runs on a pull request that changes `specs/**` or the runtime it models
 (`src/child/**`, `src/agents.ts`, `src/batch/**`, `src/run-controller.ts`, `src/pi-extension.ts`):
-`quint run` with 50,000 samples of up to 30 steps, and `quint verify` (Apalache) to 12 steps. Nothing
-runs on a push to main, and the `today/` models, which fail by design, never run in CI.
 
-Started by hand, it takes `samples` and `run_steps` for `quint run`, `verify_steps` for `quint verify`,
-and `check` (`both`, `run` or `verify`). By hand, `samples` defaults to 500,000 (about 100 s on
-CI's runner); the other defaults are the pull request's bounds.
+- `quint run` samples 50,000 traces of up to 30 steps.
+- TLC checks every reachable state of the TLA+ that `quint compile --target tlaplus` writes. This
+  is the exhaustive check: on this spec it reaches 487,469 distinct states (4,218,053 generated,
+  depth 23) in about 14 s and 4.3 GB, with no violation. Apalache's `quint verify`, which is bounded,
+  did not finish 8 steps in 20 minutes on CI's runner, and the state graph is 23 deep, so it is not used.
+
+Nothing runs on a push to main, and the `today/` models, which fail by design, never run in CI.
+Started by hand, it takes `samples` and `run_steps` for `quint run` (`samples` defaults to 500,000,
+about 100 s on CI's runner) and `check` (`both`, `run` or `tlc`):
 
 ```sh
 gh workflow run specs.yml -f samples=1000000 -f check=run
-gh workflow run specs.yml -f verify_steps=20 -f check=verify
 ```
 
-`quint run` measured about 4,900 traces a second on CI's runner (10.3 s for 50,000; about 100 s for
-500,000), and about 73,000 on an M-series Mac (7.9 s for 500,000). There is no Java on the Mac, so
-`verify` runs in CI only.
+`quint run` measured about 4,900 traces a second on CI's runner (10.3 s for 50,000), and about
+73,000 on an M-series Mac (7.9 s for 500,000).
 
 ```sh
 npx @informalsystems/quint@0.35.0 run specs/agents/runtime.qnt --main=agents --invariant=safe --max-steps=30 --max-samples=50000

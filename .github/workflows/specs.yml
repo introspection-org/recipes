@@ -1,9 +1,9 @@
 name: specs
 
-# The agent runtime's spec (specs/agents/README.md): simulated and model-checked on a pull request
-# that changes it or the runtime it models, at fixed bounds; started by hand, at the bounds given.
-# The today/ models fail by design and never run here. Each check fails unless Quint reports [ok],
-# so a spec that does not load fails too.
+# The agent runtime's spec (specs/agents/README.md) on a pull request that changes it or the runtime
+# it models: quint run samples it, and TLC checks every reachable state of Quint's TLA+ export.
+# The today/ models fail by design and never run here. Each check fails unless it reports no
+# violation, so a spec that does not load fails too.
 on:
   pull_request:
     paths:
@@ -24,14 +24,10 @@ on:
         description: quint run's --max-steps
         type: number
         default: 30
-      verify_steps:
-        description: quint verify's --max-steps
-        type: number
-        default: 12
       check:
         description: Which checks to run
         type: choice
-        options: [both, run, verify]
+        options: [both, run, tlc]
         default: both
 
 permissions:
@@ -42,14 +38,15 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  QUINT: "@informalsystems/quint@0.35.0"
+  TLA_VERSION: v1.7.4
+  TLA_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
   SAMPLES: ${{ github.event_name == 'workflow_dispatch' && inputs.samples || 50000 }}
   RUN_STEPS: ${{ github.event_name == 'workflow_dispatch' && inputs.run_steps || 30 }}
-  VERIFY_STEPS: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_steps || 12 }}
-  CHECK: ${{ github.event_name == 'workflow_dispatch' && inputs.check || 'both' }}
 
 jobs:
   simulate:
-    if: github.event_name != 'workflow_dispatch' || inputs.check != 'verify'
+    if: github.event_name != 'workflow_dispatch' || inputs.check != 'tlc'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -65,18 +62,16 @@ jobs:
       - name: quint run finds no violation
         run: |
           set -euo pipefail
-          out="$(npx --yes @informalsystems/quint@0.35.0 run specs/agents/runtime.qnt --main=agents --invariant=safe --max-steps="$RUN_STEPS" --max-samples="$SAMPLES" 2>&1)" || true
+          out="$(npx --yes "$QUINT" run specs/agents/runtime.qnt --main=agents --invariant=safe --max-steps="$RUN_STEPS" --max-samples="$SAMPLES" 2>&1)" || true
           echo "$out"
           grep -q '\[ok\]' <<<"$out"
 
-  verify:
+  # Exhaustive: every reachable state, where Apalache's bounded check did not finish 8 steps in 20 minutes.
+  tlc:
     if: github.event_name != 'workflow_dispatch' || inputs.check != 'run'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: The bound is a whole number
-        run: |
-          [[ "$VERIFY_STEPS" =~ ^[0-9]+$ ]] || { echo "not a whole number: $VERIFY_STEPS"; exit 1; }
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
         with:
@@ -85,9 +80,30 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - name: quint verify finds no violation
+      - name: Fetch tla2tools.jar
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/tla2tools.jar" "https://github.com/tlaplus/tlaplus/releases/download/$TLA_VERSION/tla2tools.jar"
+          echo "$TLA_SHA256  $RUNNER_TEMP/tla2tools.jar" | sha256sum -c
+      - name: Export the spec to TLA+
         run: |
           set -euo pipefail
-          out="$(npx --yes @informalsystems/quint@0.35.0 verify specs/agents/runtime.qnt --main=agents --invariant=safe --max-steps="$VERIFY_STEPS" 2>&1)" || true
-          echo "$out"
-          grep -q '\[ok\]' <<<"$out"
+          gen="$RUNNER_TEMP/tla" && mkdir -p "$gen"
+          npx --yes "$QUINT" compile --target tlaplus --main=agents --invariant=safe specs/agents/runtime.qnt > "$gen/raw.tla"
+          mod=$(grep -oP '^-+ MODULE \K\w+' "$gen/raw.tla" | head -1)
+          cp "$gen/raw.tla" "$gen/$mod.tla"
+          # The export extends Apalache's own Apalache and Variants modules, which ship in its jar.
+          find ~/.quint -name '*.jar' -path '*apalache*' | while read -r jar; do
+            unzip -o -j -q "$jar" '*/Apalache.tla' '*/Variants.tla' -d "$gen" 2>/dev/null || true
+          done
+          find ~/.quint \( -name Apalache.tla -o -name Variants.tla \) -exec cp -t "$gen" {} +
+          test -f "$gen/Apalache.tla" && test -f "$gen/Variants.tla"
+          printf 'INIT q_init\nNEXT q_step\nINVARIANT q_inv\n' > "$gen/$mod.cfg"
+          echo "MOD=$mod" >> "$GITHUB_ENV"
+      - name: TLC finds no violation in any reachable state
+        working-directory: ${{ runner.temp }}/tla
+        run: |
+          set -o pipefail
+          java -XX:+UseParallelGC -Xmx8g -cp "$RUNNER_TEMP/tla2tools.jar" tlc2.TLC -deadlock -workers auto \
+            -metadir "$RUNNER_TEMP/tlc" -config "$MOD.cfg" "$MOD.tla" 2>&1 | tee tlc.out
+          grep -q 'Model checking completed. No error has been found.' tlc.out
+          grep -E 'states generated|depth of the complete state graph|Finished in' tlc.out
