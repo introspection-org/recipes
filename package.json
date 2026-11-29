@@ -1,6 +1,6 @@
 {
   "name": "@introspection-ai/recipes",
-  "version": "0.63.1",
+  "version": "0.64.0",
   "description": "The open format for vertical agents, built on Pi.",
   "license": "Apache-2.0",
   "type": "module",
@@ -186,7 +186,7 @@
     "@earendil-works/pi-ai": "1.5.2",
     "@earendil-works/pi-coding-agent": "1.5.2",
     "@earendil-works/pi-tui": "1.5.2",
-    "@eslint/js": "9.39.5",
+    "@eslint/js": "10.0.1",
     "@opentelemetry/api": "^1.10.0",
     "@pollyjs/adapter-fetch": "^6.0.7",
     "@pollyjs/core": "^6.0.6",
@@ -195,15 +195,15 @@
     "@types/semver": "^7.8.0",
     "@typescript/native": "npm:typescript@^7.0.2",
     "esbuild": "^0.28.1",
-    "eslint": "9.39.5",
+    "eslint": "10.15.0",
     "eslint-config-prettier": "10.1.8",
     "eslint-plugin-only-warn": "1.2.1",
-    "knip": "6.46.1",
+    "knip": "6.48.0",
     "prettier": "3.10.1",
     "ts-json-schema-generator": "^2.9.0",
     "typebox": "^1.0.56",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "typescript-eslint": "8.73.0",
+    "typescript-eslint": "8.74.0",
     "vitest": "^5.0.1"
   }
 }

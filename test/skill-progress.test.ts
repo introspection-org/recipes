@@ -593,6 +593,45 @@ describe("where the agent is", () => {
     expect(reports[2]).not.toHaveProperty("agents");
   });
 
+  it("reports the running subagents' usage, again only when it moves by a whole step", () => {
+    const handlers = new Map<string, (event: any, ctx: any) => void>();
+    const pi = {
+      on: (name: string, handler: any) => handlers.set(name, handler),
+    } as any;
+    let usage = { input: 12_000, output: 600, cost: 0.04 };
+    const reports: RecipeStep[] = [];
+    const progress = registerSkillProgress(
+      pi,
+      () => skills,
+      () => 0,
+      () => () => {},
+      (step) => reports.push(step),
+      { running: () => 1, usage: () => usage },
+    );
+    const ctx = {
+      hasUI: false,
+      cwd: "/w",
+      sessionManager: { getEntries: () => [] },
+    };
+    progress.resume(ctx as any);
+    handlers.get("agent_start")!({}, ctx);
+    handlers.get("tool_result")!(
+      { toolName: "read", input: { path: "s/build-draft/SKILL.md" } },
+      ctx,
+    );
+    usage = { input: 12_400, output: 650, cost: 0.041 };
+    progress.refresh(); // within the same step: no report
+    usage = { input: 14_000, output: 1_200, cost: 0.06 };
+    progress.refresh();
+    expect(reports.at(-1)).toMatchObject({
+      agents: 1,
+      agents_usage: { input: 14_000, output: 1_200, cost: 0.06 },
+    });
+    expect(
+      reports.filter((step) => step.agents_usage?.input === 12_400),
+    ).toEqual([]);
+  });
+
   it("reports a declared phase and the helper read since its step", () => {
     const declared: RecipeSkills = {
       names: ["build-draft", "deploy-runtime", "deploy-test", "eval-run"],

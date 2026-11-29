@@ -10,6 +10,12 @@ import {
 } from "./recipe-session-entry.js";
 import { loadMemoryIndex } from "./memory.js";
 import { registerMemoryContext } from "./memory-context.js";
+import { DEFAULT_SUBAGENT_CONCURRENCY } from "./run-controller.js";
+import {
+  createAgentBatches,
+  type AgentBatches,
+} from "./batch/agent-batches.js";
+import { runBatch } from "./batch/index.js";
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, resolve } from "node:path";
@@ -20,7 +26,7 @@ import {
   type ExtensionFactory,
   type ThemeColor,
 } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
+import { Text, truncateToWidth } from "@earendil-works/pi-tui";
 import {
   createRecipeChildAgentRunner,
   promptResultText,
@@ -43,20 +49,39 @@ import {
 } from "./child/agent-store.js";
 import {
   ChildCompletionQueue,
+  costText,
   envelopeFromRun,
   renderCompletionNotice,
+  tokenText,
   usageText,
   type ChildCompletionEnvelope,
+  type UsagePricing,
 } from "./child/agent-completions.js";
+import {
+  AGENT_RUN_MESSAGE_TYPE,
+  AgentInbox,
+  AgentMessageBus,
+  renderAgentMessage,
+  renderAgentMessages,
+  ROOT_AGENT,
+  type AgentRunMessage,
+  type AgentStatusNote,
+} from "./child/messages.js";
 import {
   AGENT_RUN_EVENT_ENTRY_TYPE,
   type AgentRunEvent,
   type AgentRunEventObserver,
-  compactTokens,
   notifyAgentRunEvent,
   persistsAgentRunEvent,
+  agentLine,
   runProgress,
+  toolActivity,
 } from "./agents.js";
+import {
+  applyStreamingEvent,
+  liveUsage,
+  type StreamingState,
+} from "./child/streaming-usage.js";
 import {
   clearMcpSession,
   clearSessionMcpCli,
@@ -162,6 +187,8 @@ export interface RecipesExtensionOptions {
   onAgentRunEvent?: AgentRunEventObserver;
   /** The clock behind the date in the prompt and the `today` tool. Default: the host's. */
   clock?: RecipeClockOptions;
+  /** Subagent runs at once; later starts queue until a run ends. Default 4. */
+  subagentConcurrency?: number;
 }
 
 interface AgentCallParams {
@@ -219,9 +246,21 @@ function managedFetchMissingWarning(
 }
 
 interface ChildRun extends ChildRunSnapshot {
+  /** Each streaming message's usage so far, by the run that streams it: this one or one it started. */
+  streaming: Map<string, StreamingState>;
   runner: RecipeChildAgentRunner;
   promise: Promise<ChildRun>;
   notifyUpdate(): void;
+  /** Take the run off the session's message bus. */
+  unregisterMessages(): void;
+  /** Its latest `send_message` status note. */
+  statusNote?: AgentStatusNote;
+  /** Waiting for a slot under the session's subagent limit. */
+  queued?: boolean;
+  /** Its messages, held until its session starts. */
+  inbox: AgentInbox;
+  /** A batch's row, whose completion is reported in the batch's results instead. */
+  batchRow?: boolean;
 }
 
 interface RecipeLaunchState {
@@ -499,6 +538,48 @@ function snapshotOf(run: ChildRunSnapshot): ChildRunSnapshot {
     error: run.error,
     toolCalls: run.toolCalls.map((call) => ({ ...call })),
     ...(run.usage ? { usage: { ...run.usage } } : {}),
+    ...(run.pricing ? { pricing: { ...run.pricing } } : {}),
+  };
+}
+
+/** Folds how one assistant message's model is paid for into its run's pricing. */
+function notePricing(
+  run: ChildRunSnapshot,
+  event: unknown,
+  registry: ExtensionContext["modelRegistry"],
+): void {
+  const record = asRecord(event);
+  if (record?.type !== "message_start" && record?.type !== "message_end")
+    return;
+  const message = asRecord(record.message);
+  if (
+    message?.role !== "assistant" ||
+    typeof message.provider !== "string" ||
+    typeof message.model !== "string"
+  )
+    return;
+  const model = registry.find(message.provider, message.model);
+  const price = model?.cost;
+  const pricing: UsagePricing = {
+    subscription: model !== undefined && registry.isUsingOAuth(model),
+    priced:
+      price !== undefined &&
+      [price.input, price.output, price.cacheRead, price.cacheWrite].some(
+        (rate) => typeof rate === "number" && rate > 0,
+      ),
+  };
+  run.pricing = mergePricing(run.pricing, pricing);
+}
+
+/** Several runs' pricing: a subscription only if every one is, priced if any one is. */
+function mergePricing(
+  a: UsagePricing | undefined,
+  b: UsagePricing | undefined,
+): UsagePricing | undefined {
+  if (!a || !b) return a ?? b;
+  return {
+    subscription: a.subscription && b.subscription,
+    priced: a.priced || b.priced,
   };
 }
 
@@ -528,19 +609,37 @@ function addMessageUsage(run: ChildRunSnapshot, event: unknown): boolean {
   return true;
 }
 
+/** Applies a streaming event to the state of the run that streams it. */
+function streamFor(run: ChildRun, streamId: string, event: unknown): boolean {
+  let state = run.streaming.get(streamId);
+  if (!state) {
+    state = {};
+    run.streaming.set(streamId, state);
+  }
+  return applyStreamingEvent(state, event);
+}
+
 function controllerSummary(
-  run: ChildRunSnapshot,
+  run: ChildRunSnapshot &
+    Partial<Pick<ChildRun, "streaming">> & {
+      statusNote?: AgentStatusNote;
+      queued?: boolean;
+    },
   status: AgentRunSummary["status"] = run.status,
 ): AgentRunSummary {
+  const streaming = run.streaming;
   const startedAt = Date.parse(run.startedAt);
   const completedAt = run.completedAt ? Date.parse(run.completedAt) : undefined;
-  const currentTool = [...run.toolCalls]
+  const running = [...run.toolCalls]
     .reverse()
-    .find((call) => call.status === "running")?.name;
+    .find((call) => call.status === "running");
+  const currentActivity = running && toolActivity(running.name, running.args);
+  const usage = liveUsage(run.usage, streaming?.values() ?? []);
   return {
     agent_run_id: run.id,
     invocation_name: run.agent,
     agent_name: run.agent,
+    ...(run.queued ? { queued: true } : {}),
     label: run.label ?? run.agent,
     prompt: run.prompt,
     status,
@@ -554,7 +653,11 @@ function controllerSummary(
         : Number.isFinite(startedAt)
           ? startedAt
           : Date.now(),
-    ...(currentTool ? { current_tool: currentTool } : {}),
+    ...(running
+      ? { current_tool: running.name, current_activity: currentActivity }
+      : {}),
+    ...(run.statusNote ? { status_text: run.statusNote.text } : {}),
+    ...(run.statusNote?.usage ? { reported_usage: run.statusNote.usage } : {}),
     nested_tools: run.toolCalls.map((call) => ({
       toolName: call.name,
       verb: call.name,
@@ -564,14 +667,15 @@ function controllerSummary(
     output_preview: run.output,
     output: run.output,
     error: run.error,
-    ...(run.usage
+    ...(usage
       ? {
           usage: {
-            input_tokens: run.usage.input,
-            output_tokens: run.usage.output,
-            cache_read_tokens: run.usage.cacheRead,
-            cache_write_tokens: run.usage.cacheWrite,
-            cost_usd: run.usage.cost,
+            input_tokens: usage.input,
+            output_tokens: usage.output,
+            cache_read_tokens: usage.cacheRead,
+            cache_write_tokens: usage.cacheWrite,
+            cost_usd: usage.cost,
+            ...(run.pricing ? { pricing: run.pricing } : {}),
           },
         }
       : {}),
@@ -690,8 +794,69 @@ export function createRecipesExtension(
   let lastLaunchErrorKey: string | null = null;
   let childRunIndex = 0;
   const childRuns = new Map<string, ChildRun>();
+  // Labels a batch is about to start a row under: the run started under one is the batch's.
+  const quietLabels = new Set<string>();
+  let agentBatches: AgentBatches | undefined;
+  const subagentConcurrency = Math.max(
+    1,
+    opts.subagentConcurrency ?? DEFAULT_SUBAGENT_CONCURRENCY,
+  );
+  let activeChildren = 0;
+  const waitingChildren: Array<{
+    run: ChildRun;
+    resolve(held: boolean): void;
+  }> = [];
+  /** A slot for `run`, at once or once a running run ends; false when it left the queue without one. */
+  const takeChildSlot = (run: ChildRun): Promise<boolean> => {
+    if (activeChildren < subagentConcurrency) {
+      activeChildren += 1;
+      return Promise.resolve(true);
+    }
+    run.queued = true;
+    return new Promise((resolve) => waitingChildren.push({ run, resolve }));
+  };
+  const freeChildSlot = () => {
+    const next = waitingChildren.shift();
+    if (!next) {
+      activeChildren -= 1;
+      return;
+    }
+    next.run.queued = false;
+    next.resolve(true);
+  };
+  const leaveChildQueue = (run: ChildRun) => {
+    const index = waitingChildren.findIndex((waiting) => waiting.run === run);
+    if (index < 0) return;
+    const [waiting] = waitingChildren.splice(index, 1);
+    run.queued = false;
+    waiting!.resolve(false);
+  };
+  // The session's agents by name, for `send_message`. Root takes a message in
+  // its current wait, or as a steer or follow-up, starting a turn when idle.
+  const messages = new AgentMessageBus();
+  const rootInbox = new AgentInbox(
+    async (message) => {
+      extensionApi?.sendMessage(
+        {
+          customType: AGENT_RUN_MESSAGE_TYPE,
+          content: renderAgentMessage(message),
+          display: true,
+          details: message,
+        },
+        // An idle root only stores a message without triggerTurn; streaming, it
+        // takes the message as `deliver` says.
+        { triggerTurn: true, deliverAs: message.deliver },
+      );
+    },
+    () => !(sessionCtx?.isIdle?.() ?? true),
+  );
+  messages.register({
+    id: ROOT_AGENT,
+    name: ROOT_AGENT,
+    inbox: rootInbox,
+    accepting: () => true,
+  });
   // Usage of runs already closed: closing a run removes it from childRuns, not its cost.
-  const closedUsage = { output: 0, cost: 0 };
   let releaseApiBindings: (() => void) | undefined;
   // Runs restored from a previous Pi process via rehydrateChildRuns(). They
   // have no live runner: readable (status/wait) but not controllable.
@@ -708,7 +873,9 @@ export function createRecipesExtension(
   // Re-reports the step when the running count moves; set once the footer is registered.
   let refreshAgentStep: (() => void) | undefined;
   const runningAgents = () =>
-    [...childRuns.values()].filter((run) => run.status === "running").length;
+    [...childRuns.values()].filter(
+      (run) => run.status === "running" && !run.queued,
+    ).length;
   const renderAgentsWidget = () => {
     refreshAgentStep?.();
     const ctx = localAgentContext;
@@ -724,36 +891,39 @@ export function createRecipesExtension(
       AGENTS_WIDGET_KEY,
       running.length === 0
         ? undefined
-        : running.map((run) => {
-            const summary = controllerSummary(run);
-            const label =
-              summary.label && summary.label !== summary.agent_name
-                ? ` (${summary.label})`
-                : "";
-            return `▸ ${summary.agent_name}${label} · ${runProgress(summary)}`;
+        : () => ({
+            render: (width: number) =>
+              running.map((run) =>
+                truncateToWidth(agentLine(controllerSummary(run)), width),
+              ),
+            invalidate: () => {},
           }),
       { placement: "belowEditor" },
     );
   };
-  /** `4 agents · ↓ 4.1k · $0.45`: how many run now, and every run's usage this session. */
+  /** `2 agents · ↓ 4.1k · $0.450 (sub)`: the runs in progress and their usage so far; nothing once none runs. */
   const agentsSummary = (): string | undefined => {
-    const runs = [...childRuns.values()];
-    const running = runningAgents();
-    const output = runs.reduce(
-      (sum, run) => sum + (run.usage?.output ?? 0),
-      closedUsage.output,
+    const runs = [...childRuns.values()].filter(
+      (run) => run.status === "running",
     );
-    const cost = runs.reduce(
-      (sum, run) => sum + (run.usage?.cost ?? 0),
-      closedUsage.cost,
+    if (runs.length === 0) return undefined;
+    const usages = runs.map((run) =>
+      liveUsage(run.usage, run.streaming.values()),
     );
-    const parts = [
-      ...(running > 0 ? [`${running} agent${running === 1 ? "" : "s"}`] : []),
+    const input = usages.reduce((sum, usage) => sum + (usage?.input ?? 0), 0);
+    const output = usages.reduce((sum, usage) => sum + (usage?.output ?? 0), 0);
+    const cost = usages.reduce((sum, usage) => sum + (usage?.cost ?? 0), 0);
+    const pricing = runs.reduce<UsagePricing | undefined>(
+      (merged, run) => mergePricing(merged, run.pricing),
+      undefined,
+    );
+    const costPart = costText(cost, pricing);
+    return [
+      `${runs.length} agent${runs.length === 1 ? "" : "s"}`,
       ...(output > 0
-        ? [`↓ ${compactTokens(output)}`, `$${cost.toFixed(2)}`]
+        ? [tokenText(input, output), ...(costPart ? [costPart] : [])]
         : []),
-    ];
-    return parts.length > 0 ? parts.join(" · ") : undefined;
+    ].join(" · ");
   };
   const watchAgents = () => {
     if (agentsWidgetTimer) return;
@@ -863,7 +1033,13 @@ export function createRecipesExtension(
       const run = childRuns.get(id);
       if (!run) throw new Error(`Unknown agent run: ${id}`);
       if (run.status === "running") {
-        await run.runner.steer(message);
+        // Its inbox keeps this behind older messages; a queued run gets it with its first prompt.
+        await run.inbox.deliver({
+          from: ROOT_AGENT,
+          fromId: ROOT_AGENT,
+          text: message,
+          deliver: "steer",
+        });
         return controllerSummary(run);
       }
       run.status = "running";
@@ -887,9 +1063,11 @@ export function createRecipesExtension(
       const run = childRuns.get(id);
       if (!run) throw new Error(`Unknown agent run: ${id}`);
       if (run.status === "running") {
+        const queued = run.queued;
         run.status = "interrupted";
         run.completedAt = run.completedAt ?? new Date().toISOString();
-        await run.runner.cancel();
+        if (queued) leaveChildQueue(run);
+        else await run.runner.cancel();
         if (state) void persistRun(state.cwd, run);
       }
       return controllerSummary(run);
@@ -903,13 +1081,14 @@ export function createRecipesExtension(
       const run = childRuns.get(id);
       if (!run) throw new Error(`Unknown agent run: ${id}`);
       if (run.status === "running") {
+        const queued = run.queued;
         run.status = "interrupted";
-        await run.runner.cancel();
+        if (queued) leaveChildQueue(run);
+        else await run.runner.cancel();
         await run.promise;
       }
       await run.runner.shutdown();
-      closedUsage.output += run.usage?.output ?? 0;
-      closedUsage.cost += run.usage?.cost ?? 0;
+      run.unregisterMessages();
       childRuns.delete(id);
       return controllerSummary(run, "closed");
     },
@@ -919,9 +1098,12 @@ export function createRecipesExtension(
   };
 
   async function closeAllChildRuns(): Promise<void> {
+    // Batches stop starting rows first, or a row closed here would make room for the next.
+    const stopping = agentBatches?.stopAll();
     await Promise.all(
       [...childRuns.keys()].map((id) => localRunController.close(id)),
     );
+    await stopping;
   }
 
   async function closeRootMcpRuntime(): Promise<void> {
@@ -1690,7 +1872,18 @@ export function createRecipesExtension(
     ctx: ExtensionContext,
     onUpdate?: (summary: AgentRunSummary) => void | Promise<void>,
   ): Promise<ChildRun> {
+    if (label !== undefined && messages.hasName(label)) {
+      throw new Error(
+        `An agent named "${label}" is already running in this session; pick another label.`,
+      );
+    }
     const id = nextChildRunId();
+    const inbox = new AgentInbox(async (message) => {
+      const text = renderAgentMessage(message);
+      if (message.deliver === "followUp") await run!.runner.followUp(text);
+      else await run!.runner.steer(text);
+    });
+    inbox.holdUntilStarted();
     // `notifyUpdate` reads it and can run before the run record exists.
     // eslint-disable-next-line prefer-const
     let run: ChildRun | undefined;
@@ -1720,6 +1913,7 @@ export function createRecipesExtension(
       }
     };
     const runner = createChildAgentRunner({
+      messages: { bus: messages, id, inbox },
       recipe: launchState.resolvedRecipe,
       workspaceDir: launchState.cwd,
       env,
@@ -1728,12 +1922,18 @@ export function createRecipesExtension(
       agentRunId: id,
       // Runs the child starts in turn arrive already attributed to it, and their usage counts as its own.
       onAgentRunEvent(envelope) {
-        if (run && addMessageUsage(run, envelope.event)) notifyUpdate();
+        if (run) {
+          notePricing(run, envelope.event, ctx.modelRegistry);
+          const started = streamFor(run, envelope.agent_run_id, envelope.event);
+          if (addMessageUsage(run, envelope.event) || started) notifyUpdate();
+        }
         recordRunEvent(envelope);
       },
       onEvent(event) {
         if (!run) return;
-        if (addMessageUsage(run, event)) notifyUpdate();
+        notePricing(run, event, ctx.modelRegistry);
+        const started = streamFor(run, run.id, event);
+        if (addMessageUsage(run, event) || started) notifyUpdate();
         recordRunEvent({
           type: "agent_run_event",
           agent_run_id: run.id,
@@ -1767,9 +1967,28 @@ export function createRecipesExtension(
       status: "running",
       startedAt: new Date().toISOString(),
       toolCalls: [],
+      streaming: new Map(),
       runner,
       promise: Promise.resolve(undefined as never),
       notifyUpdate,
+      inbox,
+      // The batch marked this label for the run it is about to start; no later run inherits it.
+      ...(label !== undefined && quietLabels.delete(label)
+        ? { batchRow: true }
+        : {}),
+      unregisterMessages: messages.register({
+        id,
+        ...(label !== undefined ? { name: label } : {}),
+        inbox,
+        accepting: () => run!.status === "running",
+        setStatus(note) {
+          const current = run as ChildRun;
+          // A note without usage keeps the last reported total.
+          const usage = note.usage ?? current.statusNote?.usage;
+          current.statusNote = { text: note.text, ...(usage ? { usage } : {}) };
+          current.notifyUpdate();
+        },
+      }),
     };
     // Registered before the first update, so the widget sees it running and keeps its timer.
     childRuns.set(id, run);
@@ -1785,9 +2004,20 @@ export function createRecipesExtension(
     cwd: string,
   ): Promise<ChildRun> {
     return (async () => {
+      let held = false;
       try {
+        held = await takeChildSlot(run);
+        // Closed or interrupted while it waited for a slot.
+        if (!held || run.status !== "running") return run;
+        run.notifyUpdate();
         await run.runner.start();
-        const result = await run.runner.prompt(prompt);
+        // Messages sent before the session was up come with its first prompt.
+        const early = run.inbox.started();
+        const result = await run.runner.prompt(
+          early.length > 0
+            ? `${prompt}\n\n${renderAgentMessages(early)}`
+            : prompt,
+        );
         const finalOutput = promptResultText(result);
         // The streamed buffer spans every turn the child took (a nested
         // child also takes a turn per batch of its own results), so the
@@ -1800,7 +2030,10 @@ export function createRecipesExtension(
           run.error = err instanceof Error ? err.message : String(err);
         }
       } finally {
+        if (held) freeChildSlot();
         run.completedAt = new Date().toISOString();
+        // A message cut off before its end has no real total to replace its estimate.
+        run.streaming.clear();
         // Queue the parent wake-up BEFORE persisting. The deliverer reads the
         // in-memory queue (not disk), so enqueuing first makes a persisted
         // status.json imply the completion is already queued — closing a race
@@ -1809,7 +2042,8 @@ export function createRecipesExtension(
         // still notifies if the disk write fails. Wait and terminal status
         // reads acknowledge it back out.
         const envelope = envelopeFromRun(run);
-        if (envelope) completions.enqueue(envelope);
+        // A batch row is reported in its batch's results, not on its own.
+        if (envelope && !run.batchRow) completions.enqueue(envelope);
         run.notifyUpdate();
         await persistRun(cwd, run);
       }
@@ -1854,7 +2088,7 @@ export function createRecipesExtension(
         clearTimeout(deliveryRetryTimer);
         deliveryRetryTimer = null;
       }
-      if (!completions.hasPending()) return;
+      if (!completions.hasPending() && !rootInbox.hasHeld()) return;
       // The retry timer can outlive this extension instance across a reload,
       // where pi API calls throw as stale. Never crash the timer callback;
       // the reload rebuilds run state and drops the batch with it.
@@ -1867,6 +2101,8 @@ export function createRecipesExtension(
           deliveryRetryTimer.unref?.();
           return;
         }
+        // Follow-ups held while root was busy, in send order, go the same idle-gated way.
+        rootInbox.flush().catch(() => {});
         const batch = completions.consumeBatch();
         if (batch.length === 0) return;
         pi.sendMessage(
@@ -1888,7 +2124,8 @@ export function createRecipesExtension(
 
     pi.on("agent_end", (_event, ctx) => {
       sessionCtx = ctx;
-      completions.poke();
+      if (rootInbox.hasHeld()) deliverCompletions();
+      else completions.poke();
     });
 
     // Rendered from the session's entries for now; these should become
@@ -1905,6 +2142,19 @@ export function createRecipesExtension(
         state.resolved.modelConfig,
       );
     });
+
+    pi.registerMessageRenderer<AgentRunMessage>(
+      AGENT_RUN_MESSAGE_TYPE,
+      (message, _options, theme) => {
+        const sent = message.details as AgentRunMessage | undefined;
+        if (!sent) return undefined;
+        return new Text(
+          `${theme.fg("accent", `message from ${sent.from}`)} ${theme.fg("muted", sent.fromId)}\n${sent.text}`,
+          0,
+          0,
+        );
+      },
+    );
 
     pi.registerMessageRenderer<AgentCompletionsDetails>(
       AGENT_COMPLETIONS_TYPE,
@@ -2000,11 +2250,22 @@ export function createRecipesExtension(
       },
     });
 
+    agentBatches = createAgentBatches({
+      controller: localRunController,
+      runBatch,
+      cwd: () => state?.cwd ?? process.cwd(),
+      quiet: (label) => {
+        quietLabels.add(label);
+        return () => quietLabels.delete(label);
+      },
+    });
     const agentTool = createAgentTool(
       localRunController,
       visibleAgentDefinitions,
       {
         acknowledgeCompletions: (ids) => completions.acknowledge(ids),
+        inbox: rootInbox,
+        batches: agentBatches,
       },
     );
     agentTool.label = "Agent";

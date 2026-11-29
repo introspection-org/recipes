@@ -198,6 +198,13 @@ an async context manager, which the Node SDK does by default. If your SDK also
 propagates W3C baggage on outgoing HTTP requests, these entries are sent with
 those requests too, so keep them to ids rather than anything sensitive.
 
+## From an agent
+
+An agent can start a batch of subagents itself, with the `agent` tool's
+`batch` action: each row runs as a subagent of its session, and results are
+written in the format below. See
+[Batches of subagents](agent-batch.md).
+
 ## Agents that use subagents
 
 Each prompt is one run of the controller. If the batch's agent starts

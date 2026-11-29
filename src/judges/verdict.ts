@@ -87,6 +87,7 @@ export function completeLlmVerdict(
   } catch (error) {
     throw new Error(
       `judge output is not JSON: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
     );
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {

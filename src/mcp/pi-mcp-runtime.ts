@@ -218,9 +218,9 @@ export class PiMcpRuntime {
     private readonly env: NodeJS.ProcessEnv = process.env,
   ) {
     for (const [id, server] of Object.entries(config.mcpServers)) {
-      if (server.auth === "oauth") {
+      if (server.auth === "oauth" || server.httpFetch === "node-http1") {
         throw new Error(
-          `MCP server '${id}' is bound with an OAuth flow, which the pi-mcp client does not run; set ${MCP_CLIENT_ENV}=mcporter to use mcporter for it`,
+          `MCP server '${id}' is bound with an OAuth flow or HTTP/1 fetch, which the pi-mcp client does not run; set ${MCP_CLIENT_ENV}=mcporter to use mcporter for it`,
         );
       }
       this.servers.set(id, new ServerConnection(id, server, env));

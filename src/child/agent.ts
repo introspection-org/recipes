@@ -5,6 +5,7 @@ import {
   type ModelRegistry,
 } from "@earendil-works/pi-coding-agent";
 import type { AgentRunEventObserver } from "../agents.js";
+import type { AgentInbox, AgentMessageBus } from "./messages.js";
 import {
   createIsolatedChildSession,
   type IsolatedChildSessionHandle,
@@ -27,6 +28,8 @@ export interface CreateRecipeChildAgentRunnerOptions {
   agentRunId?: string;
   /** Observe events from runs this child starts in turn. */
   onAgentRunEvent?: AgentRunEventObserver;
+  /** The session's agents, this run's id and its inbox; see `createIsolatedChildSession`. */
+  messages?: { bus: AgentMessageBus; id: string; inbox: AgentInbox };
   onAssistantMessage?: (text: string, stream: "delta" | "final") => void;
   onToolEvent?: (event: RecipeChildToolEvent) => void;
 }
@@ -35,6 +38,8 @@ export interface RecipeChildAgentRunner {
   start(): Promise<void>;
   prompt(prompt: string): Promise<string>;
   steer(message: string): Promise<void>;
+  /** Queue a message the child takes once it finishes its current work. */
+  followUp(message: string): Promise<void>;
   cancel(): Promise<void>;
   shutdown(): Promise<void>;
 }
@@ -257,6 +262,7 @@ class RecipeChildAgentSessionRunner implements RecipeChildAgentRunner {
       ...(this.opts.onAgentRunEvent
         ? { onAgentRunEvent: this.opts.onAgentRunEvent }
         : {}),
+      ...(this.opts.messages ? { messages: this.opts.messages } : {}),
     });
     this.session = this.handle.session;
   }
@@ -280,6 +286,12 @@ class RecipeChildAgentSessionRunner implements RecipeChildAgentRunner {
     await this.start();
     if (!this.session) throw new Error("Background agent did not start");
     await this.session.steer(message);
+  }
+
+  async followUp(message: string): Promise<void> {
+    await this.start();
+    if (!this.session) throw new Error("Background agent did not start");
+    await this.session.followUp(message);
   }
 
   async cancel(): Promise<void> {

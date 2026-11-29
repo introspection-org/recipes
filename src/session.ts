@@ -38,6 +38,7 @@ import {
   type AgentRunEventObserver,
   type AgentRunSummary,
 } from "./agents.js";
+import type { AgentInbox, AgentMessageBus } from "./child/messages.js";
 import { compactionExtensions } from "./compaction.js";
 import { registerGenAiSpansFile } from "./genai-spans-file.js";
 import {
@@ -308,6 +309,8 @@ export interface CreateAgentSessionOptions {
   /** Host hooks for the shared `agent` tool UI contract. */
   agentToolOptions?: {
     acknowledgeCompletions?(ids: readonly string[]): void;
+    /** This session's messages: one arriving ends a wait in progress. */
+    inbox?: AgentInbox;
   };
   /**
    * The delegated run this session serves, for a host that runs children
@@ -318,7 +321,11 @@ export interface CreateAgentSessionOptions {
    */
   agentRun?: { id: string; depth: number };
   /** Configuration for the default in-process controller. Ignored when injected. */
-  inProcessRunController?: { concurrency?: number };
+  inProcessRunController?: {
+    concurrency?: number;
+    /** The session's agents: runs started here can message and be messaged. */
+    messages?: AgentMessageBus;
+  };
   /**
    * Extra skill roots beyond the recipe's, added deliberately by the host. The
    * session otherwise offers only the Recipe's resolved skills and the
@@ -365,6 +372,12 @@ export interface CreateAgentSessionInternalOptions extends CreateAgentSessionOpt
   sessionFactory?: (
     options: CreateAgentSessionInternalOptions,
   ) => Promise<RecipeSessionHandle>;
+  /**
+   * @internal A subagent's `send_message`, active whatever its agent's `tools`
+   * list says, as `agent` is. A host's `customTools` only implement tools the
+   * Recipe lists.
+   */
+  sendMessageTool?: ToolDefinition;
 }
 
 export interface RecipeSessionOtelOptions extends Omit<
@@ -878,6 +891,23 @@ async function createSessionForAgent(
   const runningAgents = {
     running: () =>
       agentRuns?.list().filter((run) => run.status === "running").length ?? 0,
+    usage: () => {
+      const runs = (agentRuns?.list() ?? []).filter(
+        (run) => run.status === "running" && run.usage,
+      );
+      if (runs.length === 0) return undefined;
+      return {
+        input: runs.reduce(
+          (sum, run) => sum + (run.usage?.input_tokens ?? 0),
+          0,
+        ),
+        output: runs.reduce(
+          (sum, run) => sum + (run.usage?.output_tokens ?? 0),
+          0,
+        ),
+        cost: runs.reduce((sum, run) => sum + (run.usage?.cost_usd ?? 0), 0),
+      };
+    },
     onChange: (listener: () => void) => {
       agentRunsChanged.push(listener);
     },
@@ -1238,7 +1268,8 @@ async function createSessionForAgent(
             ...(opts.settingsManager
               ? { settingsManager: opts.settingsManager }
               : {}),
-            concurrency: opts.inProcessRunController?.concurrency,
+            // Its concurrency, and the session's message bus when it has one.
+            ...opts.inProcessRunController,
             depth: (opts.agentRun?.depth ?? 0) + 1,
             ...(opts.agentRun ? { parentAgentRunId: opts.agentRun.id } : {}),
             ...(opts.sessionFactory
@@ -1315,8 +1346,10 @@ async function createSessionForAgent(
         `Recipe tool name '${occupiedSearchTool.name}' is reserved by the session`,
       );
     }
+    const messaging = opts.sendMessageTool ? [opts.sendMessageTool] : [];
     const selectedToolNames = [
       ...tools,
+      ...messaging.map((tool) => tool.name),
       ...connectorLoadout.toolNames,
       ...mcpToolNames,
       ...toolSearchTools.map((tool) => tool.name),
@@ -1347,6 +1380,7 @@ async function createSessionForAgent(
     const customTools = [
       ...(environmentBash ? [environmentBash] : []),
       ...(opts.customTools ?? []).map((tool) => withExposure(tool, exposure)),
+      ...messaging,
       ...(wantsSubagents
         ? [createAgentTool(agentRuns, recipe.subagents, opts.agentToolOptions)]
         : []),
