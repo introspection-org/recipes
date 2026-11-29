@@ -69,12 +69,9 @@ describe("a batch wait under an aborted signal", () => {
 describe("a batch wait's end", () => {
   it("hands back the follow-ups held for busy root, in send order", async () => {
     const sent: string[] = [];
-    const inbox = new AgentInbox(
-      async (message) => {
-        sent.push(message.text);
-      },
-      () => true,
-    );
+    const inbox = new AgentInbox(async (batch) => {
+      sent.push(...batch.map((message) => message.text));
+    });
     for (const text of ["first", "second"])
       await inbox.deliver({
         from: "a",
@@ -97,7 +94,7 @@ describe("a batch wait's end", () => {
     const text =
       result.content[0]!.type === "text" ? result.content[0]!.text : "";
     expect(text).toMatch(/Messages while you waited[\s\S]*first[\s\S]*second/);
-    expect(inbox.hasHeld()).toBe(false);
+    expect(inbox.needsTurn()).toBe(false);
     expect(sent).toEqual([]);
   });
 });

@@ -80,9 +80,9 @@ describe("in-process queued run messages", () => {
 
   it("delivers concurrent senders' messages in send order", async () => {
     const sent: string[] = [];
-    const inbox = new AgentInbox(async (message) => {
+    const inbox = new AgentInbox(async (batch) => {
       await new Promise((resolve) => setTimeout(resolve, 5));
-      sent.push(message.text);
+      sent.push(...batch.map((message) => message.text));
     });
     const message = (text: string, deliver: "steer" | "followUp") => ({
       from: "x",

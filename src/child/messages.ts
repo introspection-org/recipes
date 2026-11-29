@@ -76,119 +76,296 @@ export function renderAgentMessages(
   return messages.map(renderAgentMessage).join("\n\n");
 }
 
+/** Where an inbox hands messages: the agent's session. */
+export type InboxSend = (
+  messages: readonly AgentRunMessage[],
+  deliver: AgentMessageDelivery,
+) => Promise<void>;
+
+/** What an inbox can see of its session's own queue. */
+export interface InboxSessionQueue {
+  /** Whether the session holds messages it was handed and has not read. */
+  unread(): boolean;
+  /** Empty the session's queue, returning the texts it held unread; absent where it cannot. */
+  takeBack?(): readonly string[];
+}
+
+/** One kind for messages handed together, so Pi keeps them in order: a steer among them makes all steers. */
+function kindOf(messages: readonly AgentRunMessage[]): AgentMessageDelivery {
+  return messages.some((message) => message.deliver === "steer")
+    ? "steer"
+    : "followUp";
+}
+
+/** Where an agent is, as its inbox sees it. */
+export type InboxPhase = "starting" | "idle" | "busy" | "waiting" | "closed";
+
 /**
- * One agent's incoming messages, kept in send order. A message to an agent in
- * a wait ends it with every held message before it. With none waiting, a steer
- * goes to the agent's session now; a follow-up to a busy agent is held until
- * its next wait ends or its turn does, so it cannot land after a message sent
- * later.
+ * One agent's incoming messages: the only way a message reaches its session.
+ * Every operation is a command applied in arrival order, so messages reach the
+ * agent in the order they were sent. Modelled in specs/agents/inbox.qnt.
+ *
+ * - starting: held, and given with the first prompt.
+ * - waiting: held, and the wait ends with them.
+ * - busy: a steer goes to the session now, behind what is held; a follow-up is held.
+ * - idle: held for the turn its owner starts (`onHeld` says one is due).
+ * - closed: refused.
  */
 export class AgentInbox {
+  private phase: InboxPhase;
+  private beforeWait: InboxPhase = "busy";
   private readonly held: AgentRunMessage[] = [];
-  private readonly waiters: Array<(messages: AgentRunMessage[]) => void> = [];
-  private readonly send: (message: AgentRunMessage) => Promise<void>;
-  private readonly busy: () => boolean;
-  private starting = false;
-  // Deliveries run one at a time, so a later sender never overtakes an earlier one mid-send.
-  private delivering: Promise<void> = Promise.resolve();
+  // Handed to the session and perhaps not read yet, to match what `takeBack` returns.
+  private handed: AgentRunMessage[] = [];
+  private stranded = false;
+  // From `turnEnded` until a turn starts: Pi may still stream (agent_end), so nothing goes to it.
+  private ending = false;
+  // Closed by `finish`, which a resumed run reopens; `close` is for good.
+  private finished = false;
+  private queue: Promise<unknown> = Promise.resolve();
+  private wake: (() => void) | undefined;
+  private session: InboxSessionQueue | undefined;
+  private readonly send: InboxSend;
+  private readonly onHeld: (() => void) | undefined;
+  private readonly canStartTurn: (() => boolean) | undefined;
 
   /**
-   * `send` hands one message to the agent's session; `busy` says whether it is
-   * mid-turn, where a follow-up handed over now would land late.
+   * `onHeld`: an idle agent holds a message; its owner should start a turn.
+   * `canStartTurn`: an idle agent the inbox may start a turn for itself, now (root, truly idle).
    */
   constructor(
-    send: (message: AgentRunMessage) => Promise<void>,
-    busy: () => boolean = () => true,
+    send: InboxSend,
+    options: {
+      phase?: "starting" | "idle" | "busy";
+      onHeld?: () => void;
+      canStartTurn?: () => boolean;
+    } = {},
   ) {
     this.send = send;
-    this.busy = busy;
+    this.phase = options.phase ?? "busy";
+    this.onHeld = options.onHeld;
+    this.canStartTurn = options.canStartTurn;
   }
 
-  /** Hold every message until `started`: the agent's session is not there yet to take one. */
-  holdUntilStarted(): void {
-    this.starting = true;
+  /** Where the agent is. */
+  get state(): InboxPhase {
+    return this.phase;
   }
 
-  /** The agent's session is up: the messages held until now, in send order, for its first prompt. */
-  started(): AgentRunMessage[] {
-    this.starting = false;
-    return this.take();
+  /** Let the inbox see the session's queue once the session exists. */
+  attach(session: InboxSessionQueue): void {
+    this.session = session;
   }
 
-  /** Give the oldest wait every held message and this one, else send or hold it, in send order. */
-  deliver(message: AgentRunMessage): Promise<void> {
-    const delivered = this.delivering.then(() => this.deliverNow(message));
-    this.delivering = delivered.catch(() => {});
-    return delivered;
+  private command<T>(apply: () => T | Promise<T>): Promise<T> {
+    const applied = this.queue.then(apply);
+    this.queue = applied.catch(() => {});
+    return applied;
   }
 
-  private async deliverNow(message: AgentRunMessage): Promise<void> {
-    if (this.starting) {
-      this.held.push(message);
-      return;
-    }
-    const waiter = this.waiters.shift();
-    if (waiter) {
-      waiter([...this.take(), message]);
-      return;
-    }
-    if (message.deliver === "followUp" && this.busy()) {
-      this.held.push(message);
-      return;
-    }
-    // Older held follow-ups go first, as this one is delivered, so none lands after it.
-    for (const held of this.take())
-      await this.send({ ...held, deliver: message.deliver });
-    await this.send(message);
-  }
-
-  /**
-   * Put back messages a wait took but did not report, because what it waited on
-   * settled first: they are held again, ahead of anything held since.
-   */
-  restore(messages: readonly AgentRunMessage[]): void {
-    this.held.unshift(...messages);
-  }
-
-  /** Whether messages are held for the end of the agent's turn. */
-  hasHeld(): boolean {
-    return this.held.length > 0;
-  }
-
-  /** The held messages, in send order, removed from the inbox. */
-  take(): AgentRunMessage[] {
+  private take(): AgentRunMessage[] {
     return this.held.splice(0);
   }
 
-  /** Send the held messages to the agent's session, at the end of its turn, in turn with deliveries. */
-  flush(): Promise<void> {
-    const flushed = this.delivering.then(async () => {
-      for (const message of this.take()) await this.send(message);
+  private async hand(
+    messages: readonly AgentRunMessage[],
+    deliver: AgentMessageDelivery,
+  ): Promise<void> {
+    if (messages.length === 0) return;
+    this.handed.push(...messages);
+    await this.send(
+      messages.map((message) => ({ ...message, deliver })),
+      deliver,
+    );
+  }
+
+  /** Accept a message; refused once the agent is closed. */
+  deliver(message: AgentRunMessage): Promise<void> {
+    return this.command(async () => {
+      // A turn that started unseen (the extension loaded mid-turn) is a turn all the same.
+      if (
+        this.phase === "idle" &&
+        !this.ending &&
+        this.canStartTurn &&
+        !this.canStartTurn()
+      )
+        this.phase = "busy";
+      switch (this.phase) {
+        case "closed":
+          throw new Error(
+            `${message.from}'s message was not delivered: the run has closed.`,
+          );
+        case "busy":
+          if (message.deliver === "steer") {
+            await this.hand([...this.take(), message], "steer");
+            return;
+          }
+          this.held.push(message);
+          return;
+        case "waiting":
+          this.held.push(message);
+          this.wake?.();
+          return;
+        case "idle":
+          this.held.push(message);
+          if (this.canStartTurn?.() && !this.stranded) {
+            this.phase = "busy";
+            this.ending = false;
+            const held = this.take();
+            await this.hand(held, kindOf(held));
+            return;
+          }
+          this.onHeld?.();
+          return;
+        case "starting":
+          this.held.push(message);
+      }
     });
-    this.delivering = flushed.catch(() => {});
-    return flushed;
+  }
+
+  /** The session is up and its first turn starts: what is held, for its prompt. */
+  started(): Promise<AgentRunMessage[]> {
+    return this.command(() => {
+      if (this.phase === "starting") this.phase = "busy";
+      return this.take();
+    });
   }
 
   /**
-   * The messages delivered while this is pending, held ones first, or
-   * `undefined` once `signal` aborts. Held follow-ups alone don't end it: the
-   * wait they ride on is the agent's current work. Stop listening by aborting.
+   * A turn starts: what is held opens it. With `hand`, the session already has
+   * its prompt (root's user), and what is held goes to it now instead.
    */
-  next(signal: AbortSignal): Promise<AgentRunMessage[] | undefined> {
-    if (signal.aborted) return Promise.resolve(undefined);
-    return new Promise((resolve) => {
-      const take = (messages: AgentRunMessage[]) => {
-        signal.removeEventListener("abort", stop);
-        resolve(messages);
-      };
-      const stop = () => {
-        const index = this.waiters.indexOf(take);
-        if (index >= 0) this.waiters.splice(index, 1);
-        resolve(undefined);
-      };
-      this.waiters.push(take);
-      signal.addEventListener("abort", stop, { once: true });
+  turnStarted(
+    options: { hand?: AgentMessageDelivery } = {},
+  ): Promise<AgentRunMessage[]> {
+    return this.command(async () => {
+      if (this.phase === "closed" && !this.finished) return [];
+      this.phase = "busy";
+      this.finished = false;
+      this.ending = false;
+      if (!options.hand) return this.take();
+      await this.hand(this.take(), options.hand);
+      return [];
     });
+  }
+
+  /**
+   * The turn is over. What the session was handed and did not read is taken back
+   * ahead of what is held; returns what is held, for the turn the owner starts next.
+   */
+  turnEnded(): Promise<AgentRunMessage[]> {
+    return this.command(() => {
+      if (this.phase === "closed") return [];
+      this.phase = "idle";
+      this.ending = true;
+      const back = this.session?.takeBack?.();
+      if (back) {
+        const unread = this.handed.filter((message) =>
+          back.includes(renderAgentMessage(message)),
+        );
+        this.held.unshift(
+          ...unread.map((message) => ({
+            ...message,
+            deliver: "followUp" as const,
+          })),
+        );
+      } else if (this.session?.unread()) {
+        this.stranded = true;
+      }
+      this.handed = [];
+      const held = [...this.held];
+      if (held.length > 0 || this.stranded) this.onHeld?.();
+      return held;
+    });
+  }
+
+  /**
+   * Root's idle delivery: start a turn for what is held, or, when the session
+   * still holds messages from the turn that ended, with `wake`, so it reads them first.
+   */
+  flush(wake: () => Promise<void>): Promise<void> {
+    return this.command(async () => {
+      if (this.phase !== "idle") return;
+      this.ending = false;
+      const held = this.take();
+      if (held.length === 0 && !this.stranded) return;
+      this.phase = "busy";
+      this.handed = [];
+      if (this.stranded) {
+        this.stranded = false;
+        await wake();
+      }
+      await this.hand(held, kindOf(held));
+    });
+  }
+
+  /**
+   * A wait starts. Resolves when a message arrives, or at once if `signal` has
+   * aborted; it ends only through `waitEnded`.
+   */
+  waitStarted(signal?: AbortSignal): Promise<void> {
+    const arrived = new Promise<void>((resolve) => {
+      if (signal?.aborted) return resolve();
+      signal?.addEventListener("abort", () => resolve(), { once: true });
+      void this.command(() => {
+        if (this.phase === "closed") return resolve();
+        this.beforeWait =
+          this.phase === "waiting" ? this.beforeWait : this.phase;
+        this.phase = "waiting";
+        this.wake = resolve;
+      });
+    });
+    return arrived;
+  }
+
+  /**
+   * The wait is over, however it ended: its result is what is held. When the
+   * session still has an older message to read, they go to it as steers
+   * behind that one instead, and the result is empty.
+   */
+  waitEnded(): Promise<AgentRunMessage[]> {
+    return this.command(async () => {
+      if (this.phase !== "waiting") return [];
+      this.phase = this.beforeWait;
+      this.wake = undefined;
+      if (this.phase === "busy" && this.session?.unread()) {
+        await this.hand(this.take(), "steer");
+        return [];
+      }
+      return this.take();
+    });
+  }
+
+  /**
+   * The agent's loop would finish: what is held, to carry on with, or none, and
+   * the inbox closes, so nothing is accepted that would never be read.
+   */
+  finish(): Promise<AgentRunMessage[]> {
+    return this.command(() => {
+      const held = this.take();
+      if (held.length === 0) {
+        this.phase = "closed";
+        this.finished = true;
+      }
+      return held;
+    });
+  }
+
+  /** The run closed: nothing more is accepted. Returns what it held, never read. */
+  close(): Promise<AgentRunMessage[]> {
+    return this.command(() => {
+      this.phase = "closed";
+      this.finished = false;
+      this.wake?.();
+      this.wake = undefined;
+      this.handed = [];
+      return this.take();
+    });
+  }
+
+  /** Whether messages are held, or the session holds some from a turn that ended. */
+  needsTurn(): boolean {
+    return this.held.length > 0 || this.stranded;
   }
 }
 

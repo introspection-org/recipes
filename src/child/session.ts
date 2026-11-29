@@ -199,6 +199,13 @@ export async function createIsolatedChildSession(
         : { runController: null }),
     });
     let disposed = false;
+    opts.messages?.inbox.attach({
+      unread: () => handle.session.pendingMessageCount > 0,
+      takeBack: () => {
+        const queued = handle.session.clearQueue();
+        return [...queued.steering, ...queued.followUp];
+      },
+    });
     return {
       ...handle,
       async run(prompt: string): Promise<void> {

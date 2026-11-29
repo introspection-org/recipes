@@ -11,19 +11,17 @@ const message = (
 describe("an inbox flush", () => {
   it("is not overtaken by a delivery sent after it", async () => {
     const sent: string[] = [];
-    let busy = true;
-    const inbox = new AgentInbox(
-      async ({ text }) => {
+    const inbox = new AgentInbox(async (batch) => {
+      for (const { text } of batch) {
         await new Promise((resolve) => setTimeout(resolve, 1));
         sent.push(text);
-      },
-      () => busy,
-    );
+      }
+    });
     for (const text of ["first", "second", "third"])
       await inbox.deliver(message(text, "followUp"));
-    busy = false;
+    await inbox.turnEnded();
     await Promise.all([
-      inbox.flush(),
+      inbox.flush(async () => {}),
       inbox.deliver(message("fourth", "steer")),
     ]);
     expect(sent).toEqual(["first", "second", "third", "fourth"]);

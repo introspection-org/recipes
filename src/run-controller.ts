@@ -269,7 +269,7 @@ export function createInProcessRunController(
       // Resolves once the child's own runs have settled and it has had the
       // turn(s) that process their results; interactions auto-resolve.
       // Messages sent before the session was up come with its first prompt.
-      const early = run.inbox?.started() ?? [];
+      const early = (await run.inbox?.started()) ?? [];
       await run.handle.run(
         early.length > 0
           ? `${prompt}\n\n${renderAgentMessages(early)}`
@@ -331,14 +331,18 @@ export function createInProcessRunController(
         onUpdate: input.onUpdate,
         waiters: [],
       };
-      const inbox = new AgentInbox(async (message) => {
-        const text = renderAgentMessage(message);
-        if (message.deliver === "followUp")
-          await run.handle!.session.followUp(text);
-        else await run.handle!.session.steer(text);
-      });
-      // Held until its session is up, then given to it with its first prompt.
-      inbox.holdUntilStarted();
+      // Holds messages until its session is up, then gives them with its first prompt.
+      const inbox = new AgentInbox(
+        async (batch, deliver) => {
+          for (const message of batch) {
+            const text = renderAgentMessage(message);
+            if (deliver === "followUp")
+              await run.handle!.session.followUp(text);
+            else await run.handle!.session.steer(text);
+          }
+        },
+        { phase: "starting" },
+      );
       run.inbox = inbox;
       if (opts.messages) {
         run.unregister = opts.messages.register({
@@ -390,7 +394,10 @@ export function createInProcessRunController(
       if (run.summary.status === "running") {
         // Its inbox keeps this behind older messages, and holds it until the session is up.
         await run.inbox!.deliver({
-          from: opts.parentAgentRunId ?? ROOT_AGENT,
+          from:
+            opts.messages?.nameOf(opts.parentAgentRunId ?? ROOT_AGENT) ??
+            opts.parentAgentRunId ??
+            ROOT_AGENT,
           fromId: opts.parentAgentRunId ?? ROOT_AGENT,
           text: message,
           deliver: "steer",
@@ -423,6 +430,7 @@ export function createInProcessRunController(
 
     async close(id: string): Promise<AgentRunSummary> {
       const run = requireRun(id);
+      await run.inbox?.close();
       if (run.summary.status !== "closed") {
         touch(run, {
           status: "closed",
