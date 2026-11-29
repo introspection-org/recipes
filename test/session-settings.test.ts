@@ -70,7 +70,6 @@ const HOST_OWNED = new Set([
   // Model selection and display in an interactive client.
   "enabledModels",
   "hideThinkingBlock",
-  "showCacheMissNotices",
   // Interactive navigation and branch summaries.
   "externalEditor",
   "doubleEscapeAction",
@@ -86,9 +85,12 @@ const HOST_OWNED = new Set([
   "themes",
   "enableSkillCommands",
   "collapseChangelog",
-  "enableInstallTelemetry",
   "enableAnalytics",
   "warnings.anthropicExtraUsage",
+  "notices.cacheMisses",
+  "notices.cacheWarming",
+  "notices.compactionCosts",
+  "notices.reasoningDrops",
   // Pi's built-in codemode extension; Recipe sessions load no Pi extensions.
   "codemode.mode",
   "codemode.inlineBudget",
