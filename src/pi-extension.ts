@@ -26,6 +26,7 @@ import {
   type ExtensionFactory,
   type ThemeColor,
 } from "@earendil-works/pi-coding-agent";
+import { createRootInbox, createRunnerInbox } from "./child/inboxes.js";
 import { Text, truncateToWidth } from "@earendil-works/pi-tui";
 import {
   createRecipeChildAgentRunner,
@@ -59,10 +60,9 @@ import {
 } from "./child/agent-completions.js";
 import {
   AGENT_RUN_MESSAGE_TYPE,
-  AgentInbox,
   AgentMessageBus,
-  renderAgentMessage,
   renderAgentMessages,
+  type AgentInbox,
   ROOT_AGENT,
   type AgentRunMessage,
   type AgentStatusNote,
@@ -834,22 +834,13 @@ export function createRecipesExtension(
   // The session's agents by name, for `send_message`. Root takes a message in
   // its current wait, or as a steer or follow-up, starting a turn when idle.
   const messages = new AgentMessageBus();
-  const rootInbox = new AgentInbox(
-    async (message) => {
-      extensionApi?.sendMessage(
-        {
-          customType: AGENT_RUN_MESSAGE_TYPE,
-          content: renderAgentMessage(message),
-          display: true,
-          details: message,
-        },
-        // An idle root only stores a message without triggerTurn; streaming, it
-        // takes the message as `deliver` says.
-        { triggerTurn: true, deliverAs: message.deliver },
-      );
-    },
-    () => !(sessionCtx?.isIdle?.() ?? true),
-  );
+  let deliverToRoot: (() => void) | undefined;
+  const root = createRootInbox({
+    api: () => extensionApi ?? undefined,
+    session: () => sessionCtx,
+    onHeld: () => deliverToRoot?.(),
+  });
+  const rootInbox = root.inbox;
   messages.register({
     id: ROOT_AGENT,
     name: ROOT_AGENT,
@@ -1042,14 +1033,15 @@ export function createRecipesExtension(
         });
         return controllerSummary(run);
       }
+      // Claimed, and its new turn published, before anything yields: a second caller's
+      // message goes to its inbox, and a wait waits for that turn.
       run.status = "running";
       run.completedAt = undefined;
       run.error = undefined;
       run.output = undefined;
-      run.promise = executeChildPrompt(
-        run,
-        message,
-        state?.cwd ?? process.cwd(),
+      const resumed = run.inbox.resume();
+      run.promise = resumed.then(() =>
+        executeChildPrompt(run, message, state?.cwd ?? process.cwd()),
       );
       void persistRun(state?.cwd ?? process.cwd(), run);
       return controllerSummary(run);
@@ -1087,6 +1079,7 @@ export function createRecipesExtension(
         else await run.runner.cancel();
         await run.promise;
       }
+      await run.inbox.close();
       await run.runner.shutdown();
       run.unregisterMessages();
       childRuns.delete(id);
@@ -1878,12 +1871,7 @@ export function createRecipesExtension(
       );
     }
     const id = nextChildRunId();
-    const inbox = new AgentInbox(async (message) => {
-      const text = renderAgentMessage(message);
-      if (message.deliver === "followUp") await run!.runner.followUp(text);
-      else await run!.runner.steer(text);
-    });
-    inbox.holdUntilStarted();
+    const inbox = createRunnerInbox(() => run!.runner);
     // `notifyUpdate` reads it and can run before the run record exists.
     // eslint-disable-next-line prefer-const
     let run: ChildRun | undefined;
@@ -2012,7 +2000,11 @@ export function createRecipesExtension(
         run.notifyUpdate();
         await run.runner.start();
         // Messages sent before the session was up come with its first prompt.
-        const early = run.inbox.started();
+        const early = await run.inbox.started();
+        if (run.status !== "running") {
+          await run.inbox.turnEnded(early);
+          return run;
+        }
         const result = await run.runner.prompt(
           early.length > 0
             ? `${prompt}\n\n${renderAgentMessages(early)}`
@@ -2088,7 +2080,7 @@ export function createRecipesExtension(
         clearTimeout(deliveryRetryTimer);
         deliveryRetryTimer = null;
       }
-      if (!completions.hasPending() && !rootInbox.hasHeld()) return;
+      if (!completions.hasPending() && !rootInbox.needsTurn()) return;
       // The retry timer can outlive this extension instance across a reload,
       // where pi API calls throw as stale. Never crash the timer callback;
       // the reload rebuilds run state and drops the batch with it.
@@ -2102,7 +2094,7 @@ export function createRecipesExtension(
           return;
         }
         // Follow-ups held while root was busy, in send order, go the same idle-gated way.
-        rootInbox.flush().catch(() => {});
+        root.flush().catch(() => {});
         const batch = completions.consumeBatch();
         if (batch.length === 0) return;
         pi.sendMessage(
@@ -2121,10 +2113,20 @@ export function createRecipesExtension(
       }
     };
     completions.setDeliverer(deliverCompletions);
+    deliverToRoot = deliverCompletions;
+
+    pi.on("message_end", (event) => {
+      const message = event.message as {
+        customType?: string;
+        details?: unknown;
+      };
+      if (message.customType === AGENT_RUN_MESSAGE_TYPE)
+        rootInbox.read(message.details as AgentRunMessage);
+    });
 
     pi.on("agent_end", (_event, ctx) => {
       sessionCtx = ctx;
-      if (rootInbox.hasHeld()) deliverCompletions();
+      if (rootInbox.needsTurn()) deliverCompletions();
       else completions.poke();
     });
 

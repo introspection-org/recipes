@@ -105,7 +105,7 @@ describe("a message to a child waiting on its runs", () => {
         }
       },
     );
-    expect(prompts[1]).toContain('<agent_message from="root" id="root">');
+    expect(prompts[1]).toContain('<agent_message from="root" id="root" n="1">');
     expect(prompts[1]).toContain("stop at night 2");
   });
 });
@@ -166,5 +166,31 @@ describe("results are pushed into the parent run's loop", () => {
       },
     );
     expect(prompts).toEqual(["plan"]);
+  });
+});
+
+describe("a child interrupted as its turn opens", () => {
+  it("is not prompted, and keeps the message the turn would have opened with", async () => {
+    const host = hostRuns();
+    const inbox = new AgentInbox(async () => {});
+    await inbox.deliver({
+      from: "root",
+      fromId: "root",
+      text: "start with the hard part",
+      deliver: "followUp",
+    });
+    const delegated = createDelegatedRuns(inbox);
+    const prompts: string[] = [];
+    const running = delegated.run(
+      { agentRuns: host.controller },
+      "plan",
+      async (input) => {
+        prompts.push(input);
+      },
+    );
+    await delegated.interrupt({ agentRuns: host.controller });
+    await running;
+    expect(prompts).toEqual([]);
+    expect(inbox.holding()).toBe(1);
   });
 });

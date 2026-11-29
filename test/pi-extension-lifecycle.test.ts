@@ -95,6 +95,8 @@ function hangingRunner() {
     finishRun = resolve;
     failRun = reject;
   });
+  // Cancelled before its prompt, a run's rejection has no reader.
+  void done.catch(() => {});
   const cancel = vi.fn(async () => {
     failRun(new Error("cancelled"));
   });
@@ -170,7 +172,7 @@ describe("background agent run lifecycle", () => {
       );
 
       expect(runner.steer).toHaveBeenCalledWith(
-        '<agent_message from="root" id="root">\nfocus on tests\n</agent_message>',
+        '<agent_message from="root" id="root" n="1">\nfocus on tests\n</agent_message>',
       );
       expect(messaged?.details?.agent?.status).toBe("running");
       runner.finish("done");

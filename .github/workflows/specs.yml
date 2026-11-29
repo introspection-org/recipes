@@ -1,0 +1,86 @@
+name: specs
+
+# The agent runtime's TLA+ specs (specs/agents/README.md), checked by TLC on a pull request that
+# changes them or the runtime they model, and on every push to main. Each job runs one group of
+# specs/agents/cases.tsv and fails on any verdict, state count or depth the inventory does not expect.
+on:
+  pull_request:
+    paths:
+      - "specs/**"
+      - "src/child/**"
+      - "src/agents.ts"
+      - "src/batch/**"
+      - "src/run-controller.ts"
+      - "src/pi-extension.ts"
+      - ".github/workflows/specs.yml"
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      traces:
+        description: Traces for TLC -simulate
+        type: number
+        default: 500000
+      depth:
+        description: Steps per trace for TLC -simulate
+        type: number
+        default: 30
+      check:
+        description: Which groups of specs/agents/cases.tsv to run
+        type: choice
+        options: [all, exhaustive, simulate, controls]
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: specs-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TLA_VERSION: v1.8.0
+  TLA_SHA256: df7cef5d37bcca879817424c001696e07fd094d68a72690449af3045fd972469
+  TRACES: ${{ github.event_name == 'workflow_dispatch' && inputs.traces || 50000 }}
+  DEPTH: ${{ github.event_name == 'workflow_dispatch' && inputs.depth || 30 }}
+  CHECK: ${{ github.event_name == 'workflow_dispatch' && inputs.check || 'all' }}
+
+jobs:
+  tlc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [exhaustive, simulate, controls]
+    steps:
+      - name: Skip unless this group was asked for
+        id: want
+        run: |
+          [[ "$TRACES" =~ ^[0-9]+$ && "$DEPTH" =~ ^[0-9]+$ ]] || { echo "::error::traces and depth are whole numbers"; exit 1; }
+          if [ "$CHECK" = all ] || [ "$CHECK" = "${{ matrix.group }}" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.want.outputs.run
+        uses: actions/checkout@v7
+      - if: steps.want.outputs.run
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - if: steps.want.outputs.run
+        uses: actions/cache@v6
+        id: jar
+        with:
+          path: ~/.tla/tla2tools.jar
+          key: tla2tools-${{ env.TLA_VERSION }}-${{ env.TLA_SHA256 }}
+      - name: Fetch tla2tools.jar
+        if: steps.want.outputs.run && steps.jar.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.tla
+          curl -fsSL -o ~/.tla/tla2tools.jar "https://github.com/tlaplus/tlaplus/releases/download/$TLA_VERSION/tla2tools.jar"
+      - name: TLC gives every ${{ matrix.group }} case its expected verdict
+        if: steps.want.outputs.run
+        env:
+          LOGS: ${{ runner.temp }}/tlc
+        run: |
+          echo "$TLA_SHA256  $HOME/.tla/tla2tools.jar" | sha256sum -c
+          TLA_JAR="$HOME/.tla/tla2tools.jar" specs/agents/check.sh "${{ matrix.group }}"

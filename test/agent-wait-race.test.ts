@@ -63,6 +63,6 @@ describe("a message arriving as a wait settles", () => {
     const result = await waiting;
     const text = (result.content[0] as { text: string }).text;
     expect(text).toContain("arrived as it settled");
-    expect(inbox.hasHeld()).toBe(false);
+    expect(inbox.needsTurn()).toBe(false);
   });
 });

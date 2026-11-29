@@ -92,6 +92,8 @@ function runnerPool() {
       finishRun = resolve;
       failRun = reject;
     });
+    // Cancelled before its prompt, a run's rejection has no reader.
+    void done.catch(() => {});
     runs.push({ finish: finishRun, fail: failRun });
     return {
       async start() {},

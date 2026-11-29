@@ -313,9 +313,9 @@ const WHILE_YOU_WAITED =
 /** A wait's result for messages that ended it before what it waited on. */
 function stillRunning(messages: AgentRunMessage[], line: string): string {
   return [
-    WHILE_YOU_WAITED,
-    renderAgentMessages(messages),
-    "",
+    ...(messages.length > 0
+      ? [WHILE_YOU_WAITED, renderAgentMessages(messages), ""]
+      : ["A message arrived while you waited; it follows this result.", ""]),
     `${line} is still running; wait again to keep waiting.`,
   ].join("\n");
 }
@@ -521,44 +521,49 @@ export function createAgentTool(
 
   /**
    * Wait for `settle`, which ends when its signal aborts, unless a message
-   * arrives first and `onMessage` answers with it. A message that arrives as
-   * the wait settles is held again for the next one.
+   * arrives first and `onMessage` answers with it. Either way the wait ends
+   * with what the inbox held, in send order.
    */
   async function waitOrMessage<T, R>(
     settle: (stop: AbortSignal | undefined) => Promise<T>,
     signal: AbortSignal | undefined,
     onMessage: (messages: AgentRunMessage[]) => R | undefined,
-  ): Promise<{ reply: R } | { value: T }> {
+    // Whether what it waited on settled as a failure: its messages then stay in the inbox.
+    failed: (value: T) => boolean = () => false,
+  ): Promise<{ reply: R } | { value: T; held: AgentRunMessage[] }> {
+    const inbox = opts.inbox;
+    // Without an inbox nothing else ends the wait, so `settle` gets the caller's signal as it is.
+    if (!inbox) return { value: await settle(signal), held: [] };
     const listening = new AbortController();
     const stopListening = () => listening.abort();
     signal?.addEventListener("abort", stopListening, { once: true });
     // A listener added to an aborted signal never fires.
     if (signal?.aborted) listening.abort();
-    const message = opts.inbox?.next(listening.signal);
-    // Without an inbox nothing else ends the wait, so `settle` gets the caller's signal as it is.
-    const settled = settle(opts.inbox ? listening.signal : signal);
-    let reported = false;
+    const wait = inbox.waitStarted(listening.signal);
+    const arrived = wait.arrived.then(() => ({ arrived: true as const }));
+    const settled = settle(listening.signal);
     try {
       const first = await Promise.race([
         settled.then((value) => ({ value })),
-        ...(message ? [message.then((received) => ({ received }))] : []),
+        arrived,
       ]);
-      if (!("received" in first)) return first;
-      const reply = first.received ? onMessage(first.received) : undefined;
-      if (reply === undefined) return { value: await settled };
-      reported = true;
+      if ("value" in first && failed(first.value)) {
+        await wait.end({ keep: true });
+        return { value: first.value, held: [] };
+      }
+      const held = await wait.end();
+      if ("value" in first) return { value: first.value, held };
+      const reply = signal?.aborted ? undefined : onMessage(held);
+      if (reply === undefined) return { value: await settled, held };
       return { reply };
     } finally {
       signal?.removeEventListener("abort", stopListening);
       listening.abort();
-      const late = reported ? undefined : await message;
-      if (late?.length) opts.inbox!.restore(late);
     }
   }
 
   /** The follow-ups held during a wait, in send order, to end its result with. */
-  function heldMessages(): string {
-    const held = opts.inbox?.take() ?? [];
+  function heldMessages(held: readonly AgentRunMessage[]): string {
     return held.length
       ? `\n\n${WHILE_YOU_WAITED}\n${renderAgentMessages(held)}`
       : "";
@@ -577,11 +582,14 @@ export function createAgentTool(
     );
     if ("reply" in end) return end.reply;
     if (end.value)
-      return batchResult(end.value, `${batchLine(end.value)}${heldMessages()}`);
+      return batchResult(
+        end.value,
+        `${batchLine(end.value)}${heldMessages(end.held)}`,
+      );
     const batch = batches.summary(id);
     return batchResult(
       batch,
-      `Stopped waiting: ${batchLine(batch)} keeps running.${heldMessages()}`,
+      `Stopped waiting: ${batchLine(batch)} keeps running.${heldMessages(end.held)}`,
     );
   }
 
@@ -623,6 +631,8 @@ export function createAgentTool(
             ? result(run, stillRunning(messages, runLine(run)))
             : undefined;
         },
+        // The wait fails (it throws below), so what it took stays for the next one.
+        (outcome) => "error" in outcome && (!signal?.aborted || !current()),
       );
     } finally {
       clearInterval(progress);
@@ -639,11 +649,11 @@ export function createAgentTool(
     if (!terminal(run)) {
       return result(
         run,
-        `Stopped waiting: ${runLine(run)} keeps working; its result reaches you when it finishes.${heldMessages()}`,
+        `Stopped waiting: ${runLine(run)} keeps working; its result reaches you when it finishes.${heldMessages(end.held)}`,
       );
     }
     acknowledge(run);
-    return result(run, `${statusBlock(run)}${heldMessages()}`);
+    return result(run, `${statusBlock(run)}${heldMessages(end.held)}`);
   }
 }
 
@@ -714,38 +724,43 @@ export function createDelegatedRuns(inbox?: AgentInbox): DelegatedRuns {
       let settled = false;
       try {
         while (next !== null) {
-          const input: string = next;
+          // What arrived since the last turn opens this one, after what it was given.
+          const opening = (await inbox?.turnStarted()) ?? [];
+          const input = [
+            next,
+            ...(opening.length > 0 ? [renderAgentMessages(opening)] : []),
+          ]
+            .filter((part) => part.length > 0)
+            .join("\n\n");
           next = null;
-          if ((await send(input)) === false || stopped) return;
-          // Follow-ups held while the turn ran come before waiting on its runs.
-          const held = inbox?.take() ?? [];
+          if (stopped) {
+            await inbox?.turnEnded(opening);
+            return;
+          }
+          const sent = await send(input);
+          // Messages it was handed and did not read come back, ahead of what is held.
+          const held = (await inbox?.turnEnded()) ?? [];
+          if (sent === false || stopped) return;
           if (held.length > 0) {
-            next = renderAgentMessages(held);
+            next = "";
             continue;
           }
           let running = own().filter((run) => run.status === "running");
           while (running.length > 0) {
             const listening = new AbortController();
-            const settled = Promise.all(
+            const settledAll = Promise.all(
               running.map((run) =>
                 runs!
                   .wait(run.agent_run_id, listening.signal)
                   .catch(() => undefined),
               ),
             ).then(() => undefined);
-            const message = inbox?.next(listening.signal);
-            const received = await Promise.race([
-              settled,
-              ...(message ? [message] : []),
-            ]);
+            const wait = inbox?.waitStarted(listening.signal);
+            await Promise.race([settledAll, ...(wait ? [wait.arrived] : [])]);
             listening.abort();
-            // A message that arrived as the runs settled was taken by the losing branch.
-            if (!received) {
-              const late = await message;
-              if (late?.length) inbox!.restore(late);
-            }
+            const received = (await wait?.end()) ?? [];
             if (stopped) return;
-            if (received) {
+            if (received.length > 0) {
               next = renderAgentMessages(received);
               break;
             }
@@ -758,14 +773,13 @@ export function createDelegatedRuns(inbox?: AgentInbox): DelegatedRuns {
               !seen.has(completion(run)),
           );
           for (const run of unseen) seen.add(completion(run));
-          const lateHeld = inbox?.take() ?? [];
-          const parts = [
-            ...(unseen.length > 0
-              ? [renderCompletionNotice(unseen.map(completionEnvelope))]
-              : []),
-            ...(lateHeld.length > 0 ? [renderAgentMessages(lateHeld)] : []),
-          ];
-          if (parts.length > 0) next = parts.join("\n\n");
+          if (unseen.length > 0) {
+            next = renderCompletionNotice(unseen.map(completionEnvelope));
+            continue;
+          }
+          // Finishing closes the inbox unless something is held, so nothing is accepted unread.
+          const late = (await inbox?.finish()) ?? [];
+          if (late.length > 0) next = renderAgentMessages(late);
         }
         settled = true;
       } finally {
