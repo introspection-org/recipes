@@ -213,7 +213,7 @@ jobs:
         working-directory: specs/compare/full
         run: |
           gen="$RUNNER_TEMP/generated/full" && mkdir -p "$gen"
-          npx --yes "$QUINT" compile --target tlaplus --main=agents --invariant=safe runtime.qnt > "$gen/raw.tla"
+          npx --yes "$QUINT" compile --target tlaplus --main=runtime --invariant=safe runtime_flat.qnt > "$gen/raw.tla"
           mod=$(grep -oP '^-+ MODULE \K\w+' "$gen/raw.tla" | head -1)
           cp "$gen/raw.tla" "$gen/$mod.tla" && cat "$gen/$mod.tla"
           cp "$RUNNER_TEMP"/generated/lib/*.tla "$gen/"
@@ -326,12 +326,18 @@ jobs:
         run: |
           ../measure.sh quint run full-runtime ok 1200 -- npx --yes "$QUINT" run runtime.qnt --main=agents --invariant=safe \
             --max-steps=30 --max-samples=50000 --seed=1
+      - name: quint verify on runtime.qnt as it is, which Quint 0.35.0 cannot flatten
+        if: ${{ !cancelled() }}
+        working-directory: specs/compare/full
+        env:
+          STEPS: 8
+        run: ../measure.sh quint verify full-runtime-as-is error 600 -- npx --yes "$QUINT" verify runtime.qnt --main=agents --invariant=safe --max-steps=8
       - name: quint verify at 8, 12 and 16 steps
         if: ${{ !cancelled() }}
         working-directory: specs/compare/full
         run: |
           for k in 8 12 16; do
-            STEPS=$k ../measure.sh quint verify "full-runtime-$k" ok 1200 -- npx --yes "$QUINT" verify runtime.qnt --main=agents \
+            STEPS=$k ../measure.sh quint verify "full-runtime-$k" ok 1200 -- npx --yes "$QUINT" verify runtime_flat.qnt --main=runtime \
               --invariant=safe --max-steps=$k || s=1
             tail -1 "$RESULTS" | grep -q '| timeout |' && break
           done

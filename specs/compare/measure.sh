@@ -35,12 +35,13 @@ else
     if grep -q '\[violation\]\|failing\|failed' "$log"; then result=violation
     elif grep -q '\[ok\]\|passing' "$log"; then result=ok
     else result=error; fi
-    trace=$(grep -c '^\[State ' "$log")
+    # Quint prints a trace on success too; only a violation's is a counterexample.
+    [ "$result" = violation ] && trace=$(grep -c '^\[State ' "$log")
     [ "$trace" = 0 ] && trace=""
     if [ "$mode" = run ]; then
       # "(56ms at 178571 traces/second)" gives the traces sampled.
       ms=$(grep_n '\(\K\d+(?=ms at)') rate=$(grep_n 'at \K\d+(?= traces/second)')
-      [ -n "$ms" ] && [ -n "$rate" ] && explored="$((ms * rate / 1000)) traces"
+      [ -n "$ms" ] && [ -n "$rate" ] && explored="~$((ms * rate / 1000)) traces"
     elif [ "$mode" = verify ]; then
       explored="every path to ${STEPS:-?} steps"
     fi
@@ -59,8 +60,8 @@ else
     if grep -qP 'Found [1-9]\d* bug' "$log"; then result=violation
     elif grep -q 'Found 0 bug' "$log"; then result=ok
     else result=error; fi
-    n=$(grep_n 'Explored \K\d+')
-    explored="${n:-?} schedules"
+    n=$(grep_n 'Explored \K\d+(?= schedule)') t=$(grep_n 'Explored \K\d+(?= timeline)')
+    explored="${n:-?} schedules, ${t:-?} timelines"
     json=$(find "${P_OUT:-/nonexistent}" -name '*.json' 2>/dev/null | grep -v schedule | head -1)
     if [ -n "$json" ]; then
       cp "$json" "${P_OUT}/trace.json"
