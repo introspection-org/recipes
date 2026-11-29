@@ -1,17 +1,10 @@
 /** `wait: true` on the `agent` tool's batch action, and a row's own `cwd`. */
 
-import {
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { createRecipesExtension } from "../src/pi-extension.js";
-import { createMockExtensionAPI } from "./helpers/mock-extension.js";
+import { afterEach, describe, expect, it } from "vitest";
+import { agentPiSession } from "./helpers/agent-session.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -19,94 +12,19 @@ afterEach(() => {
     rmSync(roots.pop()!, { recursive: true, force: true });
 });
 
-function writeRecipe(root: string): string {
-  const recipeDir = join(root, "recipe");
-  mkdirSync(join(recipeDir, "defs"), { recursive: true });
-  writeFileSync(
-    join(recipeDir, "package.json"),
-    JSON.stringify({
-      name: "demo",
-      version: "1.0.0",
-      pi: { agents: ["defs/*.yaml"] },
-    }),
-  );
-  writeFileSync(join(recipeDir, "SYSTEM.md"), "Base recipe prompt");
-  const agent = (name: string, subagents: string[]) =>
-    [
-      `name: ${name}`,
-      "model:",
-      "  name: openai/gpt-4.1",
-      "tools: []",
-      "skills: []",
-      `subagents: [${subagents.join(", ")}]`,
-      "",
-    ].join("\n");
-  writeFileSync(
-    join(recipeDir, "defs", "main.yaml"),
-    agent("main", ["explorer"]),
-  );
-  writeFileSync(
-    join(recipeDir, "defs", "explorer.yaml"),
-    agent("explorer", []),
-  );
-  return recipeDir;
-}
-
 /** A Pi session whose rows answer once `release` is called, or after 20 ms when `held` is false. */
 async function piSession(held = false) {
   const root = mkdtempSync(join(tmpdir(), "pi-recipe-batch-wait-"));
   roots.push(root);
-  const recipeDir = writeRecipe(root);
   const projectDir = join(root, "project");
   for (const dir of [projectDir, join(root, "a"), join(root, "b")])
     mkdirSync(dir);
   let release!: () => void;
   const released = new Promise<void>((resolve) => (release = resolve));
-  const workspaces: string[] = [];
-  const createChildAgentRunner = vi.fn((opts: { workspaceDir: string }) => {
-    workspaces.push(opts.workspaceDir);
-    return {
-      async start() {},
-      async prompt() {
-        await (held
-          ? released
-          : new Promise((resolve) => setTimeout(resolve, 20)));
-        return "done";
-      },
-      async steer() {},
-      async followUp() {},
-      async cancel() {},
-      async shutdown() {},
-    };
-  });
-  const pi = createMockExtensionAPI();
-  pi.flagValues.set("recipe", recipeDir);
-  pi.flagValues.set("agent", "main");
-  const ctx = {
-    cwd: projectDir,
-    hasUI: false,
-    ui: { notify: vi.fn(), setWidget: vi.fn() },
-    modelRegistry: { find: vi.fn() },
-  } as any;
-  createRecipesExtension({
-    createChildAgentRunner: createChildAgentRunner as any,
-  })(pi);
-  await pi.emitExtensionEvent(
-    { type: "session_start", reason: "startup" } as any,
-    ctx,
+  const session = await agentPiSession(root, projectDir, () =>
+    held ? released : new Promise((resolve) => setTimeout(resolve, 20)),
   );
-  const agent = (
-    params: Record<string, unknown>,
-    signal?: AbortSignal,
-    onUpdate?: (update: any) => void,
-  ) => pi.tools.get("agent")!.execute("call", params, signal, onUpdate, ctx);
-  return {
-    root,
-    workspaces,
-    createChildAgentRunner,
-    agent,
-    release,
-  };
+  return { root, release, ...session };
 }
 
 const text = (result: any): string => result?.content?.[0]?.text ?? "";

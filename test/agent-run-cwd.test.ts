@@ -11,12 +11,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createRecipesExtension } from "../src/pi-extension.js";
 import { resolveRecipe } from "../src/recipe/resolve.js";
 import { createInProcessRunController } from "../src/run-controller.js";
 import type { RecipeSessionHandle } from "../src/session.js";
 import { cleanEnv, writeFixtureRecipe } from "../src/test-utils.js";
-import { createMockExtensionAPI } from "./helpers/mock-extension.js";
+import { agentPiSession } from "./helpers/agent-session.js";
 
 const roots: string[] = [];
 const cleanups: Array<() => void> = [];
@@ -32,88 +31,16 @@ function tempRoot(): string {
   return root;
 }
 
-function writeRecipe(root: string): string {
-  const recipeDir = join(root, "recipe");
-  mkdirSync(join(recipeDir, "defs"), { recursive: true });
-  writeFileSync(
-    join(recipeDir, "package.json"),
-    JSON.stringify({
-      name: "demo",
-      version: "1.0.0",
-      pi: { agents: ["defs/*.yaml"] },
-    }),
-  );
-  writeFileSync(join(recipeDir, "SYSTEM.md"), "Base recipe prompt");
-  const agent = (name: string, subagents: string[]) =>
-    [
-      `name: ${name}`,
-      "model:",
-      "  name: openai/gpt-4.1",
-      "tools: []",
-      "skills: []",
-      `subagents: [${subagents.join(", ")}]`,
-      "",
-    ].join("\n");
-  writeFileSync(
-    join(recipeDir, "defs", "main.yaml"),
-    agent("main", ["explorer"]),
-  );
-  writeFileSync(
-    join(recipeDir, "defs", "explorer.yaml"),
-    agent("explorer", []),
-  );
-  return recipeDir;
-}
-
 /** A Pi session whose child runners record where each run works. */
 async function piSession() {
   const root = tempRoot();
-  const recipeDir = writeRecipe(root);
   const projectDir = join(root, "project");
   const worktree = join(root, "worktree");
   mkdirSync(projectDir);
   mkdirSync(worktree);
   writeFileSync(join(root, "notes.txt"), "not a folder");
-  const workspaces: string[] = [];
-  const createChildAgentRunner = vi.fn((opts: { workspaceDir: string }) => {
-    workspaces.push(opts.workspaceDir);
-    return {
-      async start() {},
-      async prompt() {
-        return "done";
-      },
-      async steer() {},
-      async followUp() {},
-      async cancel() {},
-      async shutdown() {},
-    };
-  });
-  const pi = createMockExtensionAPI();
-  pi.flagValues.set("recipe", recipeDir);
-  pi.flagValues.set("agent", "main");
-  const ctx = {
-    cwd: projectDir,
-    hasUI: false,
-    ui: { notify: vi.fn(), setWidget: vi.fn() },
-    modelRegistry: { find: vi.fn() },
-  } as any;
-  createRecipesExtension({
-    createChildAgentRunner: createChildAgentRunner as any,
-  })(pi);
-  await pi.emitExtensionEvent(
-    { type: "session_start", reason: "startup" } as any,
-    ctx,
-  );
-  const agent = (params: Record<string, unknown>) =>
-    pi.tools.get("agent")!.execute("call", params, undefined, undefined, ctx);
-  return {
-    root,
-    projectDir,
-    worktree,
-    workspaces,
-    createChildAgentRunner,
-    agent,
-  };
+  const session = await agentPiSession(root, projectDir);
+  return { root, projectDir, worktree, ...session };
 }
 
 const text = (result: any): string => result?.content?.[0]?.text ?? "";
