@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.66.0](https://github.com/introspection-org/recipes/compare/v0.65.0...v0.66.0) (2026-11-29)
+
+
+### Features
+
+* **agents:** a subagent run's cwd, one-call waits and batches, and a compact run line ([#628](https://github.com/introspection-org/recipes/issues/628)) ([6768e2b](https://github.com/introspection-org/recipes/commit/6768e2bcb3b418328eb71170558db220b482795c))
+
+
+### Bug Fixes
+
+* **agents:** keep a subagent's last command on its line between tools, without a leading cd ([#627](https://github.com/introspection-org/recipes/issues/627)) ([18d4188](https://github.com/introspection-org/recipes/commit/18d4188e20bb2fd2e1daa6aef48007385acf08ce))
+
 ## [0.65.0](https://github.com/introspection-org/recipes/compare/v0.64.0...v0.65.0) (2026-11-29)
 
 
