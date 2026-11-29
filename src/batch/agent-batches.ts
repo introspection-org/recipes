@@ -70,8 +70,8 @@ export interface AgentBatches {
   stopAll(): Promise<void>;
 }
 
-export const DEFAULT_PAUSE_AFTER_FAILURES = 3;
-export const DEFAULT_FAST_FAILURE_SECONDS = 60;
+const DEFAULT_PAUSE_AFTER_FAILURES = 3;
+const DEFAULT_FAST_FAILURE_SECONDS = 60;
 const PAUSE_REASON_CHARS = 200;
 
 const BATCH_STOP_MESSAGE =
