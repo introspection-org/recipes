@@ -14,7 +14,7 @@ as an environment Recipes does not change, checked by TLC.
   which the counterexamples below were found against. It is expected to fail where the inventory says.
 
 Each check is a `.cfg` beside its spec, and `cases.tsv` is the inventory of what each must give:
-`pass`, or the one invariant TLC must report violated. `check.sh` runs it and fails on any other
+`pass`, `pass (simulated)` for a sampled row, or the one invariant TLC must report violated. `check.sh` runs it and fails on any other
 verdict, on an error, a timeout or running out of memory, and on a state count or depth that differs
 where the inventory gives one. A `_bug` config reverts a fix and must fail on its named invariant
 (TLC exit 12); its `_fix` twin must pass. A witness must be violated too, showing the behaviour is reachable.

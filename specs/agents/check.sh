@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Run the cases.tsv rows of the given groups (default: all) and fail on any unexpected verdict:
 #   check.sh [exhaustive|simulate|controls ...]
-# A pass needs exit 0 and TLC's completion banner and, for bfs, an empty queue; -simulate prints no
-# banner, so it needs exit 0 and no error. A violation needs
-# exit 12, a trace, and exactly the named invariant. Anything else, a timeout included, fails.
+# A bfs pass needs exit 0, TLC's completion banner and an empty queue. A -simulate run prints no
+# banner: exit 0, its "Finished in" line and no error, violation or deadlock is "pass (simulated)".
+# A violation needs exit 12, a trace, and exactly the named invariant. Anything else fails.
 # Env: TLA_JAR (required), TRACES and DEPTH for -simulate (50000, 30), CASE_TIMEOUT (seconds, 900).
 set -uo pipefail
 
@@ -44,7 +44,7 @@ while IFS=$'\t' read -r group name spec config mode expected distinct depthWant;
   elif [ "$code" = 0 ] && [ "$mode" = bfs ] && grep -q 'No error has been found' "$log" \
     && grep -q ' 0 states left on queue' "$log"; then got=pass
   elif [ "$code" = 0 ] && [ "$mode" = simulate ] && grep -q '^Finished in' "$log" \
-    && ! grep -q '^Error:' "$log"; then got=pass
+    && ! grep -qE '^Error:|is violated|Deadlock' "$log"; then got="pass (simulated)"
   elif [ "$code" = 12 ] && [ "$(wc -l <<<"$violated")" = 1 ] && [ -n "$violated" ] \
     && grep -q 'The behavior up to this point is' "$log"; then got=$violated
   else got="error (exit $code)"
