@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it, onTestFinished } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { PiMcpRuntime } from "../src/mcp/pi-mcp-runtime.js";
 import {
@@ -305,7 +305,9 @@ describe("the pi-mcp runtime behind the mcp command", () => {
             },
           },
         }),
-    ).toThrow(/OAuth flow, which the pi-mcp client does not run/);
+    ).toThrow(
+      /OAuth flow or HTTP\/1 fetch, which the pi-mcp client does not run/,
+    );
   });
 });
 
@@ -335,7 +337,11 @@ describe("choosing the mcp command's client", () => {
   it("is pi-mcp by default, and mcporter when PI_RECIPES_MCP_CLIENT asks", () => {
     expect(usesPiMcpClient({})).toBe(true);
     expect(usesPiMcpClient({ [MCP_CLIENT_ENV]: "pi-mcp" })).toBe(true);
+    const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    onTestFinished(() => warn.mockRestore());
     expect(usesPiMcpClient({ [MCP_CLIENT_ENV]: " mcporter " })).toBe(false);
+    expect(usesPiMcpClient({ [MCP_CLIENT_ENV]: "mcporter" })).toBe(false);
+    expect(warn).toHaveBeenCalledOnce();
   });
 
   it("serves a header-authenticated session on pi-mcp", async () => {
@@ -350,16 +356,5 @@ describe("choosing the mcp command's client", () => {
     );
     expect(runtime).toBeInstanceOf(PiMcpRuntime);
     await runtime.close();
-  });
-
-  it("keeps a session that needs an OAuth flow or HTTP/1 on mcporter", async () => {
-    for (const server of [
-      { auth: "oauth", oauthClientId: "client" },
-      { httpFetch: "node-http1" },
-    ]) {
-      const runtime = await createMcpRuntime(config(server));
-      expect(runtime).not.toBeInstanceOf(PiMcpRuntime);
-      await runtime.close();
-    }
   });
 });

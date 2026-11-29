@@ -308,9 +308,8 @@ The command is headless and cannot add servers, mutate configuration, or start
 browser authentication.
 
 The command's connections run on `@earendil-works/pi-mcp`.
-`PI_RECIPES_MCP_CLIENT=mcporter` keeps them on mcporter's runtime instead, for
-a release or two; so does a session whose config binds a server with an OAuth
-flow, which pi-mcp does not run, or a command run without a session config. The
+mcporter is deprecated and runs only when `PI_RECIPES_MCP_CLIENT=mcporter` asks
+for it, which an OAuth or HTTP/1 server needs. The
 command, its arguments, output and exit codes, and `mcp run` scripts are the
 same on either. It keeps one connection per server for
 the daemon's life, sends a request again only when the server never ran it (a
