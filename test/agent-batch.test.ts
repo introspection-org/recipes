@@ -139,7 +139,12 @@ describe("agent batch", () => {
   it("runs each row as a labelled session run, at most `concurrency` at once, and writes one result per row", async () => {
     const root = mkdtempSync(join(tmpdir(), "pi-recipe-batch-"));
     try {
-      const fleet = runners();
+      // Rows stay running until the status check has seen them; else a fast batch finishes first.
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const fleet = runners(() => gate);
       const { pi, ctx } = await startSession(
         fleet.createChildAgentRunner,
         root,
@@ -163,6 +168,7 @@ describe("agent batch", () => {
       expect(labels.every((label: string) => /^row-\d$/.test(label))).toBe(
         true,
       );
+      release();
       const done = await call(pi, ctx, { action: "wait", id: batch.batch_id });
       expect(done?.details?.batch.outcome.completed).toBe(6);
       expect(fleet.live.max).toBe(2);
