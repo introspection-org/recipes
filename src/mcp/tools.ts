@@ -106,6 +106,7 @@ function compileSchema(schema: Recordish, label: string): ValidateFunction {
       `${label} is not a compilable JSON Schema: ${
         error instanceof Error ? error.message : String(error)
       }`,
+      { cause: error },
     );
   }
 }
