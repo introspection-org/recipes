@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRunProcesses } from "../src/child/run-processes.js";
 import { createIsolatedChildSession } from "../src/child/session.js";
 import { resolveRecipe } from "../src/recipe/resolve.js";
@@ -18,6 +18,10 @@ const alive = (pid: number) => {
     return false;
   }
 };
+
+/** An ended process may stay a zombie, still answering `kill(pid, 0)`, until its new parent reaps it. */
+const gone = (pid: number) =>
+  vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 2000 });
 
 describe.skipIf(process.platform === "win32")(
   "a subagent run's background processes",
@@ -65,7 +69,7 @@ describe.skipIf(process.platform === "win32")(
       try {
         expect(alive(pid)).toBe(true);
         await handle.interrupt();
-        expect(alive(pid)).toBe(false);
+        await gone(pid);
       } finally {
         await handle.dispose();
       }
@@ -75,7 +79,7 @@ describe.skipIf(process.platform === "win32")(
       const { handle, pid } = await child();
       expect(alive(pid)).toBe(true);
       await handle.dispose();
-      expect(alive(pid)).toBe(false);
+      await gone(pid);
     }, 20_000);
   },
 );

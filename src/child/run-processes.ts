@@ -42,7 +42,7 @@ export function createRunProcesses(dir: string): RunProcesses {
 }
 
 function recordedGroups(file: string): number[] {
-  let text = "";
+  let text: string;
   try {
     text = readFileSync(file, "utf8");
   } catch (error) {
@@ -65,7 +65,9 @@ function signal(group: number, sig: NodeJS.Signals | 0): boolean {
     process.kill(-group, sig);
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+    // macOS answers EPERM for a group left with only zombies; neither it nor a reused id is ours to signal.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ESRCH" || code === "EPERM") return false;
     throw error;
   }
 }
