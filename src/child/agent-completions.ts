@@ -18,6 +18,7 @@
  */
 
 import type { ChildRunSnapshot } from "./agent-store.js";
+import type { ReportedUsage } from "./messages.js";
 
 /** Batching window for successful completions. Failures skip it. */
 export const COMPLETION_BATCH_WINDOW_MS = 2_000;
@@ -51,16 +52,11 @@ function compactTokens(count: number): string {
   return `${Math.round(count / 1_000_000)}M`;
 }
 
-/** `↑212 ↓53k R1.2M`, input, output and cache-read tokens as Pi's footer writes them, each left out at 0. */
-export function tokenText(
-  input: number,
-  output: number,
-  cacheRead = 0,
-): string {
+/** `↑212 ↓53k`, input and output tokens as Pi's footer writes them, each left out at 0. */
+function tokenText(input: number, output: number): string {
   return [
     ...(input > 0 ? [`↑${compactTokens(input)}`] : []),
     ...(output > 0 ? [`↓${compactTokens(output)}`] : []),
-    ...(cacheRead > 0 ? [`R${compactTokens(cacheRead)}`] : []),
   ].join(" ");
 }
 
@@ -73,28 +69,101 @@ export interface UsagePricing {
 }
 
 /** `$0.004 (sub)`, to three places as Pi's footer shows cost; none for a run whose models have no price. */
-export function costText(
-  cost: number,
-  pricing?: UsagePricing,
-): string | undefined {
+function costText(cost: number, pricing?: UsagePricing): string | undefined {
   if (pricing?.priced === false) return undefined;
   return `$${cost.toFixed(3)}${pricing?.subscription ? " (sub)" : ""}`;
 }
 
-/** `↑212 ↓53k · $0.600 (sub)`: a run's tokens and cost, as Pi's footer writes them. */
-export function usageText(usage: {
+/** A run's tokens and cost, and how its models are paid for. */
+export interface RunUsage {
   input_tokens?: number;
   output_tokens: number;
   cost_usd: number;
   pricing?: UsagePricing;
-}): string {
-  const tokens = tokenText(usage.input_tokens ?? 0, usage.output_tokens);
-  const cost = costText(usage.cost_usd, usage.pricing);
-  return cost ? `${tokens} · ${cost}` : tokens;
 }
 
+/** A run's usage as its snapshot counts it, in the shape its lines take. */
+export function runUsage(
+  usage: { input: number; output: number; cost: number } | undefined,
+  pricing?: UsagePricing,
+): RunUsage | undefined {
+  if (!usage) return undefined;
+  return {
+    input_tokens: usage.input,
+    output_tokens: usage.output,
+    cost_usd: usage.cost,
+    ...(pricing ? { pricing } : {}),
+  };
+}
+
+/**
+ * A run's own usage plus what it reported for work it ran elsewhere, as one
+ * figure. A reported cost is not on the run's subscription, so it drops `(sub)`.
+ */
+export function combinedUsage(
+  own: RunUsage | undefined,
+  reported: ReportedUsage | undefined,
+): RunUsage | undefined {
+  if (
+    !reported ||
+    reported.input_tokens + reported.output_tokens + reported.cost_usd === 0
+  )
+    return own;
+  const pricing =
+    reported.cost_usd > 0
+      ? { subscription: false, priced: true }
+      : own?.pricing;
+  return {
+    input_tokens: (own?.input_tokens ?? 0) + reported.input_tokens,
+    output_tokens: (own?.output_tokens ?? 0) + reported.output_tokens,
+    cost_usd: (own?.cost_usd ?? 0) + reported.cost_usd,
+    ...(pricing ? { pricing } : {}),
+  };
+}
+
+/** Several runs' pricing: a subscription only if every one is, priced if any one is. */
+export function mergePricing(
+  a: UsagePricing | undefined,
+  b: UsagePricing | undefined,
+): UsagePricing | undefined {
+  if (!a || !b) return a ?? b;
+  return {
+    subscription: a.subscription && b.subscription,
+    priced: a.priced || b.priced,
+  };
+}
+
+/** Several runs' usage as one. */
+export function sumUsage(usages: readonly (RunUsage | undefined)[]): RunUsage {
+  const total: RunUsage = { input_tokens: 0, output_tokens: 0, cost_usd: 0 };
+  for (const usage of usages) {
+    if (!usage) continue;
+    total.input_tokens! += usage.input_tokens ?? 0;
+    total.output_tokens += usage.output_tokens;
+    total.cost_usd += usage.cost_usd;
+    const pricing = mergePricing(total.pricing, usage.pricing);
+    if (pricing) total.pricing = pricing;
+  }
+  return total;
+}
+
+/** `["↑212 ↓53k", "$0.600 (sub)"]`: a run's tokens and cost, each left out when there is none. */
+export function usageParts(usage: RunUsage | undefined): string[] {
+  if (!usage) return [];
+  const tokens = tokenText(usage.input_tokens ?? 0, usage.output_tokens);
+  const cost = costText(usage.cost_usd, usage.pricing);
+  return [...(tokens ? [tokens] : []), ...(cost ? [cost] : [])];
+}
+
+/** `↑212 ↓53k · $0.600 (sub)`: a run's tokens and cost, as Pi's footer writes them. */
+export function usageText(usage: RunUsage): string {
+  return usageParts(usage).join(" · ");
+}
+
+/** `reported`: what the run reported for work it ran elsewhere, counted in its usage. */
 export function envelopeFromRun(
   run: ChildRunSnapshot,
+  reported?: ReportedUsage,
 ): ChildCompletionEnvelope | null {
   if (run.status !== "completed" && run.status !== "failed") return null;
   const started = Date.parse(run.startedAt);
@@ -105,6 +174,7 @@ export function envelopeFromRun(
     completed >= started
       ? completed - started
       : undefined;
+  const usage = combinedUsage(runUsage(run.usage, run.pricing), reported);
   return {
     id: run.id,
     agent: run.agent,
@@ -113,16 +183,7 @@ export function envelopeFromRun(
     output_preview: run.output?.slice(0, OUTPUT_PREVIEW_CHARS),
     error: run.error,
     duration_ms: duration,
-    ...(run.usage
-      ? {
-          usage: {
-            input_tokens: run.usage.input,
-            output_tokens: run.usage.output,
-            cost_usd: run.usage.cost,
-            ...(run.pricing ? { pricing: run.pricing } : {}),
-          },
-        }
-      : {}),
+    ...(usage ? { usage } : {}),
   };
 }
 

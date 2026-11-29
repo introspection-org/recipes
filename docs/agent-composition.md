@@ -207,11 +207,23 @@ delegation depth bound described below.
 its parent as an `<agent_run_completions>` notice, so the parent carries on or
 ends its turn. For a short check whose answer it needs now, `start` with
 `wait: true` returns the result in the same call, and `wait` blocks on a
-run by id; an abort stops the wait, not the run.
+run by id; an abort stops the wait, not the run. While it waits the call shows
+only its header, and the run's progress stays in the agents widget. When it
+ends, the call shows one line, `completed · 08:40 · ↑9.2k ↓745 · $0.012`, and
+the run's output in its expanded view; the tool's result still carries the
+output for the agent.
+
+A run works in its parent's working directory unless `start` names a `cwd`,
+absolute or relative to the parent's, such as a separate git worktree. Its
+tools, memory index and artifact paths then resolve from that folder, and the
+run's line names it (`run <id> (explorer: <label>) in <cwd>`), relative to the
+parent's folder when inside it, else with `~` for the home folder.
+It must be an existing directory, symlinks followed, or nothing starts. A
+`cwd` reaches no further than the parent's own tools already do.
 
 Skill and subagent selection controls prompt exposure and active capability,
-not filesystem isolation. All agents run in the same Recipe package and current
-workspace. Use sandboxing and external authorization for security boundaries.
+not filesystem isolation. All agents run in the same Recipe package. Use
+sandboxing and external authorization for security boundaries.
 
 A session runs at most 4 subagent runs at once; later starts are recorded and wait, shown as `queued`, until a run ends. The Pi extension takes another limit as `subagentConcurrency`, and an embedded host as `inProcessRunController.concurrency`. A queued run can be waited on, read or closed; closing it takes it out of the queue, and a message to it answers that it has not started yet.
 
@@ -225,11 +237,12 @@ session something before it finishes, as Claude Code's teammates use
 its id; `deliver` is `steer` (the default), for something the recipient should
 act on soon, `followUp`, for a milestone that can wait until it finishes its
 current work, or `status`, a one-line progress note shown on the sender's own
-line in the agents widget, in place of its current command, that reaches no
+line in the agents widget, in place of its current command until another
+command starts, that reaches no
 agent and ignores `to`. A status may carry `usage` (`input`, `output`, `cost`),
-the running total of work the sender ran elsewhere, such as cloud trials; the
-widget shows it as `reported ↑… ↓… $…` beside the run's own usage, and each
-status replaces the last total. `usage` with another `deliver` is an error.
+the running total of work the sender ran elsewhere, such as cloud trials,
+which every line that shows the run's usage counts into it (dropping `(sub)`
+once it has a cost); each status replaces the last total. `usage` with another `deliver` is an error.
 Labels are unique within a session while their run is open, so `start` refuses
 a label already in use, and each subagent's system prompt names it: "Your
 name is <label> (run <id>)". A message reaches a recipient that is waiting at once: an `agent` wait in progress returns it, whichever run it

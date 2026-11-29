@@ -2,9 +2,15 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
-import type { AgentRunController } from "../agents.js";
+import type { AgentRunController, AgentRunSummary } from "../agents.js";
+import { combinedUsage } from "../child/agent-completions.js";
+import { resolveRunCwd } from "../agent-tool/run-cwd.js";
 import type { BatchOutcome, RunBatchOptions } from "./index.js";
-import { parseInputLines, validateInputLines } from "./lines.js";
+import {
+  parseInputLine,
+  parseInputLines,
+  validateInputLines,
+} from "./lines.js";
 
 /** What the `agent` tool's `batch` action asks for. */
 interface AgentBatchRequest {
@@ -13,6 +19,8 @@ interface AgentBatchRequest {
   input: string | unknown[];
   concurrency?: number;
   directory?: string;
+  /** The folder every row's run works in, relative to the session's working directory. */
+  cwd?: string;
 }
 
 /** A batch as the `agent` tool reports it. */
@@ -22,6 +30,10 @@ export interface AgentBatchSummary {
   rows: number;
   running: number;
   queued: number;
+  /** Rows settled, this batch's and those a resume found already done. */
+  done?: number;
+  /** Its rows' model usage so far, settled and running. */
+  usage?: { input_tokens: number; output_tokens: number; cost_usd: number };
   results_path: string;
   /** Set once the batch has ended. */
   outcome?: Pick<
@@ -73,6 +85,19 @@ interface Batch {
   /** Rows whose run has started, and rows a resume found already done. */
   started: Set<string>;
   alreadyCompleted: number;
+  settledRows: number;
+  /** The usage of rows whose runs the controller has forgotten. */
+  forgotten: BatchUsage;
+}
+
+type BatchUsage = NonNullable<AgentBatchSummary["usage"]>;
+
+function addUsage(total: BatchUsage, run: AgentRunSummary | null): void {
+  const usage = run && combinedUsage(run.usage, run.reported_usage);
+  if (!usage) return;
+  total.input_tokens += usage.input_tokens ?? 0;
+  total.output_tokens += usage.output_tokens;
+  total.cost_usd += usage.cost_usd;
 }
 
 /** The `agent` tool's batches, each run through the session's own controller. */
@@ -80,11 +105,12 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
   const batches = new Map<string, Batch>();
 
   const live = (batch: Batch): AgentBatchSummary => {
-    const rows = deps.controller
-      .list()
-      .filter(
-        (run) => run.status === "running" && batch.runIds.has(run.agent_run_id),
-      );
+    const runs = [...batch.runIds].map((id) => deps.controller.get(id));
+    const rows = runs.filter(
+      (run) => run?.status === "running",
+    ) as AgentRunSummary[];
+    const usage = { ...batch.forgotten };
+    for (const run of runs) addUsage(usage, run);
     const waiting = batch.stop.signal.aborted
       ? 0
       : batch.summary.rows - batch.started.size - batch.alreadyCompleted;
@@ -92,6 +118,8 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
       ...batch.summary,
       running: rows.filter((run) => !run.queued).length,
       queued: rows.filter((run) => run.queued).length + Math.max(0, waiting),
+      done: batch.settledRows + batch.alreadyCompleted,
+      usage,
     };
   };
 
@@ -104,9 +132,25 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
   return {
     start(request) {
       const cwd = deps.cwd();
-      const { rows, input, key } = readRows(request.input, cwd);
+      const { rows, values, input, key } = readRows(request.input, cwd);
+      const runCwd = request.cwd ? resolveRunCwd(cwd, request.cwd) : undefined;
+      const rowCwds = new Map<string, string>();
+      for (const [index, row] of rows.entries()) {
+        const given = (values[index] as { cwd?: unknown }).cwd;
+        if (given === undefined) continue;
+        if (typeof given !== "string" || !given) {
+          throw new Error(`row ${row.custom_id}: cwd must be a folder path`);
+        }
+        rowCwds.set(row.custom_id, resolveRunCwd(cwd, given));
+      }
+      const lineFolder = (id: string) => rowCwds.get(id) ?? runCwd;
+      // The folders are part of the batch, so the same rows in another checkout never resume these results.
+      const folders =
+        runCwd || rowCwds.size > 0
+          ? `\u0000${JSON.stringify([runCwd ?? null, [...rowCwds].sort()])}`
+          : "";
       const batchId = `batch-${createHash("sha256")
-        .update(`${request.name}\u0000${key}`)
+        .update(`${request.name}\u0000${key}${folders}`)
         .digest("hex")
         .slice(0, 12)}`;
       const existing = batches.get(batchId);
@@ -120,19 +164,38 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
       const stop = new AbortController();
       const cancel = new AbortController();
       const started = new Set<string>();
+      const closed = new Map<string, AgentRunSummary>();
       const controller: AgentRunController = {
         ...deps.controller,
         async start(input) {
           if (input.label) started.add(input.label);
           const release = input.label ? deps.quiet?.(input.label) : undefined;
+          const at = input.label ? lineFolder(input.label) : runCwd;
           try {
-            const run = await deps.controller.start(input);
+            const run = await deps.controller.start(
+              at ? { ...input, cwd: at } : input,
+            );
             runIds.add(run.agent_run_id);
             return run;
           } catch (error) {
             release?.();
             throw error;
           }
+        },
+        // A run's last summary comes from its close: the controller drops the run then, before the batch forgets it.
+        async close(id) {
+          const run = await deps.controller.close(id);
+          if (runIds.has(id)) closed.set(id, run);
+          return run;
+        },
+        forget(id) {
+          if (runIds.delete(id))
+            addUsage(
+              batch.forgotten,
+              closed.get(id) ?? deps.controller.get(id),
+            );
+          closed.delete(id);
+          deps.controller.forget?.(id);
         },
       };
       const summary: AgentBatchSummary = {
@@ -141,6 +204,8 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
         rows: rows.length,
         running: 0,
         queued: 0,
+        done: 0,
+        usage: { input_tokens: 0, output_tokens: 0, cost_usd: 0 },
         results_path: join(directory, "results.jsonl"),
       };
       const batch: Batch = {
@@ -150,16 +215,20 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
         cancel,
         started,
         alreadyCompleted: 0,
+        settledRows: 0,
+        forgotten: { input_tokens: 0, output_tokens: 0, cost_usd: 0 },
         done: deps
           .runBatch({
             agent: request.name,
             input,
             controller,
             directory,
+            lineFolder,
             signal: stop.signal,
             cancel: cancel.signal,
             onProgress: async (progress) => {
               batch.alreadyCompleted = progress.already_completed;
+              batch.settledRows = progress.completed + progress.failed;
             },
             ...(request.concurrency !== undefined
               ? { concurrency: request.concurrency }
@@ -175,12 +244,12 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
                 not_started: outcome.not_started,
                 stopped: outcome.stopped,
               };
-              return { ...summary };
+              return live(batch);
             },
             (error: unknown) => {
               summary.error =
                 error instanceof Error ? error.message : String(error);
-              return { ...summary };
+              return live(batch);
             },
           ),
       };
@@ -234,12 +303,14 @@ function readRows(
   cwd: string,
 ): {
   rows: Array<{ custom_id: string }>;
+  /** The rows as given, for what `runBatch` does not read: a row's `cwd`. */
+  values: unknown[];
   input: string | unknown[];
   key: string;
 } {
   if (Array.isArray(input)) {
     const rows = validateInputLines(input);
-    return { rows, input, key: JSON.stringify(input) };
+    return { rows, values: input, input, key: JSON.stringify(input) };
   }
   if (input === "@-") {
     throw new Error(
@@ -248,6 +319,11 @@ function readRows(
   }
   const given = input.startsWith("@") ? input.slice(1) : input;
   const path = isAbsolute(given) ? given : resolve(cwd, given);
-  const rows = parseInputLines(readFileSync(path, "utf8"));
-  return { rows, input: path, key: path };
+  const text = readFileSync(path, "utf8");
+  const rows = parseInputLines(text);
+  const values = text
+    .split("\n")
+    .filter((raw) => raw.trim())
+    .map((raw, index) => parseInputLine(raw, `input line ${index + 1}`));
+  return { rows, values, input: path, key: path };
 }

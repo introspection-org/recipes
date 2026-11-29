@@ -94,6 +94,8 @@ export interface RunBatchOptions extends Partial<Omit<BatchParams, "agent">> {
   cancel?: AbortSignal;
   /** Called after every line and when the batch stops. */
   onProgress?: (progress: BatchProgress) => Promise<void>;
+  /** The folder a line's run works in, when not the caller's: part of what a resumed line must match. */
+  lineFolder?: (customId: string) => string | undefined;
   /**
    * Called with each line's result as soon as it is recorded, so answers can
    * stream into your own store or UI while the batch runs.
@@ -224,6 +226,7 @@ export async function runBatch(
     cancel,
     onProgress,
     onResult,
+    lineFolder,
     checkOutput,
     files = nodeBatchFiles,
     batch_id,
@@ -271,6 +274,7 @@ export async function runBatch(
     ...(signal ? { signal } : {}),
     ...(cancel ? { cancel } : {}),
     ...(onProgress ? { onProgress } : {}),
+    ...(lineFolder ? { lineFolder } : {}),
     ...(onResult ? { onResult } : {}),
     ...(checkOutput ? { checkOutput } : {}),
   });

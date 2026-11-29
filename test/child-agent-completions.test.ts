@@ -200,6 +200,24 @@ describe("envelopeFromRun", () => {
     );
   });
 
+  it("counts what the run reported into its usage, dropping (sub) for a reported cost", () => {
+    const usage = {
+      input: 100,
+      output: 20,
+      cacheRead: 0,
+      cacheWrite: 0,
+      cost: 0.01,
+    };
+    const pricing = { subscription: true, priced: true };
+    const reported = { input_tokens: 900, output_tokens: 80, cost_usd: 0.25 };
+    expect(envelopeFromRun(run({ usage, pricing }), reported)?.usage).toEqual({
+      input_tokens: 1_000,
+      output_tokens: 100,
+      cost_usd: 0.26,
+      pricing: { subscription: false, priced: true },
+    });
+  });
+
   it("returns null for running and interrupted runs", () => {
     expect(envelopeFromRun(run({ status: "running" }))).toBeNull();
     expect(envelopeFromRun(run({ status: "interrupted" }))).toBeNull();

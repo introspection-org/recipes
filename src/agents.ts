@@ -5,8 +5,8 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
 import {
-  costText,
-  tokenText,
+  combinedUsage,
+  usageParts,
   OUTPUT_PREVIEW_CHARS,
   renderCompletionNotice,
   type ChildCompletionEnvelope,
@@ -59,15 +59,21 @@ export interface AgentRunSummary {
   current_tool?: string;
   /** The run's latest `send_message` status note. */
   status_text?: string;
+  /** When the latest status note arrived, in epoch ms. */
+  status_at?: number;
   /** The latest total it reported for work it ran elsewhere, apart from `usage`. */
   reported_usage?: ReportedUsage;
   /** What the running tool is doing, or the last one did, for display: a bash call's command; the tool's name otherwise. */
   current_activity?: string;
+  /** When the tool in `current_activity` started, in epoch ms. */
+  activity_at?: number;
   nested_tools?: AgentNestedToolSummary[];
   output_preview?: string;
   output?: string;
   error?: string;
   usage?: AgentRunUsage;
+  /** The folder the run works in, when it is not its parent's working directory. */
+  cwd?: string;
 }
 
 const ACTIVITY_CHARS = 40;
@@ -101,7 +107,7 @@ export function toolActivity(name: string, args: unknown): string {
 /**
  * A run's progress in one line: `↓ 2.3k tokens · $0.09 · 00:40 · edit`, its
  * output tokens, cost, its time on the footer's clock and, while it runs, its
- * the command or tool it is in, else its latest status note.
+ * latest status note and the command or tool it is in.
  */
 const STATUS_LINE_CHARS = 60;
 
@@ -120,36 +126,41 @@ export function agentLine(run: AgentRunSummary): string {
   return `▸ ${run.agent_name}${label} · ${runProgress(run)}`;
 }
 
+/**
+ * What a running run is at: its latest status note while no command started
+ * after it, else the command or tool it is in.
+ */
+function latestActivity(run: AgentRunSummary): string | undefined {
+  const activity = run.current_activity ?? run.current_tool;
+  const status = run.status_text?.trim() && statusLine(run.status_text);
+  if (status && (!activity || (run.status_at ?? 0) >= (run.activity_at ?? 0)))
+    return status;
+  return activity ?? (status || undefined);
+}
+
+/** A run's own usage plus what it reported for work it ran elsewhere. */
+function totalUsage(run: AgentRunSummary) {
+  return combinedUsage(run.usage, run.reported_usage);
+}
+
 export function runProgress(run: AgentRunSummary, now = Date.now()): string {
   if (run.queued) return "queued";
-  const parts: string[] = [];
-  if (run.usage) {
-    parts.push(
-      tokenText(
-        run.usage.input_tokens,
-        run.usage.output_tokens,
-        run.usage.cache_read_tokens,
-      ),
-    );
-    const cost = costText(run.usage.cost_usd, run.usage.pricing);
-    if (cost) parts.push(cost);
-  }
-  const reported = run.reported_usage;
-  if (reported) {
-    const tokens = tokenText(reported.input_tokens, reported.output_tokens);
-    parts.push(
-      ["reported", tokens, costText(reported.cost_usd)]
-        .filter(Boolean)
-        .join(" "),
-    );
-  }
+  const parts = usageParts(totalUsage(run));
   parts.push(elapsed((run.completed_at ?? now) - run.started_at));
-  const activity =
-    run.current_activity ??
-    run.current_tool ??
-    (run.status_text ? statusLine(run.status_text) : undefined);
-  if (run.status === "running" && activity) parts.push(activity);
+  const latest = run.status === "running" ? latestActivity(run) : undefined;
+  if (latest) parts.push(latest);
   return parts.join(" · ");
+}
+
+/** `completed · 08:40 · ↑9.2k ↓745 · $0.012`: a settled run's status, time and usage. */
+export function runTotals(run: AgentRunSummary): string {
+  return [
+    run.status,
+    ...(run.completed_at !== undefined
+      ? [elapsed(run.completed_at - run.started_at)]
+      : []),
+    ...usageParts(totalUsage(run)),
+  ].join(" · ");
 }
 
 /**
@@ -217,6 +228,8 @@ export interface AgentRunController {
     name: string;
     prompt: string;
     label?: string;
+    /** The folder the run works in, relative to the parent's working directory; checked before the run starts. */
+    cwd?: string;
     onUpdate?: (summary: AgentRunSummary) => void | Promise<void>;
   }): Promise<AgentRunSummary>;
   wait(id: string, signal?: AbortSignal): Promise<AgentRunSummary>;
@@ -241,8 +254,11 @@ function terminal(run: AgentRunSummary): boolean {
 
 /** The run id leads; the agent and label only describe it. */
 function runLine(run: AgentRunSummary): string {
-  const progress = run.usage ? ` · ${runProgress(run)}` : "";
-  return `run ${run.agent_run_id} (${run.agent_name}: ${run.label}) [${run.status}${progress}]`;
+  const cwd = run.cwd ? ` in ${run.cwd}` : "";
+  const state = terminal(run)
+    ? runTotals(run)
+    : `${run.status}${run.usage ? ` · ${runProgress(run)}` : ""}`;
+  return `run ${run.agent_run_id} (${run.agent_name}: ${run.label})${cwd} [${state}]`;
 }
 
 function statusBlock(run: AgentRunSummary): string {
@@ -303,14 +319,59 @@ function unknownRun(id: string, controller: AgentRunController) {
   );
 }
 
-/** `batch batch-1a2b (explorer) [6 rows · 2 running · 1 queued] → <results>`, or its outcome once it ends. */
+/** `↑12k ↓3k · $0.120`: a batch's usage so far, or nothing before any. */
+function batchUsage(batch: AgentBatchSummary): string[] {
+  const usage = batch.usage;
+  if (!usage || usage.input_tokens + usage.output_tokens === 0) return [];
+  return usageParts(usage);
+}
+
+/** `2 succeeded · 0 failed · 0 already done · ↑12k ↓3k · $0.120 · results: <path>`: an ended batch for its call's row. */
+export function batchTotals(batch: AgentBatchSummary): string {
+  return [
+    ...batchState(batch),
+    ...batchUsage(batch),
+    `results: ${batch.results_path}`,
+  ].join(" · ");
+}
+
+/** `batch batch-1a2b (explorer) [6 rows · 3 done · 2 running · 1 queued · ↑12k ↓3k · $0.120] results: <path>`, or its outcome once it ends. */
 function batchLine(batch: AgentBatchSummary): string {
-  const state = batch.error
-    ? `failed: ${batch.error}`
+  return `batch ${batch.batch_id} (${batch.agent}) [${[`${batch.rows} rows`, ...batchState(batch), ...batchUsage(batch)].join(" · ")}] results: ${batch.results_path}`;
+}
+
+function batchState(batch: AgentBatchSummary): string[] {
+  return batch.error
+    ? [`failed: ${batch.error}`]
     : batch.outcome
-      ? `${batch.outcome.completed} succeeded · ${batch.outcome.failed} failed · ${batch.outcome.already_completed} already done${batch.outcome.not_started ? ` · ${batch.outcome.not_started} not started` : ""}`
-      : `${batch.running} running · ${batch.queued} queued`;
-  return `batch ${batch.batch_id} (${batch.agent}) [${batch.rows} rows · ${state}] results: ${batch.results_path}`;
+      ? [
+          `${batch.outcome.completed} succeeded · ${batch.outcome.failed} failed · ${batch.outcome.already_completed} already done${batch.outcome.not_started ? ` · ${batch.outcome.not_started} not started` : ""}`,
+        ]
+      : [
+          ...(batch.done ? [`${batch.done} done`] : []),
+          `${batch.running} running · ${batch.queued} queued`,
+        ];
+}
+
+/**
+ * An `agent` call that waited, once what it waited on has ended: its one
+ * totals line, from `current` when the host has the run's latest summary.
+ * Otherwise none.
+ */
+export function waitedTotals(
+  args: { action?: string; wait?: boolean } | undefined,
+  details: unknown,
+  current?: AgentRunSummary,
+): string | undefined {
+  if (args?.action !== "wait" && args?.wait !== true) return undefined;
+  const { batch, agent } = (details ?? {}) as {
+    batch?: AgentBatchSummary;
+    agent?: AgentRunSummary;
+  };
+  if (batch)
+    return batch.outcome || batch.error ? batchTotals(batch) : undefined;
+  const run = current ?? agent;
+  return run && terminal(run) ? runTotals(run) : undefined;
 }
 
 const WHILE_YOU_WAITED =
@@ -374,7 +435,7 @@ export function createAgentTool(
       "Message steers a running child at the next message boundary; on a settled child it resumes the same session.",
       ...(opts.batches
         ? [
-            "Batch runs one child per row with name and input, each labelled by its custom_id; wait, status or close take the batch id it returns.",
+            "Batch runs one child per row with name and input, each labelled by its custom_id, a row's cwd overriding the call's; with wait: true it returns the batch's outcome in the same call, else wait, status or close take the batch id it returns.",
           ]
         : []),
     ].join(" "),
@@ -399,12 +460,18 @@ export function createAgentTool(
             name: params.name,
             prompt: params.prompt,
             label: params.label,
-            onUpdate(update) {
-              return onUpdate?.({
-                content: [{ type: "text" as const, text: "" }],
-                details: { subtasks: [subtask(update)] },
-              });
-            },
+            ...(params.cwd ? { cwd: params.cwd } : {}),
+            // A waiting call shows only its header; the agents widget shows the run's progress.
+            ...(params.wait
+              ? {}
+              : {
+                  onUpdate(update: AgentRunSummary) {
+                    return onUpdate?.({
+                      content: [{ type: "text" as const, text: "" }],
+                      details: { subtasks: [subtask(update)] },
+                    });
+                  },
+                }),
           });
           if (params.wait) return await waitFor(run, signal);
           return result(run, `Started ${runLine(run)}`);
@@ -430,7 +497,9 @@ export function createAgentTool(
               ? { concurrency: params.concurrency }
               : {}),
             ...(params.directory ? { directory: params.directory } : {}),
+            ...(params.cwd ? { cwd: params.cwd } : {}),
           });
+          if (params.wait) return await waitForBatch(batch.batch_id, signal);
           return batchResult(batch, `Started ${batchLine(batch)}`);
         }
         if (params.id && opts.batches?.has(params.id)) {
@@ -486,7 +555,7 @@ export function createAgentTool(
           return result(run, statusBlock(run));
         }
         if (params.action === "wait") {
-          return await waitFor(params.id, signal, onUpdate);
+          return await waitFor(params.id, signal);
         }
         if (params.action === "message") {
           if (!params.message)
@@ -606,43 +675,28 @@ export function createAgentTool(
   async function waitFor(
     target: string | AgentRunSummary,
     signal: AbortSignal | undefined,
-    onUpdate?: (update: ReturnType<typeof result>) => void,
   ) {
     const id = typeof target === "string" ? target : target.agent_run_id;
     const current = () =>
       controller.get(id) ?? (typeof target === "string" ? null : target);
-    // The wait is the row on screen while it lasts, so it shows the run's progress.
-    const showProgress = () => {
-      const run = controller.get(id);
-      if (run && !terminal(run))
-        onUpdate?.(result(run, `Waiting for ${runLine(run)}`));
-    };
-    const progress = onUpdate ? setInterval(showProgress, 1000) : undefined;
-    progress?.unref?.();
-    showProgress();
-    let end;
-    try {
-      // A message ends the wait whichever run it is on: Pi would steer it only
-      // after this call returns, and the run may take far longer.
-      end = await waitOrMessage(
-        (stop) =>
-          controller.wait(id, stop).then(
-            (summary) => ({ summary }),
-            (error: unknown) => ({ error }),
-          ),
-        signal,
-        (messages) => {
-          const run = current();
-          return run
-            ? result(run, stillRunning(messages, runLine(run)))
-            : undefined;
-        },
-        // The wait fails (it throws below), so what it took stays for the next one.
-        (outcome) => "error" in outcome && (!signal?.aborted || !current()),
-      );
-    } finally {
-      clearInterval(progress);
-    }
+    // A message ends the wait whichever run it is on: Pi would steer it only
+    // after this call returns, and the run may take far longer.
+    const end = await waitOrMessage(
+      (stop) =>
+        controller.wait(id, stop).then(
+          (summary) => ({ summary }),
+          (error: unknown) => ({ error }),
+        ),
+      signal,
+      (messages) => {
+        const run = current();
+        return run
+          ? result(run, stillRunning(messages, runLine(run)))
+          : undefined;
+      },
+      // The wait fails (it throws below), so what it took stays for the next one.
+      (outcome) => "error" in outcome && (!signal?.aborted || !current()),
+    );
     if ("reply" in end) return end.reply;
     let run: AgentRunSummary;
     if ("error" in end.value) {
@@ -816,4 +870,12 @@ function completionEnvelope(run: AgentRunSummary): ChildCompletionEnvelope {
       ? { duration_ms: completed - run.started_at }
       : {}),
   };
+}
+
+/** Pi's "to expand" key hint for a tool's rendered result, on a Pi new enough to have one. */
+export function expandHint(context: unknown): string | undefined {
+  const { keyHint } = context as {
+    keyHint?: (id: string, label: string) => string;
+  };
+  return keyHint?.("app.tools.expand", "to expand");
 }

@@ -8,6 +8,7 @@ import type {
   AgentRunSummary,
 } from "./agents.js";
 import { notifyAgentRunEvent } from "./agents.js";
+import { runCwd } from "./agent-tool/run-cwd.js";
 import { promptResultError, promptResultText } from "./child/agent.js";
 import {
   AgentInbox,
@@ -91,6 +92,7 @@ export interface InProcessRunControllerOptions {
 
 interface ChildRun {
   summary: AgentRunSummary;
+  cwd: string;
   handle: IsolatedChildSessionHandle | null;
   settled: Promise<void>;
   onUpdate?: ((summary: AgentRunSummary) => void | Promise<void>) | undefined;
@@ -178,7 +180,7 @@ export function createInProcessRunController(
         run.handle = await createIsolatedChildSession({
           recipe: opts.recipe,
           agentName: run.summary.agent_name,
-          cwd: opts.cwd,
+          cwd: run.cwd,
           // Every in-process child owns a private MCP environment. Sharing the
           // root object would either collide with its lease or expose its CLI
           // runtime to the child.
@@ -254,7 +256,11 @@ export function createInProcessRunController(
             }
             if (record.type === "tool_execution_start") {
               const tool = String(record.toolName ?? "");
-              touch(run, { current_tool: tool, current_activity: tool });
+              touch(run, {
+                current_tool: tool,
+                current_activity: tool,
+                activity_at: Date.now(),
+              });
             }
             if (record.type === "tool_execution_end") {
               touch(run, { current_tool: undefined });
@@ -319,8 +325,10 @@ export function createInProcessRunController(
           `An agent named "${input.label}" is already running in this session; pick another label.`,
         );
       }
+      const where = runCwd(opts.cwd, input.cwd);
       const id = `agent-run-${randomUUID().slice(0, 8)}`;
       const run: ChildRun = {
+        cwd: where.cwd,
         summary: {
           agent_run_id: id,
           invocation_name: input.name,
@@ -330,6 +338,7 @@ export function createInProcessRunController(
           status: "running",
           started_at: Date.now(),
           last_activity_at: Date.now(),
+          ...(where.shown ? { cwd: where.shown } : {}),
         },
         handle: null,
         settled: Promise.resolve(),
@@ -358,6 +367,7 @@ export function createInProcessRunController(
           setStatus: (note) =>
             touch(run, {
               status_text: note.text,
+              status_at: Date.now(),
               ...(note.usage ? { reported_usage: note.usage } : {}),
             }),
         });
