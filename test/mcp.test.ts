@@ -43,10 +43,6 @@ import {
   type McpSessionConfig,
 } from "../src/mcp/index.js";
 import type { RecipePackageManifest } from "../src/recipe/package.js";
-import {
-  noNativeMcpClient,
-  withoutMcporterDeprecation,
-} from "./helpers/mcp-clients.js";
 
 describe("MCP environment leasing", () => {
   it("preserves daemon generation across isolation and restoration", () => {
@@ -144,9 +140,7 @@ function runMcpCli(
     let stderr = "";
     child.stdout!.on("data", (chunk) => (stdout += chunk));
     child.stderr!.on("data", (chunk) => (stderr += chunk));
-    child.on("close", (code) =>
-      resolve({ code, stdout, stderr: withoutMcporterDeprecation(stderr) }),
-    );
+    child.on("close", (code) => resolve({ code, stdout, stderr }));
     if (stdin !== undefined) child.stdin!.end(stdin);
   });
 }
@@ -608,8 +602,7 @@ describe("static MCP session materialization", () => {
     expect(explicit.mcpServers.server?.allowedTools).toEqual(["read"]);
   });
 
-  it("materializes a session-pinned CLI shim", async (ctx) => {
-    ctx.skip(noNativeMcpClient, "needs the native mcp-client");
+  it("materializes a session-pinned CLI shim", async () => {
     const root = mkdtempSync(join(tmpdir(), "recipes-mcp-shim-"));
     try {
       const result = await materializeSessionMcpCli({ cwd: root, env: {} });
@@ -628,8 +621,7 @@ describe("static MCP session materialization", () => {
     }
   });
 
-  it("resolves the native client from the installed package", (ctx) => {
-    ctx.skip(noNativeMcpClient, "needs the native mcp-client");
+  it("resolves the native client from the installed package", () => {
     const packageEntrypoint = fileURLToPath(
       import.meta.resolve("@introspection-ai/recipes"),
     );
@@ -650,8 +642,7 @@ describe("static MCP session materialization", () => {
 });
 
 describe("lazy MCP CLI discovery", () => {
-  it("bounds the catalog lookup by the call's own --timeout", async (ctx) => {
-    ctx.skip(noNativeMcpClient, "needs the native mcp-client");
+  it("bounds the catalog lookup by the call's own --timeout", async () => {
     const root = mkdtempSync(join(tmpdir(), "recipes-mcp-call-timeout-"));
     const stub = await startStubMcpServer({ listDelayMs: 10_000 });
     const cwd = join(root, "workspace");
@@ -705,8 +696,7 @@ describe("lazy MCP CLI discovery", () => {
     }
   }, 30_000);
 
-  it("uses the tool schema to preserve numeric-looking string arguments", async (ctx) => {
-    ctx.skip(noNativeMcpClient, "needs the native mcp-client");
+  it("uses the tool schema to preserve numeric-looking string arguments", async () => {
     const root = mkdtempSync(join(tmpdir(), "recipes-mcp-string-args-"));
     const stub = await startStubMcpServer();
     const cwd = join(root, "workspace");
@@ -858,8 +848,7 @@ describe("lazy MCP CLI discovery", () => {
     }
   }, 30_000);
 
-  it("reuses one daemon runtime across concurrent calls and later commands", async (ctx) => {
-    ctx.skip(noNativeMcpClient, "needs the native mcp-client");
+  it("reuses one daemon runtime across concurrent calls and later commands", async () => {
     const root = mkdtempSync(join(tmpdir(), "recipes-mcp-daemon-"));
     const stub = await startStubMcpServer({ failListAttempts: 1 });
     // The stub fails the first catalog read with a 503. mcporter reconnects to

@@ -218,14 +218,9 @@ export class PiMcpRuntime {
     private readonly env: NodeJS.ProcessEnv = process.env,
   ) {
     for (const [id, server] of Object.entries(config.mcpServers)) {
-      if (server.auth === "oauth") {
+      if (server.auth === "oauth" || server.httpFetch === "node-http1") {
         throw new Error(
-          `MCP server '${id}' is bound with an OAuth flow, which the pi-mcp client does not run; set ${MCP_CLIENT_ENV}=mcporter to use mcporter for it`,
-        );
-      }
-      if (server.httpFetch === "node-http1") {
-        throw new Error(
-          `MCP server '${id}' asks for an HTTP/1 fetch (httpFetch: "node-http1"), which the pi-mcp client does not have; set ${MCP_CLIENT_ENV}=mcporter to use mcporter for it`,
+          `MCP server '${id}' is bound with an OAuth flow or HTTP/1 fetch, which the pi-mcp client does not run; set ${MCP_CLIENT_ENV}=mcporter to use mcporter for it`,
         );
       }
       this.servers.set(id, new ServerConnection(id, server, env));
@@ -238,7 +233,7 @@ export class PiMcpRuntime {
   ): PiMcpRuntime {
     if (!path)
       throw new Error(
-        `MCPORTER_CONFIG is not set; the mcp command needs a session's MCP config, or ${MCP_CLIENT_ENV}=mcporter to use mcporter's own`,
+        "MCPORTER_CONFIG is not set; the MCP session has no server config",
       );
     return new PiMcpRuntime(
       JSON.parse(readFileSync(path, "utf8")) as McporterConfig,

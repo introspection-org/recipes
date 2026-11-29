@@ -307,13 +307,11 @@ mcp call contacts.search_contacts --json '{"query":"Ada Lovelace"}'
 The command is headless and cannot add servers, mutate configuration, or start
 browser authentication.
 
-The command's connections run on `@earendil-works/pi-mcp`. mcporter's runtime
-is deprecated and runs only when `PI_RECIPES_MCP_CLIENT=mcporter` asks for it;
-each process that does prints one deprecation line to stderr. pi-mcp refuses a
-server bound with an OAuth flow or `httpFetch: "node-http1"`, and a command run
-without a session config, naming that variable rather than falling back to
-mcporter. The command, its arguments, output and exit codes, and `mcp run`
-scripts are the same on either. It keeps one connection per server for
+The command's connections run on `@earendil-works/pi-mcp`.
+mcporter is deprecated and runs only when `PI_RECIPES_MCP_CLIENT=mcporter` asks
+for it, which an OAuth or HTTP/1 server needs. The
+command, its arguments, output and exit codes, and `mcp run` scripts are the
+same on either. It keeps one connection per server for
 the daemon's life, sends a request again only when the server never ran it (a
 refused connect answered with a transient status, or an expired MCP session),
 retries reads after a transient failure, never sends a `tools/call` twice, and
@@ -325,8 +323,8 @@ On pi-mcp, the Pi process serves the command's socket for the life of the
 session, in a directory only its user can enter, and closes it when the
 session ends. It runs up to 32 commands and calls at once and queues the rest.
 A shell with no session listening, such as a process that outlives its
-session, starts the same server as a standalone daemon, and a session that
-opts into mcporter always uses the standalone daemon.
+session, starts the same server as a standalone daemon, and a session on
+mcporter always uses the standalone daemon.
 
 In tools mode, each Pi session—including each delegated child session—gets its
 own registered tool catalog and active set. The MCP daemon and mcporter config

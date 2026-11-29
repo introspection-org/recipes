@@ -20,7 +20,6 @@ import {
   mcpCallingToolsExtension,
   openRecipeSession,
 } from "./helpers/mcp-session.js";
-import { noNativeMcpClient } from "./helpers/mcp-clients.js";
 
 const ECHO = mcpToolName("hello-mcp", "echo");
 const refused = (id: string) =>
@@ -393,8 +392,7 @@ describe("MCP servers behind a tool", () => {
     expect(sent).not.toContain("nestedCalls");
   });
 
-  it("keeps the server out of the mcp command beside a plain server", async (ctx) => {
-    ctx.skip(noNativeMcpClient, "needs the native mcp-client");
+  it("keeps the server out of the mcp command beside a plain server", async () => {
     const server = await hello();
     const plain = await hello();
     const { env } = await open({ mode: "cli", server, plain });

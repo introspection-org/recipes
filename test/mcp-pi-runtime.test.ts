@@ -4,13 +4,13 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { PiMcpRuntime } from "../src/mcp/pi-mcp-runtime.js";
 import {
   createMcpRuntime,
   MCP_CLIENT_ENV,
-  mcpRuntimeKind,
+  usesPiMcpClient,
 } from "../src/mcp/pi-runtime.js";
 
 interface Behaviour {
@@ -305,7 +305,9 @@ describe("the pi-mcp runtime behind the mcp command", () => {
             },
           },
         }),
-    ).toThrow(/OAuth flow, which the pi-mcp client does not run/);
+    ).toThrow(
+      /OAuth flow or HTTP\/1 fetch, which the pi-mcp client does not run/,
+    );
   });
 });
 
@@ -332,36 +334,27 @@ describe("choosing the mcp command's client", () => {
     return path;
   }
 
-  it("is pi-mcp unless PI_RECIPES_MCP_CLIENT asks for mcporter", () => {
-    expect(mcpRuntimeKind({})).toBe("pi-mcp");
-    expect(mcpRuntimeKind({ [MCP_CLIENT_ENV]: "pi-mcp" })).toBe("pi-mcp");
-    expect(mcpRuntimeKind({ [MCP_CLIENT_ENV]: " mcporter " })).toBe("mcporter");
+  it("is pi-mcp by default, and mcporter when PI_RECIPES_MCP_CLIENT asks", () => {
+    expect(usesPiMcpClient({})).toBe(true);
+    expect(usesPiMcpClient({ [MCP_CLIENT_ENV]: "pi-mcp" })).toBe(true);
+    const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    onTestFinished(() => warn.mockRestore());
+    expect(usesPiMcpClient({ [MCP_CLIENT_ENV]: " mcporter " })).toBe(false);
+    expect(usesPiMcpClient({ [MCP_CLIENT_ENV]: "mcporter" })).toBe(false);
+    expect(warn).toHaveBeenCalledOnce();
   });
 
   it("serves a header-authenticated session on pi-mcp", async () => {
     // The default, whatever the run's own setting.
+    const chosen = process.env[MCP_CLIENT_ENV];
+    delete process.env[MCP_CLIENT_ENV];
+    onTestFinished(() => {
+      if (chosen !== undefined) process.env[MCP_CLIENT_ENV] = chosen;
+    });
     const runtime = await createMcpRuntime(
       config({ headers: { Authorization: "Bearer ${HELLO_TOKEN}" } }),
-      {},
     );
     expect(runtime).toBeInstanceOf(PiMcpRuntime);
     await runtime.close();
-  });
-
-  it("refuses an OAuth flow or HTTP/1 rather than falling back to mcporter", async () => {
-    for (const [server, message] of [
-      [{ auth: "oauth", oauthClientId: "client" }, /OAuth flow/],
-      [{ httpFetch: "node-http1" }, /HTTP\/1 fetch/],
-    ] as const) {
-      await expect(createMcpRuntime(config(server), {})).rejects.toThrow(
-        new RegExp(`${message.source}.*${MCP_CLIENT_ENV}=mcporter`),
-      );
-    }
-  });
-
-  it("refuses to run without a session config rather than falling back to mcporter", async () => {
-    await expect(createMcpRuntime(undefined, {})).rejects.toThrow(
-      `session's MCP config, or ${MCP_CLIENT_ENV}=mcporter`,
-    );
   });
 });

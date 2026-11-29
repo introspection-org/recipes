@@ -11,7 +11,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { preloadMcpCatalogs } from "../src/mcp/catalog.js";
 import {
@@ -31,7 +31,6 @@ import {
 } from "../src/mcp/index.js";
 import { createMcpToolSet } from "../src/mcp/tools.js";
 import type { RecipePackageManifest } from "../src/recipe/package.js";
-import { mcporterNotChosen, noNativeMcpClient } from "./helpers/mcp-clients.js";
 
 /** An MCP server whose `slow` tool answers after `ms`, counting calls in flight. */
 async function startSlowMcp() {
@@ -204,9 +203,6 @@ function run(
 const nativeClient = nativeMcpClientPath();
 
 describe("the mcp command's socket served from the session's process", () => {
-  beforeEach((ctx) =>
-    ctx.skip(noNativeMcpClient, "needs the native mcp-client"),
-  );
   it("answers the shim from the host, with concurrent calls", async () => {
     const { env, shellEnv, shimPath, stub, ids } = await session({
       PI_RECIPES_MCP_CLIENT: "",
@@ -319,11 +315,7 @@ describe("the mcp command's socket served from the session's process", () => {
     expect(existsSync(ids.socketPath)).toBe(true);
   }, 30_000);
 
-  it("keeps the standalone daemon for a session on mcporter", async (ctx) => {
-    ctx.skip(
-      mcporterNotChosen,
-      "mcporter runs only when PI_RECIPES_MCP_CLIENT=mcporter",
-    );
+  it("keeps the standalone daemon for a session on mcporter", async () => {
     const { env, ids } = await session({ PI_RECIPES_MCP_CLIENT: "mcporter" });
 
     await ensureMcpDaemon(env);
@@ -405,9 +397,6 @@ describe("the mcp command's socket served from the session's process", () => {
 });
 
 describe("tools mode on the server its session's process hosts", () => {
-  beforeEach((ctx) =>
-    ctx.skip(noNativeMcpClient, "needs the native mcp-client"),
-  );
   /** The session's `slow` tool, and the hosted server, with the socket unlinked so only a direct call can reach it. */
   async function directTool(extraEnv: NodeJS.ProcessEnv = {}) {
     const fixture = await session({ PI_RECIPES_MCP_CLIENT: "" });

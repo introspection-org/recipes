@@ -22,7 +22,6 @@ import {
   installSlackRecipeConnector,
   SLACK_RECIPE_CHANNEL_PACKAGE,
 } from "./helpers/recipe-connectors.js";
-import { noNativeMcpClient } from "./helpers/mcp-clients.js";
 
 const CLOCK = {
   timeZone: "UTC",
@@ -1011,8 +1010,7 @@ describe("Recipes extension for Pi", () => {
     }
   });
 
-  it("materializes a static MCP session for CLI-only use", async (ctx) => {
-    ctx.skip(noNativeMcpClient, "needs the native mcp-client");
+  it("materializes a static MCP session for CLI-only use", async () => {
     const root = mkdtempSync(join(tmpdir(), "pi-recipe-mcp-"));
     try {
       const recipeDir = writeRecipe(root);
@@ -1205,8 +1203,7 @@ describe("Recipes extension for Pi", () => {
     }
   });
 
-  it("installs the session MCP CLI when an optional endpoint is unbound", async (ctx) => {
-    ctx.skip(noNativeMcpClient, "needs the native mcp-client");
+  it("installs the session MCP CLI when an optional endpoint is unbound", async () => {
     const root = mkdtempSync(join(tmpdir(), "pi-recipe-mcp-empty-"));
     try {
       const recipeDir = writeRecipe(root);

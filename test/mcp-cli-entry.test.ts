@@ -10,7 +10,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { withoutMcporterDeprecation } from "./helpers/mcp-clients.js";
 
 const distCli = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -153,7 +152,7 @@ describe("mcp CLI entry", () => {
   it("keeps quiet list output silent", () => {
     const quiet = runCli(distCli, ["list", "--quiet"]);
     expect(quiet.status).toBe(0);
-    expect(withoutMcporterDeprecation(quiet.output)).toBe("");
+    expect(quiet.output).toBe("");
   });
 
   it("rejects schema mode without a target", () => {
@@ -219,7 +218,7 @@ describe("mcp CLI entry", () => {
       "100",
     ]);
     expect(quiet.status).not.toBe(0);
-    expect(withoutMcporterDeprecation(quiet.output)).toBe("");
+    expect(quiet.output).toBe("");
   });
 
   it("rejects in-session authentication", () => {
