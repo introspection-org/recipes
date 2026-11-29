@@ -222,7 +222,9 @@ async function readLines(
       try {
         lines.push({ value: JSON.parse(raw), label });
       } catch (error) {
-        throw new Error(`${label} is not JSON: ${message(error)}`);
+        throw new Error(`${label} is not JSON: ${message(error)}`, {
+          cause: error,
+        });
       }
     });
   }
@@ -244,7 +246,9 @@ async function readLines(
     try {
       line.value = { ...rest, trajectory: trajectoryFromPiSession(session) };
     } catch (error) {
-      throw new Error(`${label}: ${value.session_file}: ${message(error)}`);
+      throw new Error(`${label}: ${value.session_file}: ${message(error)}`, {
+        cause: error,
+      });
     }
   }
   return lines.map(({ value, label }) => {
