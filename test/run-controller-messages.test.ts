@@ -134,6 +134,34 @@ describe("in-process queued run messages", () => {
     await controller.shutdown();
   });
 
+  it("does not prompt a run closed while its inbox was starting", async () => {
+    const { controller, prompts } = gatedController();
+    const real = AgentInbox.prototype.started;
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const reached = vi.fn();
+    const started = vi
+      .spyOn(AgentInbox.prototype, "started")
+      .mockImplementation(async function (this: AgentInbox) {
+        reached();
+        await gate;
+        return real.call(this);
+      });
+    cleanups.push(() => started.mockRestore());
+    const run = await controller.start({
+      name: "helper",
+      prompt: "one",
+      label: "first",
+    });
+    await vi.waitFor(() => expect(reached).toHaveBeenCalled());
+    // close waits for the run to settle, which needs the gate open.
+    const closing = controller.close(run.agent_run_id);
+    open();
+    await closing;
+    expect(prompts).toHaveLength(0);
+    await controller.shutdown();
+  });
+
   it("starts one turn when two callers resume the same finished run at once", async () => {
     const { controller, prompts, gates, overlap } = gatedController(2);
     const run = await controller.start({
