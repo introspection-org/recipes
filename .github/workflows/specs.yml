@@ -74,7 +74,7 @@ jobs:
           status=0
           while read -r main invariant expected; do
             # quint run exits 1 on a violation, which here is the expected outcome.
-            out="$(npx --yes "$QUINT" run specs/agents/today/runtime_today.qnt --main="$main" --invariant="$invariant" --max-steps=30 --max-samples=50000 2>&1)" || true
+            out="$(npx --yes "$QUINT" run specs/agents/today/runtime_today.qnt --main="$main" --invariant="$invariant" --max-steps=30 --max-samples=50000 </dev/null 2>&1)" || true
             if grep -q '\[violation\]' <<<"$out"; then got=violation; elif grep -q '\[ok\]' <<<"$out"; then got=ok; else got=error; fi
             echo "$main $invariant: $got"
             [ "$got" = "$expected" ] || { echo "::error::$main $invariant: expected $expected, got $got"; status=1; }
