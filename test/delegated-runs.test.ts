@@ -5,6 +5,7 @@ import {
   type AgentRunController,
   type AgentRunSummary,
 } from "../src/agents.js";
+import { AgentInbox } from "../src/child/messages.js";
 
 /** A host controller that reports no completion times; its runs finish before the child sees them working. */
 function hostRuns() {
@@ -69,6 +70,43 @@ describe("createDelegatedRuns", () => {
     expect(prompts).toHaveLength(3);
     expect(prompts[1]).toContain("found A");
     expect(prompts[2]).toContain("found C");
+  });
+});
+
+describe("a message to a child waiting on its runs", () => {
+  it("prompts the child with the message while its run keeps working", async () => {
+    const host = hostRuns();
+    const inbox = new AgentInbox(async () => {
+      throw new Error("a waiting child takes the message, it is not steered");
+    });
+    const delegated = createDelegatedRuns(inbox);
+    const prompts: string[] = [];
+    await delegated.run(
+      { agentRuns: host.controller },
+      "plan",
+      async (input) => {
+        prompts.push(input);
+        if (prompts.length === 1) {
+          host.set("r1", "running");
+          // After the turn, once the loop waits on the run.
+          setTimeout(
+            () =>
+              void inbox.deliver({
+                from: "root",
+                fromId: "root",
+                text: "stop at night 2",
+                deliver: "steer",
+              }),
+            0,
+          );
+        } else if (prompts.length === 2) {
+          host.set("r1", "completed", "done");
+          host.finish();
+        }
+      },
+    );
+    expect(prompts[1]).toContain('<agent_message from="root" id="root">');
+    expect(prompts[1]).toContain("stop at night 2");
   });
 });
 

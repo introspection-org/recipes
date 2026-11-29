@@ -12,6 +12,7 @@
 
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { UsagePricing } from "./agent-completions.js";
 
 type ChildRunStatus = "running" | "completed" | "failed" | "interrupted";
 type ChildToolStatus = "running" | "completed" | "failed";
@@ -48,6 +49,7 @@ export interface ChildRunSnapshot {
   error?: string;
   toolCalls: ChildToolActivity[];
   usage?: ChildRunUsage;
+  pricing?: UsagePricing;
 }
 
 const RUN_STATUSES: readonly string[] = [

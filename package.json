@@ -1,6 +1,6 @@
 {
   "name": "@introspection-ai/recipes",
-  "version": "0.61.0",
+  "version": "0.64.0",
   "description": "The open format for vertical agents, built on Pi.",
   "license": "Apache-2.0",
   "type": "module",
@@ -157,7 +157,7 @@
     "@earendil-works/pi-mcp": ">=1.1.0 <2.0.0",
     "@introspection-sdk/introspection-pi": ">=0.47.0",
     "ajv": "^8.20.0",
-    "mcporter": "0.17.0",
+    "mcporter": "0.17.1",
     "minimatch": "^11.0.8",
     "semver": "^7.8.5",
     "yaml": "^2.9.0"
@@ -195,15 +195,15 @@
     "@types/semver": "^7.8.0",
     "@typescript/native": "npm:typescript@^7.0.2",
     "esbuild": "^0.28.1",
-    "eslint": "9.39.5",
+    "eslint": "10.15.0",
     "eslint-config-prettier": "10.1.8",
     "eslint-plugin-only-warn": "1.2.1",
-    "knip": "6.45.1",
+    "knip": "6.46.1",
     "prettier": "3.10.1",
     "ts-json-schema-generator": "^2.9.0",
     "typebox": "^1.0.56",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "typescript-eslint": "8.72.2",
+    "typescript-eslint": "8.73.0",
     "vitest": "^5.0.1"
   }
 }
