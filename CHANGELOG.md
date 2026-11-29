@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.64.0](https://github.com/introspection-org/recipes/compare/v0.63.1...v0.64.0) (2026-11-29)
+
+
+### Features
+
+* **agents:** a subagent can message root or another run by name ([#603](https://github.com/introspection-org/recipes/issues/603)) ([839520d](https://github.com/introspection-org/recipes/commit/839520dc5a6474eeddf59dbded5de4366070b141))
+* **agents:** show a subagent's usage while it streams, and what its bash call is doing ([#602](https://github.com/introspection-org/recipes/issues/602)) ([032bfe9](https://github.com/introspection-org/recipes/commit/032bfe94b30125b0fa17d358280a31307c1d8b73))
+
 ## [0.63.1](https://github.com/introspection-org/recipes/compare/v0.63.0...v0.63.1) (2026-11-26)
 
 
