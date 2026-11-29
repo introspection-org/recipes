@@ -307,11 +307,15 @@ export class AgentInbox {
   /**
    * The turn is over. What the session was handed and did not read is taken back
    * ahead of what is held; returns what is held, for the turn the owner starts next.
+   * `unsent` is what the turn opened with but never prompted, as when it stopped first.
    */
-  turnEnded(): Promise<AgentRunMessage[]> {
+  turnEnded(
+    unsent: readonly AgentRunMessage[] = [],
+  ): Promise<AgentRunMessage[]> {
     return this.command(() => {
       if (this.phase === "closed") return [];
       this.phase = "idle";
+      this.hold(unsent);
       this.held.unshift(
         ...this.takeBackUnread().map((message) => ({
           ...message,

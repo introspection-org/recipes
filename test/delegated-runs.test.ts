@@ -168,3 +168,29 @@ describe("results are pushed into the parent run's loop", () => {
     expect(prompts).toEqual(["plan"]);
   });
 });
+
+describe("a child interrupted as its turn opens", () => {
+  it("is not prompted, and keeps the message the turn would have opened with", async () => {
+    const host = hostRuns();
+    const inbox = new AgentInbox(async () => {});
+    await inbox.deliver({
+      from: "root",
+      fromId: "root",
+      text: "start with the hard part",
+      deliver: "followUp",
+    });
+    const delegated = createDelegatedRuns(inbox);
+    const prompts: string[] = [];
+    const running = delegated.run(
+      { agentRuns: host.controller },
+      "plan",
+      async (input) => {
+        prompts.push(input);
+      },
+    );
+    await delegated.interrupt({ agentRuns: host.controller });
+    await running;
+    expect(prompts).toEqual([]);
+    expect(inbox.holding()).toBe(1);
+  });
+});

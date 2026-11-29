@@ -733,6 +733,10 @@ export function createDelegatedRuns(inbox?: AgentInbox): DelegatedRuns {
             .filter((part) => part.length > 0)
             .join("\n\n");
           next = null;
+          if (stopped) {
+            await inbox?.turnEnded(opening);
+            return;
+          }
           const sent = await send(input);
           // Messages it was handed and did not read come back, ahead of what is held.
           const held = (await inbox?.turnEnded()) ?? [];

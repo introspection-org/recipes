@@ -270,7 +270,10 @@ export function createInProcessRunController(
       // turn(s) that process their results; interactions auto-resolve.
       // Messages sent before the session was up come with its first prompt.
       const early = (await run.inbox?.started()) ?? [];
-      if (run.summary.status !== "running" || !run.handle) return;
+      if (run.summary.status !== "running" || !run.handle) {
+        await run.inbox?.turnEnded(early);
+        return;
+      }
       await run.handle.run(
         early.length > 0
           ? `${prompt}\n\n${renderAgentMessages(early)}`

@@ -2001,6 +2001,10 @@ export function createRecipesExtension(
         await run.runner.start();
         // Messages sent before the session was up come with its first prompt.
         const early = await run.inbox.started();
+        if (run.status !== "running") {
+          await run.inbox.turnEnded(early);
+          return run;
+        }
         const result = await run.runner.prompt(
           early.length > 0
             ? `${prompt}\n\n${renderAgentMessages(early)}`
