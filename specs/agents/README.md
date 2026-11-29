@@ -25,7 +25,8 @@ The `specs` workflow runs on a pull request that changes `specs/**` or the runti
   `quint verify`, which is bounded, did not finish 8 steps in 20 minutes there, and the state graph is
   23 deep, so it is not used.
 
-Nothing runs on a push to main, and the `today/` models, which fail by design, never run in CI.
+Both also run on every push to main, with no path filter. The `today/` models, which fail by
+design, never run in CI.
 Started by hand, it takes `samples` and `run_steps` for `quint run` (`samples` defaults to 500,000,
 about 100 s on CI's runner) and `check` (`both`, `run` or `tlc`):
 

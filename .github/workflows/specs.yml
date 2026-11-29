@@ -1,7 +1,8 @@
 name: specs
 
 # The agent runtime's spec (specs/agents/README.md) on a pull request that changes it or the runtime
-# it models: quint run samples it, and TLC checks every reachable state of Quint's TLA+ export.
+# it models, and on every push to main: quint run samples it, and TLC checks every reachable state of
+# Quint's TLA+ export.
 # The today/ models fail by design and never run here. Each check fails unless it reports no
 # violation, so a spec that does not load fails too.
 on:
@@ -14,6 +15,8 @@ on:
       - "src/run-controller.ts"
       - "src/pi-extension.ts"
       - ".github/workflows/specs.yml"
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       samples:
