@@ -406,8 +406,8 @@ export function createInProcessRunController(
         return run.summary;
       }
       // A terminal (completed/failed/interrupted) child accepts a follow-up
-      // turn on its existing session; its inbox holds messages until that turn opens.
-      await run.inbox?.resume();
+      // turn on its existing session. It is claimed before anything yields, so a
+      // second caller's message goes to its inbox, which holds it until that turn opens.
       touch(run, {
         status: "running" satisfies AgentRunStatus,
         completed_at: undefined,
@@ -416,7 +416,11 @@ export function createInProcessRunController(
         output_preview: undefined,
         current_tool: undefined,
       });
-      run.settled = executePrompt(run, message);
+      const resumed = run.inbox?.resume();
+      run.settled = (async () => {
+        await resumed;
+        await executePrompt(run, message);
+      })();
       return run.summary;
     },
 

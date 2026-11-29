@@ -74,6 +74,7 @@ function runnerPool(
   hooks: { steer?: (message: string) => Promise<void> } = {},
 ) {
   const runs: Array<{
+    prompted: number;
     followUps: string[];
     opts: any;
     finish: (output: string) => void;
@@ -84,10 +85,12 @@ function runnerPool(
     const done = new Promise<string>((resolve) => (finish = resolve));
     const steers: string[] = [];
     const followUps: string[] = [];
-    runs.push({ opts, finish, steers, followUps });
+    const entry = { prompted: 0, opts, finish, steers, followUps };
+    runs.push(entry);
     return {
       async start() {},
       async prompt() {
+        entry.prompted += 1;
         return await done;
       },
       async steer(message: string) {
@@ -551,6 +554,36 @@ describe("send_message", () => {
         ["first", "steer"],
         ["second", "steer"],
       ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("starts one turn when two callers resume the same finished run at once", async () => {
+    const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));
+    try {
+      const { pi, ctx, pool } = await session(root);
+      const a = (await start(pi, ctx, "a"))?.details?.agent?.agent_run_id;
+      pool.runs[0]!.finish("done");
+      const tool = agentTool(pi);
+      await tool.execute(
+        "wait",
+        { action: "wait", id: a },
+        undefined,
+        undefined,
+        ctx,
+      );
+      const resume = (message: string) =>
+        tool.execute(
+          "message",
+          { action: "message", id: a, message },
+          undefined,
+          undefined,
+          ctx,
+        );
+      await Promise.all([resume("again"), resume("and this")]);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(pool.runs[0]!.prompted).toBe(2);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

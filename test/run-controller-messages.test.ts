@@ -12,20 +12,22 @@ describe("in-process queued run messages", () => {
     while (cleanups.length > 0) cleanups.pop()?.();
   });
 
-  /** A one-slot controller whose sessions' prompts each wait for a gate the test opens. */
-  function gatedController() {
+  /** A controller (one slot by default) whose sessions' prompts each wait for a gate the test opens. */
+  function gatedController(concurrency = 1) {
     const { recipeDir, workspaceDir, cleanup } = writeFixtureRecipe({
       subagents: ["helper"],
     });
     cleanups.push(cleanup);
     const prompts: string[] = [];
     const gates: Array<() => void> = [];
+    // The most prompts any one session had in flight at once.
+    const overlap = { now: 0, most: 0 };
     const bus = new AgentMessageBus();
     const controller = createInProcessRunController({
       recipe: resolveRecipe({ recipeDir }),
       cwd: workspaceDir,
       env: cleanEnv(),
-      concurrency: 1,
+      concurrency,
       messages: bus,
       sessionFactory: async () =>
         ({
@@ -33,7 +35,9 @@ describe("in-process queued run messages", () => {
             messages: [{ role: "assistant", content: "done" }],
             prompt: vi.fn(async (text: string) => {
               prompts.push(text);
+              overlap.most = Math.max(overlap.most, ++overlap.now);
               await new Promise<void>((resolve) => gates.push(resolve));
+              overlap.now -= 1;
             }),
             steer: vi.fn(async () => {}),
             followUp: vi.fn(async () => {}),
@@ -44,7 +48,7 @@ describe("in-process queued run messages", () => {
           dispose: vi.fn(async () => {}),
         }) as unknown as RecipeSessionHandle,
     });
-    return { controller, bus, prompts, gates };
+    return { controller, bus, prompts, gates, overlap };
   }
 
   it("holds a message for a queued run until its session is up", async () => {
@@ -107,6 +111,29 @@ describe("in-process queued run messages", () => {
     await expect(
       bus.send(second.agent_run_id, "first", "and this"),
     ).resolves.toBe("first");
+    gates.shift()!();
+    await controller.shutdown();
+  });
+
+  it("starts one turn when two callers resume the same finished run at once", async () => {
+    const { controller, prompts, gates, overlap } = gatedController(2);
+    const run = await controller.start({
+      name: "helper",
+      prompt: "one",
+      label: "first",
+    });
+    await vi.waitFor(() => expect(gates).toHaveLength(1));
+    gates.shift()!();
+    await controller.wait(run.agent_run_id);
+    await Promise.all([
+      controller.message(run.agent_run_id, "again"),
+      controller.message(run.agent_run_id, "and this"),
+    ]);
+    await vi.waitFor(() => expect(gates).toHaveLength(1));
+    expect(overlap.most).toBe(1);
+    expect(prompts.filter((prompt) => prompt.includes("again"))).toHaveLength(
+      1,
+    );
     gates.shift()!();
     await controller.shutdown();
   });
