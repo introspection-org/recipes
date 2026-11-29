@@ -162,6 +162,7 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
       const stop = new AbortController();
       const cancel = new AbortController();
       const started = new Set<string>();
+      const closed = new Map<string, AgentRunSummary>();
       const controller: AgentRunController = {
         ...deps.controller,
         async start(input) {
@@ -179,9 +180,19 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
             throw error;
           }
         },
+        // A run's last summary comes from its close: the controller drops the run then, before the batch forgets it.
+        async close(id) {
+          const run = await deps.controller.close(id);
+          if (runIds.has(id)) closed.set(id, run);
+          return run;
+        },
         forget(id) {
           if (runIds.delete(id))
-            addUsage(batch.forgotten, deps.controller.get(id));
+            addUsage(
+              batch.forgotten,
+              closed.get(id) ?? deps.controller.get(id),
+            );
+          closed.delete(id);
           deps.controller.forget?.(id);
         },
       };
