@@ -302,14 +302,29 @@ function unknownRun(id: string, controller: AgentRunController) {
   );
 }
 
-/** `batch batch-1a2b (explorer) [6 rows · 2 running · 1 queued] → <results>`, or its outcome once it ends. */
+/** `↑12k ↓3k · $0.120`: a batch's usage so far, or nothing before any. */
+function batchUsage(batch: AgentBatchSummary): string[] {
+  const usage = batch.usage;
+  if (!usage || usage.input_tokens + usage.output_tokens === 0) return [];
+  return [
+    tokenText(usage.input_tokens, usage.output_tokens),
+    costText(usage.cost_usd)!,
+  ];
+}
+
+/** `batch batch-1a2b (explorer) [6 rows · 3 done · 2 running · 1 queued · ↑12k ↓3k · $0.120] results: <path>`, or its outcome once it ends. */
 function batchLine(batch: AgentBatchSummary): string {
   const state = batch.error
-    ? `failed: ${batch.error}`
+    ? [`failed: ${batch.error}`]
     : batch.outcome
-      ? `${batch.outcome.completed} succeeded · ${batch.outcome.failed} failed · ${batch.outcome.already_completed} already done${batch.outcome.not_started ? ` · ${batch.outcome.not_started} not started` : ""}`
-      : `${batch.running} running · ${batch.queued} queued`;
-  return `batch ${batch.batch_id} (${batch.agent}) [${batch.rows} rows · ${state}] results: ${batch.results_path}`;
+      ? [
+          `${batch.outcome.completed} succeeded · ${batch.outcome.failed} failed · ${batch.outcome.already_completed} already done${batch.outcome.not_started ? ` · ${batch.outcome.not_started} not started` : ""}`,
+        ]
+      : [
+          ...(batch.done ? [`${batch.done} done`] : []),
+          `${batch.running} running · ${batch.queued} queued`,
+        ];
+  return `batch ${batch.batch_id} (${batch.agent}) [${[`${batch.rows} rows`, ...state, ...batchUsage(batch)].join(" · ")}] results: ${batch.results_path}`;
 }
 
 const WHILE_YOU_WAITED =
@@ -373,7 +388,7 @@ export function createAgentTool(
       "Message steers a running child at the next message boundary; on a settled child it resumes the same session.",
       ...(opts.batches
         ? [
-            "Batch runs one child per row with name and input, each labelled by its custom_id; wait, status or close take the batch id it returns.",
+            "Batch runs one child per row with name and input, each labelled by its custom_id, a row's cwd overriding the call's; with wait: true it returns the batch's outcome in the same call, else wait, status or close take the batch id it returns.",
           ]
         : []),
     ].join(" "),
@@ -432,11 +447,13 @@ export function createAgentTool(
             ...(params.directory ? { directory: params.directory } : {}),
             ...(params.cwd ? { cwd: params.cwd } : {}),
           });
+          if (params.wait)
+            return await waitForBatch(batch.batch_id, signal, onUpdate);
           return batchResult(batch, `Started ${batchLine(batch)}`);
         }
         if (params.id && opts.batches?.has(params.id)) {
           if (params.action === "wait") {
-            return await waitForBatch(params.id, signal);
+            return await waitForBatch(params.id, signal, onUpdate);
           }
           if (params.action === "close" && params.stop) {
             const batch = await opts.batches.stopNow(
@@ -577,16 +594,34 @@ export function createAgentTool(
   }
 
   /** Block until the batch ends, or a message arrives; an abort stops the wait, never the batch. */
-  async function waitForBatch(id: string, signal: AbortSignal | undefined) {
+  async function waitForBatch(
+    id: string,
+    signal: AbortSignal | undefined,
+    onUpdate?: (update: ReturnType<typeof batchResult>) => void,
+  ) {
     const batches = opts.batches!;
-    const end = await waitOrMessage(
-      (stop) => Promise.race([batches.settled(id), untilAborted(stop)]),
-      signal,
-      (messages) => {
-        const batch = batches.summary(id);
-        return batchResult(batch, stillRunning(messages, batchLine(batch)));
-      },
-    );
+    // The wait is the row on screen while it lasts, so it shows the batch's progress.
+    const showProgress = () => {
+      const batch = batches.summary(id);
+      if (!batch.outcome && !batch.error)
+        onUpdate?.(batchResult(batch, `Waiting for ${batchLine(batch)}`));
+    };
+    const progress = onUpdate ? setInterval(showProgress, 1000) : undefined;
+    progress?.unref?.();
+    showProgress();
+    let end;
+    try {
+      end = await waitOrMessage(
+        (stop) => Promise.race([batches.settled(id), untilAborted(stop)]),
+        signal,
+        (messages) => {
+          const batch = batches.summary(id);
+          return batchResult(batch, stillRunning(messages, batchLine(batch)));
+        },
+      );
+    } finally {
+      clearInterval(progress);
+    }
     if ("reply" in end) return end.reply;
     if (end.value)
       return batchResult(

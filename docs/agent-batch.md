@@ -39,13 +39,17 @@ any row starts, with the line it is on.
 
 Each row runs under its `custom_id` as its label, so the subagent is told its
 name, and other agents of the session can message it by that name. A `cwd`
-starts every row in that folder, as it does a single run; `input` and
-`directory` still resolve from the session's working directory.
+starts every row in that folder, as it does a single run, and a row's own
+`cwd` overrides it for that row: one row per worktree. Every folder is checked
+before any row starts. `input` and `directory` still resolve from the
+session's working directory.
 
 ## Waiting and results
 
-`wait` with the batch id ends when the batch does, with a short summary and
-not every row's output:
+`wait: true` on the `batch` call starts the batch and waits in the same call;
+`wait` with the batch id waits on one already started. Either ends when the
+batch does, or when a message arrives or the call is aborted (the batch keeps
+running), with a short summary and not every row's output:
 
 ```text
 batch batch-3f2a91c07b4e (eval-runner) [24 rows · 23 succeeded · 1 failed · 0 already done] results: .pi/agents/batches/batch-3f2a91c07b4e/results.jsonl
@@ -53,7 +57,9 @@ batch batch-3f2a91c07b4e (eval-runner) [24 rows · 23 succeeded · 1 failed · 0
 
 Each row's result is appended to `results.jsonl` as it finishes, in
 [`runBatch`'s results format](batch.md#results-format): read it for each
-row's output. A row's completion is reported there, not announced to the
+row's output. While a wait lasts, its line shows the batch's progress (rows
+done, running and queued, tokens and cost), and the running rows stay in the
+agents widget. A row's completion is reported there, not announced to the
 agent on its own. `status` with the batch id reads its counts at any time.
 ## Stopping a batch
 
