@@ -19,10 +19,11 @@ The `specs` workflow runs on a pull request that changes `specs/**` or the runti
 - `quint run` samples 50,000 traces of up to 30 steps.
 - TLC checks every reachable state of the TLA+ that `quint compile --target tlaplus` writes. This
   is the exhaustive check: on CI's runner it found no violation in any of the 487,469 distinct states
-  (4,218,053 generated, depth 23), in 21 s
-  ([run 46224765708](https://github.com/introspection-org/recipes/actions/runs/46224765708); 14 s and
-  4.3 GB in the comparison's run). Apalache's `quint verify`, which is bounded, did not finish 8 steps
-  in 20 minutes there, and the state graph is 23 deep, so it is not used.
+  (4,218,053 generated, depth 23), in 16 s with a 2 GB heap and a peak resident set of 1.4 GiB
+  ([run 46227355542](https://github.com/introspection-org/recipes/actions/runs/46227355542)). TLC
+  keeps its state queue on disk; the heap is what runs out first, and the job says to raise `HEAP`
+  in `specs.yml` or shrink the constants when it does. Apalache's `quint verify`, which is bounded,
+  did not finish 8 steps in 20 minutes there, and the state graph is 23 deep, so it is not used.
 
 Nothing runs on a push to main, and the `today/` models, which fail by design, never run in CI.
 Started by hand, it takes `samples` and `run_steps` for `quint run` (`samples` defaults to 500,000,
