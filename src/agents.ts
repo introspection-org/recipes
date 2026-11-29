@@ -528,6 +528,8 @@ export function createAgentTool(
     settle: (stop: AbortSignal | undefined) => Promise<T>,
     signal: AbortSignal | undefined,
     onMessage: (messages: AgentRunMessage[]) => R | undefined,
+    // Whether what it waited on settled as a failure: its messages then stay in the inbox.
+    failed: (value: T) => boolean = () => false,
   ): Promise<{ reply: R } | { value: T; held: AgentRunMessage[] }> {
     const inbox = opts.inbox;
     // Without an inbox nothing else ends the wait, so `settle` gets the caller's signal as it is.
@@ -545,6 +547,10 @@ export function createAgentTool(
         settled.then((value) => ({ value })),
         arrived,
       ]);
+      if ("value" in first && failed(first.value)) {
+        await wait.end({ keep: true });
+        return { value: first.value, held: [] };
+      }
       const held = await wait.end();
       if ("value" in first) return { value: first.value, held };
       const reply = signal?.aborted ? undefined : onMessage(held);
@@ -625,6 +631,8 @@ export function createAgentTool(
             ? result(run, stillRunning(messages, runLine(run)))
             : undefined;
         },
+        // The wait fails (it throws below), so what it took stays for the next one.
+        (outcome) => "error" in outcome && (!signal?.aborted || !current()),
       );
     } finally {
       clearInterval(progress);
@@ -633,11 +641,7 @@ export function createAgentTool(
     let run: AgentRunSummary;
     if ("error" in end.value) {
       const fallback = current();
-      if (!signal?.aborted || !fallback) {
-        // The wait fails, so what it took is held again for the next one.
-        await opts.inbox?.restore(end.held);
-        throw end.value.error;
-      }
+      if (!signal?.aborted || !fallback) throw end.value.error;
       run = fallback;
     } else {
       run = end.value.summary;

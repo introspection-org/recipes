@@ -103,8 +103,11 @@ function kindOf(messages: readonly AgentRunMessage[]): AgentMessageDelivery {
 export interface InboxWait {
   /** Resolves when a message comes for this wait, or its signal aborts. */
   arrived: Promise<void>;
-  /** End the wait: its result, in send order. */
-  end(): Promise<AgentRunMessage[]>;
+  /**
+   * End the wait: its result, in send order. With `keep`, the wait failed: what it
+   * took stays in the inbox, put back in the same command, so nothing overtakes it.
+   */
+  end(options?: { keep?: boolean }): Promise<AgentRunMessage[]>;
 }
 
 interface OpenWait {
@@ -211,14 +214,6 @@ export class AgentInbox {
   private hold(messages: readonly AgentRunMessage[]): void {
     this.held.push(...messages);
     this.held.sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
-  }
-
-  /** Messages a wait took and could not report: held again, in the order they were accepted. */
-  restore(messages: readonly AgentRunMessage[]): Promise<void> {
-    return this.command(() => {
-      if (this.phase === "closed") return;
-      this.hold(messages);
-    });
   }
 
   private async hand(
@@ -375,7 +370,7 @@ export class AgentInbox {
         wait.resolve();
       }
     });
-    return { arrived, end: () => this.waitEnded(wait) };
+    return { arrived, end: (options) => this.waitEnded(wait, options?.keep) };
   }
 
   /**
@@ -385,12 +380,17 @@ export class AgentInbox {
    * still has an older message to read, a result goes to it as steers behind
    * that one instead, and comes back empty.
    */
-  private waitEnded(wait: OpenWait): Promise<AgentRunMessage[]> {
+  private waitEnded(wait: OpenWait, keep = false): Promise<AgentRunMessage[]> {
     return this.command(async () => {
       const index = this.waits.indexOf(wait);
       if (index < 0) return wait.got.splice(0);
       this.waits.splice(index, 1);
       const result = wait.got.splice(0);
+      if (keep) {
+        this.hold(result);
+        if (this.waits.length === 0) this.phase = this.beforeWait;
+        return [];
+      }
       const last = this.waits.length === 0;
       if (last) this.phase = this.beforeWait;
       if (last && wait.call === this.calls) result.push(...this.take());

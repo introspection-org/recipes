@@ -210,3 +210,38 @@ describe("a wait on a run the controller cannot find", () => {
     expect(inbox.needsTurn()).toBe(true);
   });
 });
+
+describe("a wait that fails as a steer arrives", () => {
+  it("keeps the follow-up it held ahead of the steer", async () => {
+    const pi = piSession();
+    const inbox = new AgentInbox(pi.send);
+    (inbox as { attach?: (view: unknown) => void }).attach?.(pi.view);
+    await inbox.deliver(followUp("A"));
+    const controller = {
+      list: () => [],
+      get: () => null,
+      wait: async () => {
+        throw new Error("Unknown agent run: agent-run-9");
+      },
+    } as unknown as AgentRunController;
+    const tool = createAgentTool(controller, new Map([["explorer", {}]]), {
+      inbox,
+    });
+    const waited = tool.execute(
+      "w",
+      { action: "wait", id: "agent-run-9" },
+      undefined,
+      undefined,
+      {} as any,
+    );
+    // B arrives the moment the failed wait has taken A, if it ever does.
+    for (let tick = 0; tick < 50 && inbox.holding() > 0; tick++)
+      await Promise.resolve();
+    const steered = inbox.deliver(steer("B"));
+    await Promise.all([waited, steered]);
+    expect(pi.queue.map((rendered) => rendered.split("\n")[1])).toEqual([
+      "A",
+      "B",
+    ]);
+  });
+});
