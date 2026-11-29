@@ -1,0 +1,384 @@
+name: spec-compare
+
+# Runs the same small model of root's inbox through Quint, TLA+ (PlusCal and TLC) and P, and
+# the full agent runtime spec through Apalache and TLC, measuring each. For discussion on
+# spec/compare-quint-tla-p only; never runs on main or on pull requests.
+on:
+  push:
+    branches:
+      - spec/compare-quint-tla-p
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: spec-compare-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  QUINT: "@informalsystems/quint@0.35.0"
+  TLA_VERSION: v1.7.4
+  TLA_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+  P_VERSION: 3.1.0
+  SAMPLES: 10000
+
+jobs:
+  quint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RESULTS: ${{ github.workspace }}/results-quint.md
+    steps:
+      - uses: actions/checkout@v7
+      - run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Fetch Quint, and Apalache with a one-step verify
+        run: |
+          npx --yes "$QUINT" --version
+          npx --yes "$QUINT" verify specs/compare/quint/fixed.qnt --main=fixed2 --invariant=inOrder --max-steps=1
+          echo "| quint | setup | node, java, quint, apalache | | | $(( $(date +%s) - T0 ))s | | | |" >> "$RESULTS"
+
+      - name: quint run, today
+        working-directory: specs/compare/quint
+        run: |
+          mkdir -p "$RUNNER_TEMP/traces"
+          ../measure.sh quint run today-3 violation 600 -- npx --yes "$QUINT" run today.qnt --main=today --invariant=inOrder \
+            --max-steps=15 --max-samples="$SAMPLES" --seed=1 --out-itf="$RUNNER_TEMP/traces/quint-today.itf.json"
+      - name: quint run, fixed at 2, 3 and 4 messages
+        if: ${{ !cancelled() }}
+        working-directory: specs/compare/quint
+        run: |
+          for n in 2 3 4; do
+            ../measure.sh quint run "fixed-$n" ok 600 -- npx --yes "$QUINT" run fixed.qnt --main="fixed$n" --invariant=inOrder \
+              --max-steps=$((5 * n)) --max-samples="$SAMPLES" --seed=1 || s=1
+          done
+          exit "${s:-0}"
+      - name: quint verify, today
+        if: ${{ !cancelled() }}
+        working-directory: specs/compare/quint
+        env:
+          STEPS: 15
+        run: ../measure.sh quint verify today-3 violation 600 -- npx --yes "$QUINT" verify today.qnt --main=today --invariant=inOrder --max-steps=15
+      - name: quint verify, fixed at 2, 3 and 4 messages
+        if: ${{ !cancelled() }}
+        working-directory: specs/compare/quint
+        run: |
+          for n in 2 3 4; do
+            STEPS=$((5 * n)) ../measure.sh quint verify "fixed-$n" ok 600 -- npx --yes "$QUINT" verify fixed.qnt --main="fixed$n" \
+              --invariant=inOrder --max-steps=$((5 * n)) || s=1
+          done
+          exit "${s:-0}"
+      - name: Export traces (the fixed witness and sampled traces)
+        if: ${{ !cancelled() }}
+        working-directory: specs/compare/quint
+        run: |
+          ../measure.sh quint run witness-3 violation 600 -- npx --yes "$QUINT" run fixed.qnt --main=fixed3 --invariant=notAllRead \
+            --max-steps=15 --max-samples="$SAMPLES" --seed=1 --out-itf="$RUNNER_TEMP/traces/quint-witness.itf.json"
+          mkdir -p "$RUNNER_TEMP/traces/quint-sampled"
+          npx --yes "$QUINT" run fixed.qnt --main=fixed3 --invariant=inOrder --max-steps=15 --max-samples=200 --n-traces=20 \
+            --out-itf="$RUNNER_TEMP/traces/quint-sampled/t{seq}.itf.json"
+      - name: A trace recorded from TypeScript, checked against the spec
+        if: ${{ !cancelled() }}
+        run: |
+          rec="$RUNNER_TEMP/recorded"
+          node specs/compare/conformance/record.ts "$rec" 2
+          cp specs/compare/quint/root.qnt "$rec/"
+          cd "$rec"
+          "$GITHUB_WORKSPACE/specs/compare/measure.sh" quint test recorded-ts ok 600 -- npx --yes "$QUINT" test recorded.qnt --main=recorded
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: traces-quint
+          path: ${{ runner.temp }}/traces
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: results-quint
+          path: ${{ env.RESULTS }}
+
+  tlc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    env:
+      RESULTS: ${{ github.workspace }}/results-tlc.md
+    steps:
+      - uses: actions/checkout@v7
+      - run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Fetch tla2tools.jar
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/tla2tools.jar" "https://github.com/tlaplus/tlaplus/releases/download/$TLA_VERSION/tla2tools.jar"
+          echo "$TLA_SHA256  $RUNNER_TEMP/tla2tools.jar" | sha256sum -c
+          echo "JAR=$RUNNER_TEMP/tla2tools.jar" >> "$GITHUB_ENV"
+          echo "| tlc | setup | java, tla2tools.jar | | | $(( $(date +%s) - T0 ))s | | | |" >> "$RESULTS"
+      - name: Translate the PlusCal
+        working-directory: specs/compare/tla
+        run: |
+          java -cp "$JAR" pcal.trans -nocfg Root.tla
+          git diff --stat -- Root.tla
+          mkdir -p "$RUNNER_TEMP/translated" && cp Root.tla "$RUNNER_TEMP/translated/"
+
+      - name: TLC, today
+        working-directory: specs/compare/tla
+        run: |
+          mkdir -p "$RUNNER_TEMP/traces"
+          ../measure.sh tlc check today-3 violation 600 -- java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -deadlock -workers 1 \
+            -metadir "$RUNNER_TEMP/tlc/today" -config today.cfg Root.tla
+          cp "$RUNNER_TEMP/log-tlc-check-today-3.txt" "$RUNNER_TEMP/traces/tlc-today.txt"
+      - name: TLC, fixed at 2, 3 and 4 messages
+        if: ${{ !cancelled() }}
+        working-directory: specs/compare/tla
+        run: |
+          for n in 2 3 4; do
+            ../measure.sh tlc check "fixed-$n" ok 600 -- java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -deadlock -workers 1 \
+              -metadir "$RUNNER_TEMP/tlc/fixed$n" -config "fixed$n.cfg" Root.tla || s=1
+          done
+          exit "${s:-0}"
+      - name: Export the fixed witness trace
+        if: ${{ !cancelled() }}
+        working-directory: specs/compare/tla
+        run: |
+          ../measure.sh tlc check witness-3 violation 600 -- java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -deadlock -workers 1 \
+            -metadir "$RUNNER_TEMP/tlc/witness" -config witness3.cfg Root.tla
+          cp "$RUNNER_TEMP/log-tlc-check-witness-3.txt" "$RUNNER_TEMP/traces/tlc-witness.txt"
+      - uses: actions/setup-node@v7
+        if: ${{ !cancelled() }}
+        with:
+          node-version: 24
+      - name: A trace recorded from TypeScript, checked against the spec
+        if: ${{ !cancelled() }}
+        run: |
+          rec="$RUNNER_TEMP/recorded"
+          node specs/compare/conformance/record.ts "$rec" 2
+          cp specs/compare/tla/Root.tla "$rec/"
+          cd "$rec"
+          # NotMatched is violated exactly when TLC matches every recorded step.
+          "$GITHUB_WORKSPACE/specs/compare/measure.sh" tlc trace-check recorded-ts violation 600 -- java -cp "$JAR" tlc2.TLC -deadlock \
+            -metadir "$RUNNER_TEMP/tlc/recorded" -config Recorded.cfg Recorded.tla
+
+      - name: Quint compiled to TLA+, then TLC
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          ROOT: ${{ github.workspace }}
+        run: |
+          gen="$RUNNER_TEMP/generated" && mkdir -p "$gen"
+          start=$(date +%s)
+          npx --yes "$QUINT" --version
+          echo "| quint→tlc | setup | quint, apalache (compile) | | | $(( $(date +%s) - start ))s | | | |" >> "$RESULTS"
+          compile() { # <file> <main> <invariant> <name>
+            npx --yes "$QUINT" compile --target tlaplus --main="$2" --invariant="$3" "$1" > "$gen/$4.raw"
+            mod=$(grep -oP '^-+ MODULE \K\w+' "$gen/$4.raw" | head -1)
+            mkdir -p "$gen/$4" && cp "$gen/$4.raw" "$gen/$4/$mod.tla"
+            echo "==== $4 ($mod.tla)" >&2; cat "$gen/$4/$mod.tla" >&2
+            printf 'INIT init\nNEXT step\nINVARIANT %s\n' "$3" > "$gen/$4/$mod.cfg"
+            echo "$mod"
+          }
+          run_tlc() { # <name> <variant> <expect> <limit>
+            mod=$(compile "$5" "$6" "$7" "$1" | tail -1)
+            cd "$gen/$1"
+            "$ROOT/specs/compare/measure.sh" tlc quint-generated "$2" "$3" "$4" -- java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -deadlock \
+              -workers 1 -metadir "$RUNNER_TEMP/tlc/gen-$1" -config "$mod.cfg" "$mod.tla" || s=1
+            cd "$ROOT"
+          }
+          run_tlc today today-3 violation 600 specs/compare/quint/today.qnt today inOrder
+          for n in 2 3 4; do
+            run_tlc "fixed$n" "fixed-$n" ok 600 specs/compare/quint/fixed.qnt "fixed$n" inOrder
+          done
+          exit "${s:-0}"
+      - name: Full runtime.qnt compiled to TLA+, then TLC
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        working-directory: specs/compare/full
+        run: |
+          gen="$RUNNER_TEMP/generated/full" && mkdir -p "$gen"
+          npx --yes "$QUINT" compile --target tlaplus --main=agents --invariant=safe runtime.qnt > "$gen/raw.tla"
+          mod=$(grep -oP '^-+ MODULE \K\w+' "$gen/raw.tla" | head -1)
+          cp "$gen/raw.tla" "$gen/$mod.tla" && cat "$gen/$mod.tla"
+          printf 'INIT init\nNEXT step\nINVARIANT safe\n' > "$gen/$mod.cfg"
+          cd "$gen"
+          "$GITHUB_WORKSPACE/specs/compare/measure.sh" tlc quint-generated full-runtime ok 1200 -- java -XX:+UseParallelGC -Xmx12g \
+            -cp "$JAR" tlc2.TLC -deadlock -workers auto -metadir "$RUNNER_TEMP/tlc/full" -config "$mod.cfg" "$mod.tla"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: tla-translated-and-generated
+          path: |
+            ${{ runner.temp }}/translated
+            ${{ runner.temp }}/generated
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: traces-tlc
+          path: ${{ runner.temp }}/traces
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: results-tlc
+          path: ${{ env.RESULTS }}
+
+  p:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RESULTS: ${{ github.workspace }}/results-p.md
+    steps:
+      - uses: actions/checkout@v7
+      - run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - name: Install P
+        run: |
+          dotnet tool install --global P --version "$P_VERSION"
+          p --version || true
+          echo "| p | setup | .NET 8, P | | | $(( $(date +%s) - T0 ))s | | | |" >> "$RESULTS"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: p compile
+        working-directory: specs/compare/p
+        run: |
+          start=$(date +%s.%N)
+          p compile
+          echo "| p | compile | | | ok | $(awk -v a="$start" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }')s | | | |" >> "$RESULTS"
+
+      - name: p check, today
+        working-directory: specs/compare/p
+        env:
+          P_OUT: ${{ runner.temp }}/p/today
+        run: |
+          mkdir -p "$RUNNER_TEMP/traces"
+          ../measure.sh p check today-3 violation 600 -- p check -tc tcToday3 -s "$SAMPLES" --max-steps 60 --seed 1 -o "$P_OUT"
+          cp "$P_OUT/trace.json" "$RUNNER_TEMP/traces/p-today.trace.json" || true
+      - name: p check, fixed at 2, 3 and 4 messages
+        if: ${{ !cancelled() }}
+        working-directory: specs/compare/p
+        run: |
+          for n in 2 3 4; do
+            P_OUT="$RUNNER_TEMP/p/fixed$n" ../measure.sh p check "fixed-$n" ok 600 -- p check -tc "tcFixed$n" -s "$SAMPLES" \
+              --max-steps $((20 * n)) --seed 1 -o "$RUNNER_TEMP/p/fixed$n" || s=1
+          done
+          exit "${s:-0}"
+      - name: Export the fixed witness trace
+        if: ${{ !cancelled() }}
+        working-directory: specs/compare/p
+        env:
+          P_OUT: ${{ runner.temp }}/p/witness
+        run: |
+          ../measure.sh p check witness-3 violation 600 -- p check -tc tcWitness3 -s "$SAMPLES" --max-steps 60 --seed 1 -o "$P_OUT"
+          cp "$P_OUT/trace.json" "$RUNNER_TEMP/traces/p-witness.trace.json"
+          find "$P_OUT" -type f | head -20
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: traces-p
+          path: ${{ runner.temp }}/traces
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: results-p
+          path: ${{ env.RESULTS }}
+
+  # The full runtime.qnt from #607, sampled as its CI does and then model-checked by Apalache
+  # at growing depth until a run times out.
+  full:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    env:
+      RESULTS: ${{ github.workspace }}/results-full.md
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npx --yes "$QUINT" verify specs/compare/quint/fixed.qnt --main=fixed2 --invariant=inOrder --max-steps=1
+      - name: quint run, 50,000 traces of 30 steps
+        working-directory: specs/compare/full
+        run: |
+          ../measure.sh quint run full-runtime ok 1200 -- npx --yes "$QUINT" run runtime.qnt --main=agents --invariant=safe \
+            --max-steps=30 --max-samples=50000 --seed=1
+      - name: quint verify at 8, 12 and 16 steps
+        if: ${{ !cancelled() }}
+        working-directory: specs/compare/full
+        run: |
+          for k in 8 12 16; do
+            STEPS=$k ../measure.sh quint verify "full-runtime-$k" ok 1200 -- npx --yes "$QUINT" verify runtime.qnt --main=agents \
+              --invariant=safe --max-steps=$k || s=1
+            tail -1 "$RESULTS" | grep -q '| timeout |' && break
+          done
+          exit "${s:-0}"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: results-full
+          path: ${{ env.RESULTS }}
+
+  conformance:
+    needs: [quint, tlc, p]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: traces-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/traces
+      - run: ls -R "$RUNNER_TEMP/traces"
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Replay each checker's traces against the TypeScript inbox
+        run: SPEC_TRACES="$RUNNER_TEMP/traces" pnpm exec vitest run specs/compare/conformance --reporter=verbose
+
+  report:
+    needs: [quint, tlc, p, full, conformance]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: results-*
+          merge-multiple: true
+          path: results
+      - name: One table, and each job's minutes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "## Results"
+            echo
+            echo "| tool | mode | variant | expected | result | wall | peak memory | explored | trace length |"
+            echo "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"
+            cat results/results-quint.md results/results-tlc.md results/results-p.md results/results-full.md 2>/dev/null
+            echo
+            echo "## Job minutes"
+            echo
+            echo "| job | conclusion | minutes |"
+            echo "| --- | --- | --- |"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" --jq \
+              '.jobs[] | select(.completed_at != null) | "| \(.name) | \(.conclusion) | \((((.completed_at | fromdate) - (.started_at | fromdate)) / 60 * 10 | floor) / 10) |"'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$GITHUB_STEP_SUMMARY"
