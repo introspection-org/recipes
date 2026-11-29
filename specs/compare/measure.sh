@@ -65,7 +65,7 @@ else
     json=$(find "${P_OUT:-/nonexistent}" -name '*.json' 2>/dev/null | grep -v schedule | head -1)
     if [ -n "$json" ]; then
       cp "$json" "${P_OUT}/trace.json"
-      trace=$(node -e 'const l=JSON.parse(require("fs").readFileSync(process.argv[1]));console.log(l.map(e=>[e.type??e.Type,e.details??e.Details??{}]).filter(([t,d])=>t==="MonitorProcessEvent"&&String(d.event??d.Event).includes("eState")&&String(d.monitor??d.Monitor).includes("InOrder")).length)' "$json")
+      trace=$(node -e 'const l=JSON.parse(require("fs").readFileSync(process.argv[1]));console.log(l.filter(e=>e.type==="Announce"&&e.details.event==="eState").length)' "$json")
     fi
     ;;
   esac

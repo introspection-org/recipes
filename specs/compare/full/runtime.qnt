@@ -18,12 +18,12 @@
 //      is read, which is how root's inbox knows what Pi has read (root has no clearQueue).
 module runtime {
   import pi.* from "./pi"
-  import inbox as ix from "./inbox"
+  import inbox.* from "./inbox"
 
   const AGENTS: Set[str]
   const MESSAGES: int
 
-  var ib: str -> ix::Inbox
+  var ib: str -> Inbox
   var sess: str -> Session
   var seen: str -> List[Msg]
   var accepted: str -> List[Msg]
@@ -32,7 +32,7 @@ module runtime {
   var readWhileClosed: bool
 
   action init = all {
-    ib' = AGENTS.mapBy(_ => ix::init),
+    ib' = AGENTS.mapBy(_ => fresh),
     sess' = AGENTS.mapBy(_ => idle),
     seen' = AGENTS.mapBy(_ => List()),
     accepted' = AGENTS.mapBy(_ => List()),
@@ -42,17 +42,17 @@ module runtime {
   }
 
   // Apply an inbox step for `a`: hand its steers to the session, record what the model read.
-  action apply(a: str, o: ix::Out, s: Session, r: List[Msg]): bool = all {
-    ib' = ib.set(a, ix::read(o.inbox, r)),
+  action apply(a: str, o: Out, s: Session, r: List[Msg]): bool = all {
+    ib' = ib.set(a, onRead(o.inbox, r)),
     sess' = sess.set(a, steer(s, o.steer)),
     seen' = seen.set(a, seen.get(a).concat(o.result).concat(r)),
     dropped' = dropped.set(a, dropped.get(a).concat(o.dropped)),
-    readWhileClosed' = if (ib.get(a).phase == ix::Closed and r.concat(o.result).length() > 0) true else readWhileClosed,
+    readWhileClosed' = if (ib.get(a).phase == Closed and r.concat(o.result).length() > 0) true else readWhileClosed,
   }
 
   action send(a: str, k: Kind): bool = {
     val m = { id: nextId, kind: k }
-    val o = ix::send(ib.get(a), m)
+    val o = onSend(ib.get(a), m)
     all {
       nextId < MESSAGES,
       nextId' = nextId + 1,
@@ -62,65 +62,80 @@ module runtime {
   }
 
   action sessionUp(a: str): bool = {
-    val o = ix::sessionUp(ib.get(a))
+    val o = onSessionUp(ib.get(a))
     val r = runStart(sess.get(a), o.prompt)
-    all { ib.get(a).phase == ix::Starting, apply(a, o, r.session, r.read), accepted' = accepted, nextId' = nextId }
+    all { ib.get(a).phase == Starting, apply(a, o, r.session, r.read), accepted' = accepted, nextId' = nextId }
   }
 
   // Root's idle-gated delivery, or a child's loop, starts a turn for what is held; a user may too.
   action turnStarted(a: str): bool = {
-    val o = ix::turnStarted(ib.get(a))
+    val o = onTurnStarted(ib.get(a))
     val r = runStart(sess.get(a), o.prompt)
-    all { ib.get(a).phase == ix::Idle, not(sess.get(a).streaming), apply(a, o, r.session, r.read), accepted' = accepted, nextId' = nextId }
+    all { ib.get(a).phase == Idle, not(sess.get(a).streaming), apply(a, o, r.session, r.read), accepted' = accepted, nextId' = nextId }
   }
 
   action piModelStep(a: str): bool = {
     val s = sess.get(a)
     val r = modelStep(s)
-    all { s.streaming, not(s.inTool), not(s.ending), ib.get(a).phase == ix::Busy,
-      apply(a, ix::out(ib.get(a)), r.session, r.read), accepted' = accepted, nextId' = nextId }
+    all { s.streaming, not(s.inTool), not(s.ending), ib.get(a).phase == Busy,
+      apply(a, outcome(ib.get(a)), r.session, r.read), accepted' = accepted, nextId' = nextId }
   }
 
   action waitStarted(a: str): bool = {
     val s = sess.get(a)
-    all { s.streaming, not(s.inTool), not(s.ending), ib.get(a).phase == ix::Busy,
-      apply(a, ix::waitStarted(ib.get(a)), { ...s, inTool: true }, List()), accepted' = accepted, nextId' = nextId }
+    all { s.streaming, not(s.inTool), not(s.ending), ib.get(a).phase == Busy,
+      apply(a, onWaitStarted(ib.get(a)), { ...s, inTool: true }, List()), accepted' = accepted, nextId' = nextId }
   }
 
   action waitEnded(a: str): bool = {
     val s = sess.get(a)
-    all { ib.get(a).phase == ix::Waiting,
-      apply(a, ix::waitEnded(ib.get(a)), { ...s, inTool: false }, List()), accepted' = accepted, nextId' = nextId }
+    all { ib.get(a).phase == Waiting, ib.get(a).from == Busy,
+      apply(a, onWaitEnded(ib.get(a)), { ...s, inTool: false }, List()), accepted' = accepted, nextId' = nextId }
+  }
+
+  // A child's loop waits on its runs between turns; what it receives opens its next turn.
+  action loopWaitStarted(a: str): bool = all {
+    ib.get(a).phase == Idle, not(sess.get(a).streaming),
+    apply(a, onWaitStarted(ib.get(a)), sess.get(a), List()), accepted' = accepted, nextId' = nextId,
+  }
+
+  action loopWaitEnded(a: str): bool = {
+    val o = onWaitEnded(ib.get(a))
+    val r = runStart(sess.get(a), o.result)
+    all { ib.get(a).phase == Waiting, ib.get(a).from == Idle,
+      apply(a, { ...o, result: List(), inbox: { ...o.inbox, phase: if (o.result.length() > 0) Busy else Idle } },
+        if (o.result.length() > 0) r.session else sess.get(a), if (o.result.length() > 0) r.read else List()),
+      accepted' = accepted, nextId' = nextId }
   }
 
   action piWouldStop(a: str): bool = {
     val s = sess.get(a)
     val r = wouldStop(s)
-    all { s.streaming, not(s.inTool), not(s.ending), s.steerQ.length() == 0, ib.get(a).phase == ix::Busy,
-      apply(a, ix::out(ib.get(a)), r.session, r.read), accepted' = accepted, nextId' = nextId }
+    all { s.streaming, not(s.inTool), not(s.ending), s.steerQ.length() == 0, ib.get(a).phase == Busy,
+      apply(a, outcome(ib.get(a)), r.session, r.read), accepted' = accepted, nextId' = nextId }
   }
 
   action piEndCheck(a: str): bool = {
     val s = sess.get(a)
-    all { s.ending, ib.get(a).phase == ix::Busy,
-      apply(a, ix::out(ib.get(a)), endCheck(s), List()), accepted' = accepted, nextId' = nextId }
+    all { s.ending, ib.get(a).phase == Busy,
+      apply(a, outcome(ib.get(a)), endCheck(s), List()), accepted' = accepted, nextId' = nextId }
   }
 
   action turnEnded(a: str): bool = {
     val s = sess.get(a)
-    all { s.settling, ib.get(a).phase == ix::Busy,
-      apply(a, ix::turnEnded(ib.get(a)), clear(runEnded(s)), List()), accepted' = accepted, nextId' = nextId }
+    all { s.settling, ib.get(a).phase == Busy,
+      apply(a, onTurnEnded(ib.get(a)), clear(runEnded(s)), List()), accepted' = accepted, nextId' = nextId }
   }
 
   action close(a: str): bool = all {
-    ib.get(a).phase != ix::Closed,
-    apply(a, ix::close(ib.get(a)), idle, List()), accepted' = accepted, nextId' = nextId,
+    ib.get(a).phase != Closed,
+    apply(a, onClose(ib.get(a)), idle, List()), accepted' = accepted, nextId' = nextId,
   }
 
   action step = {
     nondet a = AGENTS.oneOf()
     nondet k = Set(Steer, FollowUp).oneOf()
-    any { send(a, k), sessionUp(a), turnStarted(a), piModelStep(a), waitStarted(a), waitEnded(a), piWouldStop(a), piEndCheck(a), turnEnded(a), close(a) }
+    any { send(a, k), sessionUp(a), turnStarted(a), piModelStep(a), waitStarted(a), waitEnded(a), loopWaitStarted(a), loopWaitEnded(a), piWouldStop(a), piEndCheck(a), turnEnded(a), close(a) }
   }
 
   pure def count(l: List[Msg], id: int): int = l.foldl(0, (n, m) => if (m.id == id) n + 1 else n)
@@ -139,11 +154,17 @@ module runtime {
   val nothingStranded = AGENTS.forall(a => sess.get(a).streaming or sess.get(a).settling or
     (sess.get(a).steerQ.length() == 0 and sess.get(a).followQ.length() == 0))
 
-  val safe = inOrder and exactlyOnce and nothingReadWhileClosed and nothingStranded
+  // A wait between turns with something held has something to end with, so it ends.
+  val waitsWake = AGENTS.forall(a => {
+    val i = ib.get(a)
+    not(i.phase == Waiting and i.from == Idle and i.held.length() > 0 and not(i.woken))
+  })
+
+  val safe = inOrder and exactlyOnce and nothingReadWhileClosed and nothingStranded and waitsWake
 
   // Reachability witnesses: each should be violated, showing the model reads messages at all.
   val noAgentReadsThree = AGENTS.forall(a => seen.get(a).length() < 3)
-  val noWaitReportsAMessage = AGENTS.forall(a => ib.get(a).phase != ix::Waiting or ib.get(a).held.length() == 0)
+  val noWaitReportsAMessage = AGENTS.forall(a => ib.get(a).phase != Waiting or ib.get(a).held.length() == 0)
 }
 
 module agents {

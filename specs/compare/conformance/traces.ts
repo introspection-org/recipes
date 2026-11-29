@@ -54,30 +54,11 @@ export function fromTlc(text: string): State[] {
   });
 }
 
-// The P checker's JSON trace: one MonitorProcessEvent per announced eState and observing monitor.
-export function fromP(log: unknown[], monitor = "InOrder"): State[] {
-  const states: State[] = [];
-  for (const entry of log as {
-    type?: string;
-    details?: Record<string, unknown>;
-  }[]) {
-    const d = entry.details ?? {};
-    if (
-      entry.type !== "MonitorProcessEvent" ||
-      !String(d.event ?? "").includes("eState")
-    )
-      continue;
-    if (!String(d.monitor ?? "").includes(monitor)) continue;
-    const p = d.payload as Record<string, unknown>;
-    const get = (k: string) => p[k] ?? p[k[0].toUpperCase() + k.slice(1)];
-    states.push({
-      streaming: Boolean(get("streaming")),
-      inTool: Boolean(get("inTool")),
-      steerQ: ((get("steerQ") as unknown[]) ?? []).map(Number),
-      held: ((get("held") as unknown[]) ?? []).map(Number),
-      seen: ((get("seen") as unknown[]) ?? []).map(Number),
-      nextId: Number(get("nextId")),
-    });
-  }
-  return states;
+// The P checker's JSON trace: an `Announce` entry carries each announced eState as JSON.
+export function fromP(
+  log: { type: string; details: { event?: string; payload?: unknown } }[],
+): State[] {
+  return log
+    .filter((e) => e.type === "Announce" && e.details.event === "eState")
+    .map((e) => e.details.payload as State);
 }
