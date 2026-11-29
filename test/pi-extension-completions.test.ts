@@ -438,9 +438,9 @@ describe("subagent usage", () => {
       const id = started?.details?.agent?.agent_run_id as string;
       // The run shows in the subagents panel from its start, before it reports anything.
       const panel = ctx.ui.setWidget.mock.calls.at(-1);
-      expect(panel?.[1]).toEqual(
-        expect.arrayContaining([expect.stringContaining("explorer")]),
-      );
+      expect(
+        typeof panel?.[1] === "function" ? panel[1]().render(1000) : panel?.[1],
+      ).toEqual(expect.arrayContaining([expect.stringContaining("explorer")]));
 
       const assistantEnd = (output: number, cost: number) =>
         childOpts.onEvent({
