@@ -98,21 +98,21 @@ export function runUsage(
 
 /**
  * A run's own usage plus what it reported for work it ran elsewhere, as one
- * figure. A reported cost is not on the run's subscription, so it drops `(sub)`.
+ * figure. A run that reports usage at all, even none yet, runs work off its
+ * subscription, so it never shows `(sub)`.
  */
 export function combinedUsage(
   own: RunUsage | undefined,
   reported: ReportedUsage | undefined,
 ): RunUsage | undefined {
-  if (
+  const empty =
     !reported ||
-    reported.input_tokens + reported.output_tokens + reported.cost_usd === 0
-  )
-    return own;
-  const pricing =
-    reported.cost_usd > 0
-      ? { subscription: false, priced: true }
-      : own?.pricing;
+    reported.input_tokens + reported.output_tokens + reported.cost_usd === 0;
+  if (!reported || (empty && !own)) return own;
+  const pricing = {
+    subscription: false,
+    priced: reported.cost_usd > 0 || own?.pricing?.priced !== false,
+  };
   return {
     input_tokens: (own?.input_tokens ?? 0) + reported.input_tokens,
     output_tokens: (own?.output_tokens ?? 0) + reported.output_tokens,
