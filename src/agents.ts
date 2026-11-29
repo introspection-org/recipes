@@ -444,13 +444,13 @@ export function createAgentTool(
     const batches = opts.batches!;
     const listening = new AbortController();
     const stopListening = () => listening.abort();
-    signal?.addEventListener("abort", stopListening, { once: true });
-    if (signal?.aborted) listening.abort();
     const aborted = new Promise<"aborted">((resolve) =>
       listening.signal.addEventListener("abort", () => resolve("aborted"), {
         once: true,
       }),
     );
+    signal?.addEventListener("abort", stopListening, { once: true });
+    if (signal?.aborted) listening.abort();
     const message = opts.inbox?.next(listening.signal);
     let reported = false;
     try {

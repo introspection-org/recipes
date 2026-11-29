@@ -516,4 +516,99 @@ describe("agent batch", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it("stops and counts only the runs its own rows started, not a later run under a row's label", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pi-recipe-batch-"));
+    try {
+      const fleet = stoppable(() => "partial");
+      const { pi, ctx } = await startSession(
+        fleet.createChildAgentRunner,
+        root,
+      );
+      const started = await call(pi, ctx, {
+        action: "batch",
+        name: "explorer",
+        input: rows(1),
+      });
+      const id = started?.details?.batch.batch_id;
+      await vi.waitFor(() =>
+        expect(fleet.createChildAgentRunner).toHaveBeenCalledTimes(1),
+      );
+      await call(pi, ctx, { action: "close", id, stop: true });
+      expect(fleet.steers).toHaveLength(1);
+
+      await call(pi, ctx, {
+        name: "explorer",
+        prompt: "again",
+        label: "row-0",
+      });
+      await vi.waitFor(() =>
+        expect(fleet.createChildAgentRunner).toHaveBeenCalledTimes(2),
+      );
+      const status = await call(pi, ctx, { action: "status", id });
+      expect(status?.details?.batch.running).toBe(0);
+      await call(pi, ctx, { action: "close", id, stop: true });
+      expect(fleet.steers).toHaveLength(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("lifts a row's quiet mark when its run fails to start", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pi-recipe-batch-"));
+    try {
+      const fleet = stoppable(() => "partial");
+      const { pi, ctx } = await startSession(
+        fleet.createChildAgentRunner,
+        root,
+      );
+      const open = await call(pi, ctx, {
+        name: "explorer",
+        prompt: "hold",
+        label: "row-0",
+      });
+      const batch = await call(pi, ctx, {
+        action: "batch",
+        name: "explorer",
+        input: rows(1),
+      });
+      const done = await call(pi, ctx, {
+        action: "wait",
+        id: batch?.details?.batch.batch_id,
+      });
+      expect(done?.details?.batch.outcome).toMatchObject({ failed: 1 });
+      await call(pi, ctx, {
+        action: "message",
+        id: open?.details?.agent.agent_run_id,
+        message: "finish",
+      });
+      const notices = () =>
+        pi.sentMessages.filter(
+          (m) => m.message?.customType === "recipe-agent-completions",
+        );
+      await vi.waitFor(() => expect(notices()).toHaveLength(1), {
+        timeout: 3000,
+      });
+      await call(pi, ctx, {
+        action: "close",
+        id: open?.details?.agent.agent_run_id,
+      });
+
+      const later = await call(pi, ctx, {
+        name: "explorer",
+        prompt: "later",
+        label: "row-0",
+      });
+      await call(pi, ctx, {
+        action: "message",
+        id: later?.details?.agent.agent_run_id,
+        message: "finish",
+      });
+      await vi.waitFor(() => expect(notices()).toHaveLength(2), {
+        timeout: 3000,
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

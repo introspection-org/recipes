@@ -56,13 +56,17 @@ export interface AgentBatchDeps {
   runBatch(options: RunBatchOptions): Promise<BatchOutcome>;
   /** The session's working directory, where relative paths and the runs area are. */
   cwd(): string;
-  /** A row's label, before its run starts, so its completion is not also announced on its own. */
-  quiet?(label: string): void;
+  /**
+   * A row's label, before its run starts, so its completion is not also
+   * announced on its own. Returns what lifts the mark when the start fails.
+   */
+  quiet?(label: string): () => void;
 }
 
 interface Batch {
   summary: AgentBatchSummary;
-  labels: ReadonlySet<string>;
+  /** The runs its rows started. */
+  runIds: Set<string>;
   done: Promise<AgentBatchSummary>;
   stop: AbortController;
   cancel: AbortController;
@@ -79,7 +83,7 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
     const rows = deps.controller
       .list()
       .filter(
-        (run) => run.status === "running" && batch.labels.has(run.label ?? ""),
+        (run) => run.status === "running" && batch.runIds.has(run.agent_run_id),
       );
     const waiting = batch.stop.signal.aborted
       ? 0
@@ -112,7 +116,7 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
       const directory = request.directory
         ? resolve(cwd, request.directory)
         : join(cwd, ".pi", "agents", "batches", batchId);
-      const labels = new Set(rows.map((row) => row.custom_id));
+      const runIds = new Set<string>();
       const stop = new AbortController();
       const cancel = new AbortController();
       const started = new Set<string>();
@@ -120,8 +124,15 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
         ...deps.controller,
         async start(input) {
           if (input.label) started.add(input.label);
-          if (input.label) deps.quiet?.(input.label);
-          return await deps.controller.start(input);
+          const release = input.label ? deps.quiet?.(input.label) : undefined;
+          try {
+            const run = await deps.controller.start(input);
+            runIds.add(run.agent_run_id);
+            return run;
+          } catch (error) {
+            release?.();
+            throw error;
+          }
         },
       };
       const summary: AgentBatchSummary = {
@@ -134,7 +145,7 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
       };
       const batch: Batch = {
         summary,
-        labels,
+        runIds,
         stop,
         cancel,
         started,
@@ -187,11 +198,10 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
     async stopNow(id, graceMs) {
       const batch = require(id);
       batch.stop.abort();
-      for (const run of deps.controller.list()) {
-        if (!batch.labels.has(run.label ?? "")) continue;
-        const current = deps.controller.get(run.agent_run_id);
+      for (const runId of batch.runIds) {
+        const current = deps.controller.get(runId);
         if (current?.status !== "running" || current.queued) continue;
-        await deps.controller.message(run.agent_run_id, BATCH_STOP_MESSAGE);
+        await deps.controller.message(runId, BATCH_STOP_MESSAGE);
       }
       let timer: NodeJS.Timeout | undefined;
       const graceOver = new Promise<void>((resolve) => {

@@ -2173,7 +2173,10 @@ export function createRecipesExtension(
       controller: localRunController,
       runBatch,
       cwd: () => state?.cwd ?? process.cwd(),
-      quiet: (label) => quietLabels.add(label),
+      quiet: (label) => {
+        quietLabels.add(label);
+        return () => quietLabels.delete(label);
+      },
     });
     const agentTool = createAgentTool(
       localRunController,
