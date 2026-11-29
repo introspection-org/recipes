@@ -238,12 +238,16 @@ describe("a run's usage with what it reported", () => {
     expect(line).toBe("↑41k ↓6.3k · $0.430 · 00:09");
   });
 
-  it("keeps (sub) when the reported part has no cost", () => {
+  it("drops (sub) once the run reports usage, even with no cost yet", () => {
     const line = runProgress(
       run({ usage: own, reported_usage: { ...reported, cost_usd: 0 } }),
       9_000,
     );
-    expect(line).toBe("↑41k ↓6.3k · $0.010 (sub) · 00:09");
+    expect(line).toBe("↑41k ↓6.3k · $0.010 · 00:09");
+    const none = { input_tokens: 0, output_tokens: 0, cost_usd: 0 };
+    expect(runProgress(run({ usage: own, reported_usage: none }), 9_000)).toBe(
+      "↑1.2k ↓300 · $0.010 · 00:09",
+    );
   });
 
   it("shows nothing for an empty report", () => {
