@@ -255,7 +255,8 @@ export function createInProcessRunController(
               });
             }
             if (record.type === "tool_execution_start") {
-              touch(run, { current_tool: String(record.toolName ?? "") });
+              const tool = String(record.toolName ?? "");
+              touch(run, { current_tool: tool, current_activity: tool });
             }
             if (record.type === "tool_execution_end") {
               touch(run, { current_tool: undefined });
@@ -424,6 +425,7 @@ export function createInProcessRunController(
         output: undefined,
         output_preview: undefined,
         current_tool: undefined,
+        current_activity: undefined,
       });
       const resumed = run.inbox?.resume();
       run.settled = (async () => {

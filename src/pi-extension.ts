@@ -618,7 +618,9 @@ function controllerSummary(
   const running = [...run.toolCalls]
     .reverse()
     .find((call) => call.status === "running");
-  const currentActivity = running && toolActivity(running.name, running.args);
+  // The last call stays on the line while the model thinks, so it doesn't flash between tools.
+  const latest = running ?? run.toolCalls.at(-1);
+  const currentActivity = latest && toolActivity(latest.name, latest.args);
   const usage = liveUsage(run.usage, streaming?.values() ?? []);
   return {
     agent_run_id: run.id,
@@ -638,9 +640,8 @@ function controllerSummary(
         : Number.isFinite(startedAt)
           ? startedAt
           : Date.now(),
-    ...(running
-      ? { current_tool: running.name, current_activity: currentActivity }
-      : {}),
+    ...(running ? { current_tool: running.name } : {}),
+    ...(currentActivity ? { current_activity: currentActivity } : {}),
     ...(run.statusNote ? { status_text: run.statusNote.text } : {}),
     ...(run.statusNote?.usage ? { reported_usage: run.statusNote.usage } : {}),
     nested_tools: run.toolCalls.map((call) => ({
