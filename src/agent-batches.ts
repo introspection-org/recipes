@@ -39,9 +39,17 @@ export interface AgentBatches {
   settled(id: string): Promise<AgentBatchSummary>;
   /** Stops starting rows; the rows in flight finish. */
   stop(id: string): AgentBatchSummary;
+  /**
+   * Stops starting rows and steers each running row to wrap up, then closes
+   * the rows still running after `graceMs`. Resolves once the batch has ended.
+   */
+  stopNow(id: string, graceMs: number): Promise<AgentBatchSummary>;
   /** Stops every batch starting rows, resolving once each has ended. */
   stopAll(): Promise<void>;
 }
+
+const BATCH_STOP_MESSAGE =
+  "This batch is being stopped. Stop your work now: end anything you started (for an eval run, `introspection eval stop <your run>`), then reply with what you have so far.";
 
 export interface AgentBatchDeps {
   controller: AgentRunController;
@@ -57,6 +65,10 @@ interface Batch {
   labels: ReadonlySet<string>;
   done: Promise<AgentBatchSummary>;
   stop: AbortController;
+  cancel: AbortController;
+  /** Rows whose run has started, and rows a resume found already done. */
+  started: Set<string>;
+  alreadyCompleted: number;
 }
 
 /** The `agent` tool's batches, each run through the session's own controller. */
@@ -69,10 +81,13 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
       .filter(
         (run) => run.status === "running" && batch.labels.has(run.label ?? ""),
       );
+    const waiting = batch.stop.signal.aborted
+      ? 0
+      : batch.summary.rows - batch.started.size - batch.alreadyCompleted;
     return {
       ...batch.summary,
       running: rows.filter((run) => !run.queued).length,
-      queued: rows.filter((run) => run.queued).length,
+      queued: rows.filter((run) => run.queued).length + Math.max(0, waiting),
     };
   };
 
@@ -99,9 +114,12 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
         : join(cwd, ".pi", "agents", "batches", batchId);
       const labels = new Set(rows.map((row) => row.custom_id));
       const stop = new AbortController();
+      const cancel = new AbortController();
+      const started = new Set<string>();
       const controller: AgentRunController = {
         ...deps.controller,
         async start(input) {
+          if (input.label) started.add(input.label);
           if (input.label) deps.quiet?.(input.label);
           return await deps.controller.start(input);
         },
@@ -118,6 +136,9 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
         summary,
         labels,
         stop,
+        cancel,
+        started,
+        alreadyCompleted: 0,
         done: deps
           .runBatch({
             agent: request.name,
@@ -125,6 +146,10 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
             controller,
             directory,
             signal: stop.signal,
+            cancel: cancel.signal,
+            onProgress: async (progress) => {
+              batch.alreadyCompleted = progress.already_completed;
+            },
             ...(request.concurrency !== undefined
               ? { concurrency: request.concurrency }
               : {}),
@@ -158,6 +183,24 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
       const batch = require(id);
       batch.stop.abort();
       return live(batch);
+    },
+    async stopNow(id, graceMs) {
+      const batch = require(id);
+      batch.stop.abort();
+      for (const run of deps.controller.list()) {
+        if (!batch.labels.has(run.label ?? "")) continue;
+        const current = deps.controller.get(run.agent_run_id);
+        if (current?.status !== "running" || current.queued) continue;
+        await deps.controller.message(run.agent_run_id, BATCH_STOP_MESSAGE);
+      }
+      let timer: NodeJS.Timeout | undefined;
+      const graceOver = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, graceMs);
+      });
+      await Promise.race([batch.done, graceOver]);
+      clearTimeout(timer);
+      batch.cancel.abort();
+      return await batch.done;
     },
     async stopAll() {
       for (const batch of batches.values()) batch.stop.abort();

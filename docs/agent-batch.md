@@ -53,7 +53,11 @@ Each row's result is appended to `results.jsonl` as it finishes, in
 [`runBatch`'s results format](batch.md#results-format): read it for each
 row's output. A row's completion is reported there, not announced to the
 agent on its own. `status` with the batch id reads its counts at any time.
-`close` stops it starting rows; the rows running finish.
+## Stopping a batch
+
+`close` with the batch id drains it: no new row starts, and the rows running finish.
+
+`close` with `stop: true` also steers each running row to end what it started and reply with what it has so far, then closes the rows still running after `grace_seconds` (default 60). A row that replies is recorded `succeeded`; one closed is recorded `canceled`, so a resume runs it again. Rows that never started stay unstarted.
 
 ## Resuming
 

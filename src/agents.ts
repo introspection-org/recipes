@@ -351,6 +351,13 @@ export function createAgentTool(
           if (params.action === "wait") {
             return await waitForBatch(params.id, signal);
           }
+          if (params.action === "close" && params.stop) {
+            const batch = await opts.batches.stopNow(
+              params.id,
+              (params.grace_seconds ?? 60) * 1000,
+            );
+            return batchResult(batch, `Stopped ${batchLine(batch)}`);
+          }
           if (params.action === "close") {
             const batch = opts.batches.stop(params.id);
             return batchResult(

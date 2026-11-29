@@ -345,4 +345,175 @@ describe("agent batch", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+  /** Rows that run until cancelled; `onSteer` decides whether a steer ends one with a reply. */
+  function stoppable(onSteer: (text: string) => string | null) {
+    const steers: string[] = [];
+    const createChildAgentRunner = vi.fn(() => {
+      let finish!: (value: string) => void;
+      const finished = new Promise<string>((resolve) => {
+        finish = resolve;
+      });
+      return {
+        async start() {},
+        prompt: () => finished,
+        async steer(text: string) {
+          steers.push(text);
+          const reply = onSteer(text);
+          if (reply !== null) finish(reply);
+        },
+        async followUp() {},
+        async cancel() {
+          finish("cancelled");
+        },
+        async shutdown() {},
+      };
+    });
+    return { createChildAgentRunner, steers };
+  }
+
+  const results = (path: string) =>
+    readFileSync(path, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+
+  it("counts rows waiting for a batch slot as queued", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pi-recipe-batch-"));
+    try {
+      const fleet = stoppable(() => "partial");
+      const { pi, ctx } = await startSession(
+        fleet.createChildAgentRunner,
+        root,
+      );
+      const started = await call(pi, ctx, {
+        action: "batch",
+        name: "explorer",
+        input: rows(3),
+        concurrency: 1,
+      });
+      const id = started?.details?.batch.batch_id;
+      await vi.waitFor(() =>
+        expect(fleet.createChildAgentRunner).toHaveBeenCalledTimes(1),
+      );
+      const status = await call(pi, ctx, { action: "status", id });
+      expect(status?.details?.batch.running).toBe(1);
+      expect(status?.details?.batch.queued).toBe(2);
+      await call(pi, ctx, { action: "close", id, stop: true });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("with stop, steers the running rows to reply and leaves the rest unstarted", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pi-recipe-batch-"));
+    try {
+      const fleet = stoppable(() => "what I have so far");
+      const { pi, ctx } = await startSession(
+        fleet.createChildAgentRunner,
+        root,
+      );
+      const started = await call(pi, ctx, {
+        action: "batch",
+        name: "explorer",
+        input: rows(4),
+        concurrency: 2,
+      });
+      const batch = started?.details?.batch;
+      await vi.waitFor(() =>
+        expect(fleet.createChildAgentRunner).toHaveBeenCalledTimes(2),
+      );
+      const stopped = await call(pi, ctx, {
+        action: "close",
+        id: batch.batch_id,
+        stop: true,
+      });
+      expect(fleet.steers).toHaveLength(2);
+      expect(fleet.steers[0]).toContain("This batch is being stopped");
+      expect(stopped?.details?.batch.outcome).toMatchObject({
+        completed: 2,
+        failed: 0,
+        stopped: true,
+      });
+      expect(fleet.createChildAgentRunner).toHaveBeenCalledTimes(2);
+      expect(results(batch.results_path).map((line) => line.result)).toEqual([
+        expect.objectContaining({
+          type: "succeeded",
+          output: "what I have so far",
+        }),
+        expect.objectContaining({
+          type: "succeeded",
+          output: "what I have so far",
+        }),
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("with stop, closes a row that ignores the steer once the grace period ends", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pi-recipe-batch-"));
+    try {
+      const fleet = stoppable(() => null);
+      const { pi, ctx } = await startSession(
+        fleet.createChildAgentRunner,
+        root,
+      );
+      const started = await call(pi, ctx, {
+        action: "batch",
+        name: "explorer",
+        input: rows(1),
+      });
+      const batch = started?.details?.batch;
+      await vi.waitFor(() =>
+        expect(fleet.createChildAgentRunner).toHaveBeenCalledTimes(1),
+      );
+      const stopped = await call(pi, ctx, {
+        action: "close",
+        id: batch.batch_id,
+        stop: true,
+        grace_seconds: 0.05,
+      });
+      expect(fleet.steers).toHaveLength(1);
+      expect(stopped?.details?.batch.outcome).toMatchObject({ failed: 1 });
+      expect(results(batch.results_path)[0].result.type).toBe("canceled");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("without stop, close lets the running rows finish", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pi-recipe-batch-"));
+    try {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const fleet = runners(() => gate);
+      const { pi, ctx } = await startSession(
+        fleet.createChildAgentRunner,
+        root,
+      );
+      const started = await call(pi, ctx, {
+        action: "batch",
+        name: "explorer",
+        input: rows(3),
+        concurrency: 1,
+      });
+      const batch = started?.details?.batch;
+      await vi.waitFor(() =>
+        expect(fleet.createChildAgentRunner).toHaveBeenCalledTimes(1),
+      );
+      await call(pi, ctx, { action: "close", id: batch.batch_id });
+      release();
+      const done = await call(pi, ctx, { action: "wait", id: batch.batch_id });
+      expect(done?.details?.batch.outcome).toMatchObject({
+        completed: 1,
+        stopped: true,
+      });
+      expect(fleet.createChildAgentRunner).toHaveBeenCalledTimes(1);
+      expect(results(batch.results_path)[0].result.output).toBe("answer");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

@@ -30,4 +30,11 @@ export interface AgentArguments {
   concurrency?: number;
   /** With batch: where results.jsonl is written and resumed from. */
   directory?: string;
+  /** With close on a batch: steer the running rows to wrap up, then close those still running after grace_seconds. Without it the running rows finish. */
+  stop?: boolean;
+  /**
+   * With close and stop: seconds the running rows get to reply. Default 60.
+   * @minimum 0
+   */
+  grace_seconds?: number;
 }
