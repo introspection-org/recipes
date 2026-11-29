@@ -5,9 +5,12 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
 import {
+  costText,
+  tokenText,
   OUTPUT_PREVIEW_CHARS,
   renderCompletionNotice,
   type ChildCompletionEnvelope,
+  type UsagePricing,
 } from "./child/agent-completions.js";
 import {
   renderAgentMessages,
@@ -37,6 +40,7 @@ export interface AgentRunUsage {
   cache_read_tokens: number;
   cache_write_tokens: number;
   cost_usd: number;
+  pricing?: UsagePricing;
 }
 
 export interface AgentRunSummary {
@@ -52,10 +56,12 @@ export interface AgentRunSummary {
   completed_at?: number;
   last_activity_at: number;
   current_tool?: string;
-  /** The run's latest `send_message` status note, shown in place of its tool. */
+  /** The run's latest `send_message` status note. */
   status_text?: string;
   /** The latest total it reported for work it ran elsewhere, apart from `usage`. */
   reported_usage?: ReportedUsage;
+  /** What the running tool is doing, for display: a bash call's command; the tool's name otherwise. */
+  current_activity?: string;
   nested_tools?: AgentNestedToolSummary[];
   output_preview?: string;
   output?: string;
@@ -63,30 +69,62 @@ export interface AgentRunSummary {
   usage?: AgentRunUsage;
 }
 
-/** `2.3k` for 2300 tokens, the count as it is under a thousand. */
-export function compactTokens(count: number): string {
-  return count < 1000 ? String(count) : `${(count / 1000).toFixed(1)}k`;
+const ACTIVITY_CHARS = 40;
+
+/**
+ * What a running tool is doing, for a run's progress line: a `bash` call's
+ * command, its first line without a leading `cd … &&` or `set -e;`, cut to
+ * about 40 characters; any other tool's name.
+ */
+export function toolActivity(name: string, args: unknown): string {
+  const command =
+    args && typeof args === "object" && !Array.isArray(args)
+      ? (args as Record<string, unknown>).command
+      : undefined;
+  if (name !== "bash" || typeof command !== "string") return name;
+  let line = command.trim().split("\n")[0]!.trim();
+  for (;;) {
+    const next = line
+      .replace(/^set -e\s*;\s*/, "")
+      .replace(/^cd\s+[^;&|]*?\s*&&\s*/, "")
+      .trim();
+    if (next === line) break;
+    line = next;
+  }
+  if (!line) return name;
+  return line.length > ACTIVITY_CHARS
+    ? `${line.slice(0, ACTIVITY_CHARS - 1).trimEnd()}…`
+    : line;
 }
 
 /**
  * A run's progress in one line: `↓ 2.3k tokens · $0.09 · 00:40 · edit`, its
  * output tokens, cost, its time on the footer's clock and, while it runs, its
- * own status note if it sent one, else the tool it is in.
+ * the command or tool it is in, else its latest status note.
  */
+const STATUS_LINE_CHARS = 60;
+
+/** A status note's first line, cut to fit a progress line. */
+function statusLine(text: string): string {
+  const line = text.trim().split("\n")[0] ?? "";
+  return line.length > STATUS_LINE_CHARS
+    ? `${line.slice(0, STATUS_LINE_CHARS - 1)}…`
+    : line;
+}
+
 export function runProgress(run: AgentRunSummary, now = Date.now()): string {
   if (run.queued) return "queued";
   const parts: string[] = [];
   if (run.usage) {
-    parts.push(`↓ ${compactTokens(run.usage.output_tokens)} tokens`);
-    parts.push(`$${run.usage.cost_usd.toFixed(2)}`);
+    parts.push(tokenText(run.usage.input_tokens, run.usage.output_tokens));
+    const cost = costText(run.usage.cost_usd, run.usage.pricing);
+    if (cost) parts.push(cost);
   }
-  const reported = run.reported_usage;
-  if (reported)
-    parts.push(
-      `reported ↑${compactTokens(reported.input_tokens)} ↓${compactTokens(reported.output_tokens)} $${reported.cost_usd.toFixed(2)}`,
-    );
   parts.push(elapsed((run.completed_at ?? now) - run.started_at));
-  const activity = run.status_text ?? run.current_tool;
+  const activity =
+    run.current_activity ??
+    run.current_tool ??
+    (run.status_text ? statusLine(run.status_text) : undefined);
   if (run.status === "running" && activity) parts.push(activity);
   return parts.join(" · ");
 }

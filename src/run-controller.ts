@@ -32,6 +32,29 @@ import type { ResolvedRecipe } from "./recipe/resolve.js";
 /** How many subagent runs of one session run at once, unless the host sets another limit. */
 export const DEFAULT_SUBAGENT_CONCURRENCY = 4;
 
+interface MessageUsage {
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  cost?: { total?: number };
+}
+
+/** A run's usage with one more assistant message's added. */
+function addUsage(
+  total: AgentRunSummary["usage"],
+  usage: MessageUsage,
+): NonNullable<AgentRunSummary["usage"]> {
+  const n = (value: number | undefined) =>
+    typeof value === "number" && Number.isFinite(value) ? value : 0;
+  return {
+    input_tokens: (total?.input_tokens ?? 0) + n(usage.input),
+    output_tokens: (total?.output_tokens ?? 0) + n(usage.output),
+    cache_read_tokens: (total?.cache_read_tokens ?? 0) + n(usage.cacheRead),
+    cache_write_tokens: (total?.cache_write_tokens ?? 0) + n(usage.cacheWrite),
+    cost_usd: (total?.cost_usd ?? 0) + n(usage.cost?.total),
+  };
+}
 export interface InProcessRunControllerOptions {
   recipe: ResolvedRecipe;
   cwd: string;
@@ -214,7 +237,20 @@ export function createInProcessRunController(
               depth,
               event,
             });
-            const record = event as { type?: string; toolName?: unknown };
+            const record = event as {
+              type?: string;
+              toolName?: unknown;
+              message?: { role?: string; usage?: MessageUsage };
+            };
+            if (
+              record.type === "message_end" &&
+              record.message?.role === "assistant" &&
+              record.message.usage
+            ) {
+              touch(run, {
+                usage: addUsage(run.summary.usage, record.message.usage),
+              });
+            }
             if (record.type === "tool_execution_start") {
               touch(run, { current_tool: String(record.toolName ?? "") });
             }

@@ -186,7 +186,9 @@ describe("subagent concurrency", () => {
 
       // The widget redraws once a second.
       await new Promise((resolve) => setTimeout(resolve, 1100));
-      const widget = ctx.ui.setWidget.mock.calls.at(-1)?.[1] as string[];
+      const panel = ctx.ui.setWidget.mock.calls.at(-1)?.[1];
+      const widget: string[] =
+        typeof panel === "function" ? panel().render(1000) : panel;
       expect(widget.some((line) => line.includes("(row-5) · queued"))).toBe(
         true,
       );

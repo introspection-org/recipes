@@ -888,6 +888,23 @@ async function createSessionForAgent(
   const runningAgents = {
     running: () =>
       agentRuns?.list().filter((run) => run.status === "running").length ?? 0,
+    usage: () => {
+      const runs = (agentRuns?.list() ?? []).filter(
+        (run) => run.status === "running" && run.usage,
+      );
+      if (runs.length === 0) return undefined;
+      return {
+        input: runs.reduce(
+          (sum, run) => sum + (run.usage?.input_tokens ?? 0),
+          0,
+        ),
+        output: runs.reduce(
+          (sum, run) => sum + (run.usage?.output_tokens ?? 0),
+          0,
+        ),
+        cost: runs.reduce((sum, run) => sum + (run.usage?.cost_usd ?? 0), 0),
+      };
+    },
     onChange: (listener: () => void) => {
       agentRunsChanged.push(listener);
     },

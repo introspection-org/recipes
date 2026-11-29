@@ -146,6 +146,11 @@ function text(result: any): string {
   return result.content.map((part: any) => part.text).join("");
 }
 
+function widgetLines(widget: unknown): string[] | undefined {
+  if (typeof widget !== "function") return widget as string[] | undefined;
+  return (widget() as { render(width: number): string[] }).render(1000);
+}
+
 describe("send_message", () => {
   it("ends the root's wait on run A with a message from run B", async () => {
     const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));
@@ -303,7 +308,7 @@ describe("send_message", () => {
       expect(set.isError).toBeUndefined();
       await vi.waitFor(
         () => {
-          const lines = ctx.ui.setWidget.mock.calls.at(-1)?.[1] as
+          const lines = widgetLines(ctx.ui.setWidget.mock.calls.at(-1)?.[1]) as
             string[] | undefined;
           expect(lines?.find((line) => line.includes("(b)"))).toContain(
             "7/24 series done",
@@ -335,9 +340,10 @@ describe("send_message", () => {
       await start(pi, ctx, "a");
       const send = sendFrom(pool, 0);
       const lineOfA = () =>
-        (ctx.ui.setWidget.mock.calls.at(-1)?.[1] as string[] | undefined)?.find(
-          (line) => line.includes("(a)"),
-        );
+        (
+          widgetLines(ctx.ui.setWidget.mock.calls.at(-1)?.[1]) as
+            string[] | undefined
+        )?.find((line) => line.includes("(a)"));
 
       await send.execute(
         "status-1",
@@ -351,12 +357,9 @@ describe("send_message", () => {
         undefined,
         ctx,
       );
-      await vi.waitFor(
-        () => expect(lineOfA()).toContain("reported ↑1.2k ↓40 $0.50 · "),
-        {
-          timeout: 3000,
-        },
-      );
+      await vi.waitFor(() => expect(lineOfA()).not.toContain("reported"), {
+        timeout: 3000,
+      });
       await send.execute(
         "status-2",
         {
@@ -371,9 +374,8 @@ describe("send_message", () => {
       );
       await vi.waitFor(
         () => {
-          expect(lineOfA()).toContain("reported ↑2400.0k ↓80.0k $3.10");
+          expect(lineOfA()).not.toContain("reported");
           expect(lineOfA()).toContain("2/24 series");
-          expect(lineOfA()).not.toContain("$0.50");
         },
         { timeout: 3000 },
       );

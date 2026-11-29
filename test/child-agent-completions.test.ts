@@ -248,7 +248,7 @@ describe("run usage", () => {
     };
     const notice = renderCompletionNotice([envelopeFromRun(run)!]);
     expect(notice).toContain(
-      "run agent-run-6 (proposer: preview-attempt-1) [completed · ↓ 2.3k tokens · $0.09]",
+      "run agent-run-6 (proposer: preview-attempt-1) [completed · ↑10 ↓2.3k · $0.091]",
     );
   });
 
