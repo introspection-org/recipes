@@ -6,13 +6,29 @@ as an environment Recipes does not change.
 - `pi.qnt`: Pi's session, with the assumptions read from Pi's source. `runtime.qnt` lists them,
   and `test/pi-session-assumptions.test.ts` checks them against a real Pi session.
 - `inbox.qnt`: one agent's inbox as an explicit machine, the only path a message takes to its
-  session. `src/child/messages.ts`'s `AgentInbox` implements it.
+  session. `src/child/messages.ts`'s `AgentInbox` implements it. Its operators are named `on…`
+  and imported unqualified: `quint verify` flattens the spec and cannot resolve a qualified import.
 - `runtime.qnt`: the composition over N agents. The run lifecycle, session slots, waits,
   completion delivery and batches plug in here.
 - `today/`: a model of the inbox as it was before this machine, which the counterexamples below
   were found against. It is expected to fail, so CI does not run it.
 
-Run the simulator (CI runs the first; `specs-verify` model-checks it with Apalache, which needs Java):
+The `specs` workflow runs on a pull request that changes `specs/**` or the runtime it models
+(`src/child/**`, `src/agents.ts`, `src/batch/**`, `src/run-controller.ts`, `src/pi-extension.ts`):
+`quint run` with 50,000 samples of up to 30 steps, and `quint verify` (Apalache) to 12 steps. Nothing
+runs on a push to main, and the `today/` models, which fail by design, never run in CI.
+
+Started by hand, it takes `samples` and `run_steps` for `quint run`, `verify_steps` for `quint verify`,
+and `check` (`both`, `run` or `verify`); the defaults are the pull request's bounds. A deeper search:
+
+```sh
+gh workflow run specs.yml -f samples=1000000 -f check=run
+gh workflow run specs.yml -f verify_steps=20 -f check=verify
+```
+
+`quint run` measured about 4,900 traces a second on CI's runner (10.3 s for 50,000; about 100 s for
+500,000), and about 73,000 on an M-series Mac (7.9 s for 500,000). There is no Java on the Mac, so
+`verify` runs in CI only.
 
 ```sh
 npx @informalsystems/quint@0.35.0 run specs/agents/runtime.qnt --main=agents --invariant=safe --max-steps=30 --max-samples=50000

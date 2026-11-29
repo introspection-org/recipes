@@ -12,7 +12,8 @@ describe("in-process queued run messages", () => {
     while (cleanups.length > 0) cleanups.pop()?.();
   });
 
-  it("holds a message for a queued run until its session is up", async () => {
+  /** A one-slot controller whose sessions' prompts each wait for a gate the test opens. */
+  function gatedController() {
     const { recipeDir, workspaceDir, cleanup } = writeFixtureRecipe({
       subagents: ["helper"],
     });
@@ -43,6 +44,11 @@ describe("in-process queued run messages", () => {
           dispose: vi.fn(async () => {}),
         }) as unknown as RecipeSessionHandle,
     });
+    return { controller, bus, prompts, gates };
+  }
+
+  it("holds a message for a queued run until its session is up", async () => {
+    const { controller, bus, prompts, gates } = gatedController();
     const first = await controller.start({
       name: "helper",
       prompt: "one",
@@ -81,34 +87,7 @@ describe("in-process queued run messages", () => {
   });
 
   it("takes messages for a finished run resumed while it waits for a session slot", async () => {
-    const { recipeDir, workspaceDir, cleanup } = writeFixtureRecipe({
-      subagents: ["helper"],
-    });
-    cleanups.push(cleanup);
-    const gates: Array<() => void> = [];
-    const bus = new AgentMessageBus();
-    const controller = createInProcessRunController({
-      recipe: resolveRecipe({ recipeDir }),
-      cwd: workspaceDir,
-      env: cleanEnv(),
-      concurrency: 1,
-      messages: bus,
-      sessionFactory: async () =>
-        ({
-          session: {
-            messages: [{ role: "assistant", content: "done" }],
-            prompt: vi.fn(async () => {
-              await new Promise<void>((resolve) => gates.push(resolve));
-            }),
-            steer: vi.fn(async () => {}),
-            followUp: vi.fn(async () => {}),
-            pendingMessageCount: 0,
-            clearQueue: () => ({ steering: [], followUp: [] }),
-            abort: vi.fn(async () => {}),
-          },
-          dispose: vi.fn(async () => {}),
-        }) as unknown as RecipeSessionHandle,
-    });
+    const { controller, bus, gates } = gatedController();
     const first = await controller.start({
       name: "helper",
       prompt: "one",

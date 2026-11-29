@@ -70,46 +70,65 @@ const message = (
   deliver,
 });
 
-/** What must hold after every step; the first that breaks names the step. */
-function invariants(m: Model, r: Real, label: string) {
-  const fail = (what: string) => {
-    throw new Error(
-      `step ${r.step} (${label}) broke ${what}: read [${r.read}], queued [${r.queue.map(id)}], held [${m.held}]`,
-    );
-  };
-  if (r.inbox.state !== m.phase)
-    fail(`the phase: inbox ${r.inbox.state}, model ${m.phase}`);
-  if (r.read.some((n, i) => i > 0 && r.read[i - 1]! >= n)) fail("send order");
-  const places = [
-    ...r.read,
-    ...r.queue.map(id),
-    ...r.opening.map(id),
-    ...r.dropped,
-    ...m.held,
-  ];
-  for (const n of r.accepted)
-    if (places.filter((p) => p === n).length !== 1)
-      fail(`exactly once for message ${n}`);
-  if (r.readAfterClose) fail("nothing read by a closed run");
+interface Run {
+  step: number;
+  readonly read: number[];
+  readonly queue: AgentRunMessage[];
+  readonly accepted: number[];
 }
 
-type Cmd = fc.AsyncCommand<Model, Real>;
-
-function command(
-  label: string,
-  check: (m: Model) => boolean,
-  run: (m: Model, r: Real) => Promise<void>,
-): Cmd {
-  return {
+/**
+ * Steps that check, after each runs, what must hold after every step: send
+ * order, each message in exactly one place, and the model's own checks. The
+ * first that breaks names the step.
+ */
+function stepsOf<M extends { held: number[] }, R extends Run>(
+  checks: (m: M, r: R, fail: (what: string) => never) => void,
+  elsewhere: (r: R) => number[] = () => [],
+) {
+  return (
+    label: string,
+    check: (m: M) => boolean,
+    run: (m: M, r: R) => Promise<void>,
+  ): fc.AsyncCommand<M, R> => ({
     check,
     async run(m, r) {
       r.step += 1;
       await run(m, r);
-      invariants(m, r, label);
+      const fail = (what: string): never => {
+        throw new Error(
+          `step ${r.step} (${label}) broke ${what}: read [${r.read}], queued [${r.queue.map(id)}], held [${m.held}]`,
+        );
+      };
+      checks(m, r, fail);
+      if (r.read.some((n, i) => i > 0 && r.read[i - 1]! >= n))
+        fail("send order");
+      const places = [
+        ...r.read,
+        ...r.queue.map(id),
+        ...elsewhere(r),
+        ...m.held,
+      ];
+      for (const n of r.accepted)
+        if (places.filter((p) => p === n).length !== 1)
+          fail(`exactly once for message ${n}`);
     },
     toString: () => label,
-  };
+  });
 }
+
+/** Repeated, to weight a step in the generator. */
+const weighted = <T>(arbitrary: fc.Arbitrary<T>, times: number) =>
+  Array.from({ length: times }, () => arbitrary);
+
+const command = stepsOf<Model, Real>(
+  (m, r, fail) => {
+    if (r.inbox.state !== m.phase)
+      fail(`the phase: inbox ${r.inbox.state}, model ${m.phase}`);
+    if (r.readAfterClose) fail("nothing read by a closed run");
+  },
+  (r) => [...r.opening.map(id), ...r.dropped],
+);
 
 const send = (kind: AgentMessageDelivery, same = false) =>
   command(
@@ -278,27 +297,19 @@ const close = command(
 
 const commands = fc.commands(
   [
-    fc.constantFrom(send("steer"), send("followUp")),
-    fc.constantFrom(send("steer"), send("followUp")),
+    ...weighted(fc.constantFrom(send("steer"), send("followUp")), 2),
     fc.constantFrom(send("steer", true), send("followUp", true)),
     fc.constant(sessionUp),
-    fc.constant(firstTurn),
-    fc.constant(firstTurn),
+    ...weighted(fc.constant(firstTurn), 2),
     fc.constant(modelCall),
     fc.constant(waitStarted),
     fc.constant(waitEnded),
     fc.constant(abortedWait),
-    fc.constant(loopWait),
-    fc.constant(loopWait),
-    fc.constant(loopWait),
-    fc.constant(turnEnded),
-    fc.constant(turnEnded),
-    fc.constant(turnEnded),
+    ...weighted(fc.constant(loopWait), 3),
+    ...weighted(fc.constant(turnEnded), 3),
     fc.constant(turnStarted),
-    fc.constant(finish),
-    fc.constant(finish),
-    fc.constant(resume),
-    fc.constant(resume),
+    ...weighted(fc.constant(finish), 2),
+    ...weighted(fc.constant(resume), 2),
     fc.constant(close),
   ],
   { maxCommands: 40 },
@@ -330,38 +341,10 @@ class RootReal {
   );
 }
 
-function rootInvariants(m: RootModel, r: RootReal, label: string) {
-  const fail = (what: string) => {
-    throw new Error(
-      `step ${r.step} (${label}) broke ${what}: read [${r.read}], queued [${r.queue.map(id)}], held [${m.held}]`,
-    );
-  };
+const rootCommand = stepsOf<RootModel, RootReal>((m, r, fail) => {
   if (r.inbox.needsTurn() !== m.held.length > 0) fail("what is held");
-  if (r.read.some((n, i) => i > 0 && r.read[i - 1]! >= n)) fail("send order");
-  const places = [...r.read, ...r.queue.map(id), ...m.held];
-  for (const n of r.accepted)
-    if (places.filter((p) => p === n).length !== 1)
-      fail(`exactly once for message ${n}`);
   if (r.piIdle && r.queue.length > 0) fail("nothing stranded");
-}
-
-type RootCmd = fc.AsyncCommand<RootModel, RootReal>;
-
-function rootCommand(
-  label: string,
-  check: (m: RootModel) => boolean,
-  run: (m: RootModel, r: RootReal) => Promise<void>,
-): RootCmd {
-  return {
-    check,
-    async run(m, r) {
-      r.step += 1;
-      await run(m, r);
-      rootInvariants(m, r, label);
-    },
-    toString: () => label,
-  };
-}
+});
 
 const rootSend = (kind: AgentMessageDelivery, same = false) =>
   rootCommand(
@@ -445,10 +428,8 @@ const rootCommands = fc.commands(
     fc.constant(userTurn),
     fc.constant(rootModelCall),
     fc.constant(rootWait),
-    fc.constant(settles),
-    fc.constant(settles),
-    fc.constant(flush),
-    fc.constant(flush),
+    ...weighted(fc.constant(settles), 2),
+    ...weighted(fc.constant(flush), 2),
   ],
   { maxCommands: 20 },
 );

@@ -7,9 +7,8 @@
 
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import type { AgentRunController, AgentRunSummary } from "../src/agents.js";
-import { createAgentBatches } from "../src/batch/agent-batches.js";
 import { AgentInbox, type AgentRunMessage } from "../src/child/messages.js";
+import { oneSlotController, startRows } from "./helpers/one-slot.js";
 import { assertProperty, PROPERTY_TIMEOUT } from "./helpers/properties.js";
 
 const message = (
@@ -86,59 +85,6 @@ describe("held follow-ups and a later steer, under every resolution order", () =
   );
 });
 
-/** A controller with one session slot, queuing later starts, its closes and slot hand-overs scheduled. */
-function oneSlot(s: fc.Scheduler) {
-  const runs = new Map<string, AgentRunSummary>();
-  const queue: string[] = [];
-  const startedAfterStop: string[] = [];
-  let stopping = false;
-  const freeSlot = () => {
-    const next = queue.shift();
-    if (!next) return;
-    runs.get(next)!.queued = false;
-    if (stopping) startedAfterStop.push(next);
-  };
-  const controller: AgentRunController = {
-    list: () => [...runs.values()],
-    get: (id) => runs.get(id) ?? null,
-    async start(input) {
-      const id = `agent-run-${runs.size + 1}`;
-      const run: AgentRunSummary = {
-        agent_run_id: id,
-        invocation_name: "explorer",
-        agent_name: "explorer",
-        label: input.label!,
-        prompt: input.prompt,
-        status: "running",
-        started_at: 0,
-        last_activity_at: 0,
-        ...(runs.size > 0 ? { queued: true } : {}),
-      };
-      if (run.queued) queue.push(id);
-      runs.set(id, run);
-      return run;
-    },
-    wait: async (id) => runs.get(id)!,
-    message: s.scheduleFunction(async (id: string) => runs.get(id)!),
-    interrupt: async (id) => runs.get(id)!,
-    close: s.scheduleFunction(async (id: string) => {
-      const run = runs.get(id)!;
-      const index = queue.indexOf(id);
-      if (index >= 0) queue.splice(index, 1);
-      run.queued = false;
-      run.status = "interrupted";
-      return run;
-    }),
-    shutdown: async () => {},
-  };
-  return {
-    controller,
-    freeSlot: s.scheduleFunction(async () => freeSlot()),
-    startedAfterStop,
-    stop: () => (stopping = true),
-  };
-}
-
 describe("a batch stopping while a row finishes", () => {
   it(
     "starts none of its queued rows, whatever order the closes and the freed slot resolve in",
@@ -149,50 +95,20 @@ describe("a batch stopping while a row finishes", () => {
           fc.scheduler(),
           fc.integer({ min: 2, max: 4 }),
           async (s, rows) => {
-            const fleet = oneSlot(s);
+            const fleet = oneSlotController({
+              wrap: (f) => s.scheduleFunction(f),
+            });
             const labels = Array.from(
               { length: rows },
               (_, i) => `row-${i + 1}`,
             );
-            const batches = createAgentBatches({
-              controller: fleet.controller,
-              cwd: () => process.cwd(),
-              async runBatch(options) {
-                for (const label of labels)
-                  await options.controller.start({
-                    name: options.agent,
-                    prompt: label,
-                    label,
-                  });
-                await new Promise<void>((resolve) =>
-                  options.cancel?.addEventListener("abort", () => resolve(), {
-                    once: true,
-                  }),
-                );
-                return {
-                  completed: 0,
-                  failed: 0,
-                  already_completed: 0,
-                  not_started: 0,
-                  stopped: true,
-                  results: [],
-                } as any;
-              },
-            });
-            const { batch_id } = batches.start({
-              name: "explorer",
-              input: labels.map((custom_id) => ({
-                custom_id,
-                prompt: custom_id,
-              })),
-            });
+            const { batches, batch_id } = startRows(fleet.controller, labels);
             await new Promise((resolve) => setTimeout(resolve, 0));
-            fleet.stop();
             const stopping = batches.stopNow(batch_id, 0);
             // The active row finishes while the stop is under way.
             const finished = fleet.freeSlot();
             await s.waitFor(Promise.all([stopping, finished]));
-            expect(fleet.startedAfterStop).toEqual([]);
+            expect(fleet.startedLate).toEqual([]);
           },
         ),
       );

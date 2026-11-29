@@ -1,0 +1,93 @@
+name: specs
+
+# The agent runtime's spec (specs/agents/README.md): simulated and model-checked on a pull request
+# that changes it or the runtime it models, at fixed bounds; started by hand, at the bounds given.
+# The today/ models fail by design and never run here. Each check fails unless Quint reports [ok],
+# so a spec that does not load fails too.
+on:
+  pull_request:
+    paths:
+      - "specs/**"
+      - "src/child/**"
+      - "src/agents.ts"
+      - "src/batch/**"
+      - "src/run-controller.ts"
+      - "src/pi-extension.ts"
+      - ".github/workflows/specs.yml"
+  workflow_dispatch:
+    inputs:
+      samples:
+        description: quint run's --max-samples
+        type: number
+        default: 50000
+      run_steps:
+        description: quint run's --max-steps
+        type: number
+        default: 30
+      verify_steps:
+        description: quint verify's --max-steps
+        type: number
+        default: 12
+      check:
+        description: Which checks to run
+        type: choice
+        options: [both, run, verify]
+        default: both
+
+permissions:
+  contents: read
+
+concurrency:
+  group: specs-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SAMPLES: ${{ github.event_name == 'workflow_dispatch' && inputs.samples || 50000 }}
+  RUN_STEPS: ${{ github.event_name == 'workflow_dispatch' && inputs.run_steps || 30 }}
+  VERIFY_STEPS: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_steps || 12 }}
+  CHECK: ${{ github.event_name == 'workflow_dispatch' && inputs.check || 'both' }}
+
+jobs:
+  simulate:
+    if: github.event_name != 'workflow_dispatch' || inputs.check != 'verify'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: The bounds are whole numbers
+        run: |
+          for value in "$SAMPLES" "$RUN_STEPS"; do
+            [[ "$value" =~ ^[0-9]+$ ]] || { echo "not a whole number: $value"; exit 1; }
+          done
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: quint run finds no violation
+        run: |
+          set -euo pipefail
+          out="$(npx --yes @informalsystems/quint@0.35.0 run specs/agents/runtime.qnt --main=agents --invariant=safe --max-steps="$RUN_STEPS" --max-samples="$SAMPLES" 2>&1)" || true
+          echo "$out"
+          grep -q '\[ok\]' <<<"$out"
+
+  verify:
+    if: github.event_name != 'workflow_dispatch' || inputs.check != 'run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: The bound is a whole number
+        run: |
+          [[ "$VERIFY_STEPS" =~ ^[0-9]+$ ]] || { echo "not a whole number: $VERIFY_STEPS"; exit 1; }
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: quint verify finds no violation
+        run: |
+          set -euo pipefail
+          out="$(npx --yes @informalsystems/quint@0.35.0 verify specs/agents/runtime.qnt --main=agents --invariant=safe --max-steps="$VERIFY_STEPS" 2>&1)" || true
+          echo "$out"
+          grep -q '\[ok\]' <<<"$out"
