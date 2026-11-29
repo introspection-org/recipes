@@ -119,20 +119,19 @@ Recipes does not expose a standalone validation command. Run
   it loads; bump it on a breaking contract change. A third-party package that
   declares a Recipes peer range is checked against it with semver. Never add
   minimum-version constants.
-- **First-party packages take an open lower bound; third-party take a caret.**
+- **Every package takes an open lower bound, third-party ones too.**
   ⚠️ A caret on a `0.x` version pins the MINOR — `^0.26.0` rejects `0.27.0` — so
   it is a ceiling, not a floor. For our own packages (`@introspection-ai/*`,
-  `@introspection/*`) that ceiling buys nothing and costs a republish every
-  time a sibling ticks: the lockfile already pins what installs, and CI gates
-  every relock. The shape is an open lower bound and nothing else —
+  `@introspection/*`) that ceiling costs a republish every time a sibling
+  ticks, and for a third-party one it silently stops updates at the minor; the
+  lockfile already pins what installs, and CI gates every relock, for both.
+  The shape is an open lower bound and nothing else —
   `>=0.39.0`, in `dependencies` and `peerDependencies` alike. No `<1.0.0` cap
   for now: we will move off pre-release, and a cap would make every 1.0.0
   package unusable with every Recipe and package that still declares the 0.x
   range until each is republished. Note `workspace:^` publishes as `^`, so a
   published range must be written out (`workspace:>=0.6.0` publishes as
-  `>=0.6.0`, as Recipes' `optionalDependencies` do). Keep the caret for
-  third-party packages, where an unreviewed relock would take someone else's
-  breaking change. Pi keeps a major cap, written out as `>=1.1.0 <2.0.0` because the
+  `>=0.6.0`, as Recipes' `optionalDependencies` do). Pi keeps a major cap, written out as `>=1.1.0 <2.0.0` because the
   host supplies it and the runtime image resolves the version. Pi crossing a
   major is a deliberate migration (fix the SDK, move the floor, and move the
   host's runtime image with it), never a Dependabot bump.

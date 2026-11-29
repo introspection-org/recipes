@@ -181,7 +181,7 @@ export class ArtifactPanel implements Component {
     if (text.trim() === "") {
       return [this.theme.fg("muted", "(empty file)")];
     }
-    if (kind === "markdown") return this.markdown.render(contentWidth);
+    if (kind === "markdown") return [...this.markdown.render(contentWidth)];
     // Long lines are cut at the panel's edge rather than wrapped, as an editor shows code.
     return highlightCode(
       text,
