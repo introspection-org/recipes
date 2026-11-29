@@ -155,7 +155,7 @@
   },
   "dependencies": {
     "@earendil-works/pi-mcp": ">=1.1.0 <2.0.0",
-    "@introspection-sdk/introspection-pi": ">=0.47.0",
+    "@introspection-sdk/introspection-pi": ">=0.60.0",
     "ajv": "^8.20.0",
     "mcporter": "0.17.1",
     "minimatch": "^11.0.8",
@@ -182,10 +182,10 @@
     "typebox": "*"
   },
   "devDependencies": {
-    "@earendil-works/pi-agent-core": "1.5.2",
-    "@earendil-works/pi-ai": "1.5.2",
-    "@earendil-works/pi-coding-agent": "1.5.2",
-    "@earendil-works/pi-tui": "1.5.2",
+    "@earendil-works/pi-agent-core": ">=1.5.2 <2.0.0",
+    "@earendil-works/pi-ai": ">=1.5.2 <2.0.0",
+    "@earendil-works/pi-coding-agent": ">=1.5.2 <2.0.0",
+    "@earendil-works/pi-tui": ">=1.5.2 <2.0.0",
     "@eslint/js": "10.0.1",
     "@opentelemetry/api": "^1.10.0",
     "@pollyjs/adapter-fetch": "^6.0.7",

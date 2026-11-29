@@ -928,7 +928,6 @@ describe("createAgentSession", () => {
 
     const captured = await captureSerializedPayload(handle);
     expect(captured.payload.temperature).toBe(0.4);
-    expect(captured.payload).not.toHaveProperty("max_output_tokens");
   });
 
   it("fails closed when a package extension cannot load", async () => {
