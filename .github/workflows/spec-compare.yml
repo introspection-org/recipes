@@ -52,11 +52,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/traces"
           ../measure.sh quint run today-3 violation 600 -- npx --yes "$QUINT" run today.qnt --main=today --invariant=inOrder \
             --max-steps=15 --max-samples="$SAMPLES" --seed=1 --out-itf="$RUNNER_TEMP/traces/quint-today.itf.json"
-      - name: quint run, fixed at 2, 3 and 4 messages
+      - name: quint run, fixed at 2, 3, 4, 6 and 8 messages
         if: ${{ !cancelled() }}
         working-directory: specs/compare/quint
         run: |
-          for n in 2 3 4; do
+          for n in 2 3 4 6 8; do
             ../measure.sh quint run "fixed-$n" ok 600 -- npx --yes "$QUINT" run fixed.qnt --main="fixed$n" --invariant=inOrder \
               --max-steps=$((5 * n)) --max-samples="$SAMPLES" --seed=1 || s=1
           done
@@ -67,11 +67,11 @@ jobs:
         env:
           STEPS: 15
         run: ../measure.sh quint verify today-3 violation 600 -- npx --yes "$QUINT" verify today.qnt --main=today --invariant=inOrder --max-steps=15
-      - name: quint verify, fixed at 2, 3 and 4 messages
+      - name: quint verify, fixed at 2, 3, 4, 6 and 8 messages
         if: ${{ !cancelled() }}
         working-directory: specs/compare/quint
         run: |
-          for n in 2 3 4; do
+          for n in 2 3 4 6 8; do
             STEPS=$((5 * n)) ../measure.sh quint verify "fixed-$n" ok 600 -- npx --yes "$QUINT" verify fixed.qnt --main="fixed$n" \
               --invariant=inOrder --max-steps=$((5 * n)) || s=1
           done
@@ -137,11 +137,11 @@ jobs:
           ../measure.sh tlc check today-3 violation 600 -- java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -deadlock -workers 1 \
             -metadir "$RUNNER_TEMP/tlc/today" -config today.cfg Root.tla
           cp "$RUNNER_TEMP/log-tlc-check-today-3.txt" "$RUNNER_TEMP/traces/tlc-today.txt"
-      - name: TLC, fixed at 2, 3 and 4 messages
+      - name: TLC, fixed at 2, 3, 4, 6 and 8 messages
         if: ${{ !cancelled() }}
         working-directory: specs/compare/tla
         run: |
-          for n in 2 3 4; do
+          for n in 2 3 4 6 8; do
             ../measure.sh tlc check "fixed-$n" ok 600 -- java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -deadlock -workers 1 \
               -metadir "$RUNNER_TEMP/tlc/fixed$n" -config "fixed$n.cfg" Root.tla || s=1
           done
@@ -177,13 +177,22 @@ jobs:
           gen="$RUNNER_TEMP/generated" && mkdir -p "$gen"
           start=$(date +%s)
           npx --yes "$QUINT" --version
+          # The generated modules extend Apalache's own Apalache and Variants modules.
+          mkdir -p "$gen/lib"
+          npx --yes "$QUINT" compile --target tlaplus --main=fixed2 specs/compare/quint/fixed.qnt > /dev/null
+          find ~/.quint -name '*.jar' -path '*apalache*' | while read -r jar; do
+            unzip -o -j -q "$jar" '*/Apalache.tla' '*/Variants.tla' -d "$gen/lib" 2>/dev/null || true
+          done
+          find ~/.quint \( -name Apalache.tla -o -name Variants.tla \) -exec cp -t "$gen/lib" {} +
+          ls "$gen/lib"
           echo "| quint→tlc | setup | quint, apalache (compile) | | | $(( $(date +%s) - start ))s | | | |" >> "$RESULTS"
           compile() { # <file> <main> <invariant> <name>
             npx --yes "$QUINT" compile --target tlaplus --main="$2" --invariant="$3" "$1" > "$gen/$4.raw"
             mod=$(grep -oP '^-+ MODULE \K\w+' "$gen/$4.raw" | head -1)
             mkdir -p "$gen/$4" && cp "$gen/$4.raw" "$gen/$4/$mod.tla"
             echo "==== $4 ($mod.tla)" >&2; cat "$gen/$4/$mod.tla" >&2
-            printf 'INIT init\nNEXT step\nINVARIANT %s\n' "$3" > "$gen/$4/$mod.cfg"
+            cp "$gen"/lib/*.tla "$gen/$4/"
+            printf 'INIT q_init\nNEXT q_step\nINVARIANT q_inv\n' > "$gen/$4/$mod.cfg"
             echo "$mod"
           }
           run_tlc() { # <name> <variant> <expect> <limit>
@@ -194,7 +203,7 @@ jobs:
             cd "$ROOT"
           }
           run_tlc today today-3 violation 600 specs/compare/quint/today.qnt today inOrder
-          for n in 2 3 4; do
+          for n in 2 3 4 6 8; do
             run_tlc "fixed$n" "fixed-$n" ok 600 specs/compare/quint/fixed.qnt "fixed$n" inOrder
           done
           exit "${s:-0}"
@@ -207,7 +216,8 @@ jobs:
           npx --yes "$QUINT" compile --target tlaplus --main=agents --invariant=safe runtime.qnt > "$gen/raw.tla"
           mod=$(grep -oP '^-+ MODULE \K\w+' "$gen/raw.tla" | head -1)
           cp "$gen/raw.tla" "$gen/$mod.tla" && cat "$gen/$mod.tla"
-          printf 'INIT init\nNEXT step\nINVARIANT safe\n' > "$gen/$mod.cfg"
+          cp "$RUNNER_TEMP"/generated/lib/*.tla "$gen/"
+          printf 'INIT q_init\nNEXT q_step\nINVARIANT q_inv\n' > "$gen/$mod.cfg"
           cd "$gen"
           "$GITHUB_WORKSPACE/specs/compare/measure.sh" tlc quint-generated full-runtime ok 1200 -- java -XX:+UseParallelGC -Xmx12g \
             -cp "$JAR" tlc2.TLC -deadlock -workers auto -metadir "$RUNNER_TEMP/tlc/full" -config "$mod.cfg" "$mod.tla"
@@ -264,11 +274,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/traces"
           ../measure.sh p check today-3 violation 600 -- p check -tc tcToday3 -s "$SAMPLES" --max-steps 60 --seed 1 -o "$P_OUT"
           cp "$P_OUT/trace.json" "$RUNNER_TEMP/traces/p-today.trace.json" || true
-      - name: p check, fixed at 2, 3 and 4 messages
+      - name: p check, fixed at 2, 3, 4, 6 and 8 messages
         if: ${{ !cancelled() }}
         working-directory: specs/compare/p
         run: |
-          for n in 2 3 4; do
+          for n in 2 3 4 6 8; do
             P_OUT="$RUNNER_TEMP/p/fixed$n" ../measure.sh p check "fixed-$n" ok 600 -- p check -tc "tcFixed$n" -s "$SAMPLES" \
               --max-steps $((20 * n)) --seed 1 -o "$RUNNER_TEMP/p/fixed$n" || s=1
           done

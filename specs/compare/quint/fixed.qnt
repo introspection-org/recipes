@@ -9,3 +9,11 @@ module fixed3 {
 module fixed4 {
   import root(N = 4, FIXED = true).* from "./root"
 }
+
+module fixed6 {
+  import root(N = 6, FIXED = true).* from "./root"
+}
+
+module fixed8 {
+  import root(N = 8, FIXED = true).* from "./root"
+}
