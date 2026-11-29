@@ -161,6 +161,51 @@ function writeRecipe(root: string) {
   return recipeDir;
 }
 
+async function startWithFallbacks(keys: boolean[]) {
+  const root = mkdtempSync(join(tmpdir(), "pi-recipe-model-fallbacks-"));
+  const previousExitCode = process.exitCode;
+  try {
+    const recipeDir = writeRecipe(root);
+    const agentPath = join(recipeDir, "defs", "main.yaml");
+    writeFileSync(
+      agentPath,
+      readFileSync(agentPath, "utf8").replace(
+        ["model:", "  name: openai/gpt-4.1", "  thinking_level: low"].join(
+          "\n",
+        ),
+        [
+          "ai:",
+          "  model: openai/gpt-4.1",
+          "  fallbacks: [anthropic/claude-sonnet-5-5]",
+          "  thinking_level: low",
+        ].join("\n"),
+      ),
+    );
+    const projectDir = join(root, "project");
+    mkdirSync(projectDir, { recursive: true });
+    const notify = vi.fn();
+    const pi = createMockExtensionAPI();
+    pi.flagValues.set("recipe", recipeDir);
+    pi.flagValues.set("agent", "main");
+    const setModel = vi.fn();
+    for (const ok of keys) setModel.mockResolvedValueOnce(ok);
+    (pi as any).setModel = setModel;
+    createRecipesExtension()(pi);
+    await pi.emitExtensionEvent(
+      { type: "session_start", reason: "startup" } as any,
+      {
+        ...extensionContext(projectDir, notify),
+        abort: vi.fn(),
+        mode: "json",
+      },
+    );
+    return { setModel, notify };
+  } finally {
+    process.exitCode = previousExitCode;
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 describe("Recipes extension for Pi", () => {
   it("registers recipe launch flags", async () => {
     const pi = createMockExtensionAPI();
@@ -629,6 +674,31 @@ describe("Recipes extension for Pi", () => {
       process.exitCode = previousExitCode;
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it.each([
+    [[false, true], "anthropic/claude-sonnet-5-5"],
+    [[true], "openai/gpt-4.1"],
+  ])(
+    "starts on the first of ai.model and ai.fallbacks with credentials (%j)",
+    async (keys, expected) => {
+      const { setModel, notify } = await startWithFallbacks(keys);
+      const [last] = setModel.mock.calls.at(-1)!;
+      expect(`${last.provider}/${last.id}`).toBe(expected);
+      expect(setModel).toHaveBeenCalledTimes(keys.length);
+      expect(notify).not.toHaveBeenCalledWith(
+        expect.stringContaining("cannot start"),
+        "warning",
+      );
+    },
+  );
+
+  it("names the model and its fallbacks when none has credentials", async () => {
+    const { notify } = await startWithFallbacks([false, false]);
+    expect(notify).toHaveBeenCalledWith(
+      "Recipe session cannot start: Recipe model has no configured API key: openai/gpt-4.1; none of its fallbacks can start either: anthropic/claude-sonnet-5-5",
+      "warning",
+    );
   });
 
   it.each([
@@ -1866,6 +1936,12 @@ describe("Recipes extension for Pi", () => {
           async prompt() {
             opts.onToolEvent?.({
               type: "start",
+              id: "bash-1",
+              name: "bash",
+              args: { command: "npm test" },
+            });
+            opts.onToolEvent?.({
+              type: "start",
               id: "read-a",
               name: "read",
               args: { path: "src/a.ts" },
@@ -1902,6 +1978,7 @@ describe("Recipes extension for Pi", () => {
             return "streamed output final";
           },
           async steer() {},
+          async followUp() {},
           async cancel() {},
           async shutdown() {},
         };
@@ -1957,6 +2034,8 @@ describe("Recipes extension for Pi", () => {
           ),
         ),
       ).toBe(true);
+      // A bash call's displayed command is not a second tool.
+      expect(JSON.stringify(updates)).not.toContain('"toolName":"npm test"');
       expect(completed?.content[0]).toEqual(
         expect.objectContaining({
           text: expect.stringContaining("streamed output final"),
@@ -1967,6 +2046,7 @@ describe("Recipes extension for Pi", () => {
           prompt: "inspect auth flow",
           status: "completed",
           nested_tools: [
+            expect.objectContaining({ toolName: "bash" }),
             expect.objectContaining({
               toolName: "read",
               detail: "file a",
@@ -2001,6 +2081,7 @@ describe("Recipes extension for Pi", () => {
           return "Done.";
         },
         async steer() {},
+        async followUp() {},
         async cancel() {},
         async shutdown() {},
       }));
@@ -2056,6 +2137,7 @@ describe("Recipes extension for Pi", () => {
           return "";
         },
         async steer() {},
+        async followUp() {},
         async cancel() {},
         async shutdown() {},
       }));
@@ -2119,6 +2201,7 @@ describe("Recipes extension for Pi", () => {
           return "child answer";
         },
         async steer() {},
+        async followUp() {},
         async cancel() {},
         async shutdown() {},
       }));
@@ -2197,6 +2280,119 @@ describe("Recipes extension for Pi", () => {
         customType: "recipe_session",
         data: expect.objectContaining({ recipe_dir: recipeDir, agent: "main" }),
       });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Recipes extension child run events", () => {
+  it("passes a child's streaming events to the observer without appending them", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pi-recipe-stream-events-"));
+    try {
+      const recipeDir = writeRecipe(root);
+      const projectDir = join(root, "project");
+      mkdirSync(projectDir, { recursive: true });
+      const partial = (text: string) => ({
+        content: [{ type: "text", text }],
+        details: {},
+      });
+      const childEvents = [
+        { type: "tool_execution_start", toolCallId: "c1", toolName: "bash" },
+        {
+          type: "tool_execution_update",
+          toolCallId: "c1",
+          toolName: "bash",
+          partialResult: partial("line 1\n"),
+        },
+        {
+          type: "tool_execution_update",
+          toolCallId: "c1",
+          toolName: "bash",
+          partialResult: partial("line 1\nline 2\n"),
+        },
+        {
+          type: "tool_execution_end",
+          toolCallId: "c1",
+          toolName: "bash",
+          result: partial("line 1\nline 2\n"),
+          isError: false,
+        },
+        { type: "message_start", message: { role: "assistant", content: [] } },
+        {
+          type: "message_update",
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: "do" }],
+          },
+        },
+        {
+          type: "message_end",
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: "done" }],
+          },
+        },
+      ];
+      const createChildAgentRunner = vi.fn((opts: any = {}) => ({
+        async start() {},
+        async prompt() {
+          for (const event of childEvents) opts.onEvent?.(event);
+          opts.onAssistantMessage?.("done", "final");
+          return "done";
+        },
+        async steer() {},
+        async followUp() {},
+        async cancel() {},
+        async shutdown() {},
+      }));
+      const onAgentRunEvent = vi.fn();
+      const pi = createMockExtensionAPI();
+      pi.flagValues.set("recipe", recipeDir);
+      pi.flagValues.set("agent", "main");
+      const ctx = { ...extensionContext(projectDir), mode: "json" } as any;
+
+      createRecipesExtension({ createChildAgentRunner, onAgentRunEvent })(pi);
+      await pi.emitExtensionEvent(
+        { type: "session_start", reason: "startup" } as any,
+        ctx,
+      );
+      const started = await pi.tools
+        .get("agent")
+        ?.execute(
+          "tool-call-1",
+          { name: "explorer", prompt: "inspect" },
+          undefined,
+          undefined,
+          ctx,
+        );
+      await pi.tools
+        .get("agent")
+        ?.execute(
+          "tool-call-2",
+          { action: "wait", id: started?.details?.agent?.agent_run_id },
+          undefined,
+          undefined,
+          ctx,
+        );
+
+      const observed = onAgentRunEvent.mock.calls.map(
+        ([envelope]) => envelope.event,
+      );
+      expect(observed).toEqual(childEvents);
+      const appended = pi.entries
+        .filter(
+          (entry: { customType: string }) =>
+            entry.customType === "agent_run_event",
+        )
+        .map((entry) => (entry.data as { event: unknown }).event);
+      expect(appended).toEqual(
+        childEvents.filter(
+          (event) =>
+            event.type !== "tool_execution_update" &&
+            event.type !== "message_update",
+        ),
+      );
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -39,6 +39,16 @@ const SOURCES = [
   },
   // A tool with no commands names its one arguments type.
   {
+    source: "src/agent-tool/arguments.ts",
+    output: "src/agent-tool/arguments.generated.ts",
+    single: { AgentArguments: "AGENT_ARGUMENTS" },
+  },
+  {
+    source: "src/child/arguments.ts",
+    output: "src/child/arguments.generated.ts",
+    single: { SendMessageArguments: "SEND_MESSAGE_ARGUMENTS" },
+  },
+  {
     source: "src/search/arguments.ts",
     output: "src/search/arguments.generated.ts",
     single: { WebSearchArguments: "WEB_SEARCH_ARGUMENTS" },

@@ -3,12 +3,24 @@ import {
   type AgentSessionEvent,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import { Type, type Static } from "typebox";
+import type { TSchema } from "typebox";
 import {
+  costText,
+  tokenText,
   OUTPUT_PREVIEW_CHARS,
   renderCompletionNotice,
   type ChildCompletionEnvelope,
+  type UsagePricing,
 } from "./child/agent-completions.js";
+import {
+  renderAgentMessages,
+  type AgentInbox,
+  type AgentRunMessage,
+  type ReportedUsage,
+} from "./child/messages.js";
+import type { AgentBatchSummary, AgentBatches } from "./batch/agent-batches.js";
+import type { AgentArguments } from "./agent-tool/arguments.js";
+import { AGENT_ARGUMENTS } from "./agent-tool/arguments.generated.js";
 import { elapsed } from "./skill-progress.js";
 
 /** Portable lifecycle contract for Recipe agent runs. */
@@ -29,6 +41,7 @@ export interface AgentRunUsage {
   cache_read_tokens: number;
   cache_write_tokens: number;
   cost_usd: number;
+  pricing?: UsagePricing;
 }
 
 export interface AgentRunSummary {
@@ -38,10 +51,18 @@ export interface AgentRunSummary {
   label: string;
   prompt: string;
   status: AgentRunStatus;
+  /** A running run still waiting for a slot under the session's subagent limit. */
+  queued?: boolean;
   started_at: number;
   completed_at?: number;
   last_activity_at: number;
   current_tool?: string;
+  /** The run's latest `send_message` status note. */
+  status_text?: string;
+  /** The latest total it reported for work it ran elsewhere, apart from `usage`. */
+  reported_usage?: ReportedUsage;
+  /** What the running tool is doing, for display: a bash call's command; the tool's name otherwise. */
+  current_activity?: string;
   nested_tools?: AgentNestedToolSummary[];
   output_preview?: string;
   output?: string;
@@ -49,25 +70,79 @@ export interface AgentRunSummary {
   usage?: AgentRunUsage;
 }
 
-/** `2.3k` for 2300 tokens, the count as it is under a thousand. */
-export function compactTokens(count: number): string {
-  return count < 1000 ? String(count) : `${(count / 1000).toFixed(1)}k`;
+const ACTIVITY_CHARS = 40;
+
+/**
+ * What a running tool is doing, for a run's progress line: a `bash` call's
+ * command, its first line without a leading `cd … &&` or `set -e;`, cut to
+ * about 40 characters; any other tool's name.
+ */
+export function toolActivity(name: string, args: unknown): string {
+  const command =
+    args && typeof args === "object" && !Array.isArray(args)
+      ? (args as Record<string, unknown>).command
+      : undefined;
+  if (name !== "bash" || typeof command !== "string") return name;
+  let line = command.trim().split("\n")[0]!.trim();
+  for (;;) {
+    const next = line
+      .replace(/^set -e\s*;\s*/, "")
+      .replace(/^cd\s+[^;&|]*?\s*&&\s*/, "")
+      .trim();
+    if (next === line) break;
+    line = next;
+  }
+  if (!line) return name;
+  return line.length > ACTIVITY_CHARS
+    ? `${line.slice(0, ACTIVITY_CHARS - 1).trimEnd()}…`
+    : line;
 }
 
 /**
  * A run's progress in one line: `↓ 2.3k tokens · $0.09 · 00:40 · edit`, its
- * output tokens, cost, its time on the footer's clock and, while it runs, the
- * tool it is in.
+ * output tokens, cost, its time on the footer's clock and, while it runs, its
+ * the command or tool it is in, else its latest status note.
  */
+const STATUS_LINE_CHARS = 60;
+
+/** A status note's first line, cut to fit a progress line. */
+function statusLine(text: string): string {
+  const line = text.trim().split("\n")[0] ?? "";
+  return line.length > STATUS_LINE_CHARS
+    ? `${line.slice(0, STATUS_LINE_CHARS - 1)}…`
+    : line;
+}
+
+/** A run's line in the agents widget: `▸ explorer (a) · ↑1k ↓200 · $0.010 · 00:12 · sleep 3`. */
+export function agentLine(run: AgentRunSummary): string {
+  const label =
+    run.label && run.label !== run.agent_name ? ` (${run.label})` : "";
+  return `▸ ${run.agent_name}${label} · ${runProgress(run)}`;
+}
+
 export function runProgress(run: AgentRunSummary, now = Date.now()): string {
+  if (run.queued) return "queued";
   const parts: string[] = [];
   if (run.usage) {
-    parts.push(`↓ ${compactTokens(run.usage.output_tokens)} tokens`);
-    parts.push(`$${run.usage.cost_usd.toFixed(2)}`);
+    parts.push(tokenText(run.usage.input_tokens, run.usage.output_tokens));
+    const cost = costText(run.usage.cost_usd, run.usage.pricing);
+    if (cost) parts.push(cost);
+  }
+  const reported = run.reported_usage;
+  if (reported) {
+    const tokens = tokenText(reported.input_tokens, reported.output_tokens);
+    parts.push(
+      ["reported", tokens, costText(reported.cost_usd)]
+        .filter(Boolean)
+        .join(" "),
+    );
   }
   parts.push(elapsed((run.completed_at ?? now) - run.started_at));
-  if (run.status === "running" && run.current_tool)
-    parts.push(run.current_tool);
+  const activity =
+    run.current_activity ??
+    run.current_tool ??
+    (run.status_text ? statusLine(run.status_text) : undefined);
+  if (run.status === "running" && activity) parts.push(activity);
   return parts.join(" · ");
 }
 
@@ -90,6 +165,24 @@ export interface AgentRunEvent {
   invocation_name: string;
   depth: number;
   event: AgentSessionEvent;
+}
+
+/**
+ * Pi events that stream a message or tool call in progress. Each one repeats
+ * everything streamed so far (a long bash repeats its whole output on every
+ * update), and the matching `message_end` or `tool_execution_end` carries the
+ * final result, so observers see them live but the session does not keep them.
+ */
+const STREAMING_EVENT_TYPES: ReadonlySet<string> = new Set([
+  "message_update",
+  "tool_execution_update",
+]);
+
+/** Whether a child run event is kept as a session entry, not only observed live. */
+export function persistsAgentRunEvent(envelope: AgentRunEvent): boolean {
+  return !STREAMING_EVENT_TYPES.has(
+    (envelope.event as { type?: string }).type ?? "",
+  );
 }
 
 /** Host observer for child run events. Observers never own run lifecycle. */
@@ -134,32 +227,7 @@ export interface AgentRunController {
   shutdown(): Promise<void>;
 }
 
-const AgentToolParams = Type.Object({
-  action: Type.Optional(
-    Type.Union([
-      Type.Literal("start"),
-      Type.Literal("status"),
-      Type.Literal("wait"),
-      Type.Literal("message"),
-      Type.Literal("interrupt"),
-      Type.Literal("close"),
-    ]),
-  ),
-  name: Type.Optional(Type.String()),
-  prompt: Type.Optional(Type.String()),
-  label: Type.Optional(Type.String()),
-  id: Type.Optional(
-    Type.String({ description: "The run id `start` returned." }),
-  ),
-  message: Type.Optional(Type.String()),
-  wait: Type.Optional(
-    Type.Boolean({
-      description: "With start: return the child's result in this call.",
-    }),
-  ),
-});
-
-type AgentToolInput = Static<typeof AgentToolParams>;
+type AgentToolInput = AgentArguments;
 
 function terminal(run: AgentRunSummary): boolean {
   return run.status !== "running";
@@ -229,12 +297,60 @@ function unknownRun(id: string, controller: AgentRunController) {
   );
 }
 
+/** `batch batch-1a2b (explorer) [6 rows · 2 running · 1 queued] → <results>`, or its outcome once it ends. */
+function batchLine(batch: AgentBatchSummary): string {
+  const state = batch.error
+    ? `failed: ${batch.error}`
+    : batch.outcome
+      ? `${batch.outcome.completed} succeeded · ${batch.outcome.failed} failed · ${batch.outcome.already_completed} already done${batch.outcome.not_started ? ` · ${batch.outcome.not_started} not started` : ""}`
+      : `${batch.running} running · ${batch.queued} queued`;
+  return `batch ${batch.batch_id} (${batch.agent}) [${batch.rows} rows · ${state}] results: ${batch.results_path}`;
+}
+
+const WHILE_YOU_WAITED =
+  "Messages while you waited, in the order they were sent:";
+
+/** A wait's result for messages that ended it before what it waited on. */
+function stillRunning(messages: AgentRunMessage[], line: string): string {
+  return [
+    WHILE_YOU_WAITED,
+    renderAgentMessages(messages),
+    "",
+    `${line} is still running; wait again to keep waiting.`,
+  ].join("\n");
+}
+
+/** Resolves when `signal` aborts, at once when it already has; never without one. */
+function untilAborted(signal: AbortSignal | undefined): Promise<undefined> {
+  return new Promise((resolve) => {
+    if (!signal) return;
+    if (signal.aborted) resolve(undefined);
+    else
+      signal.addEventListener("abort", () => resolve(undefined), {
+        once: true,
+      });
+  });
+}
+
+function batchResult(batch: AgentBatchSummary, text: string) {
+  return {
+    content: [{ type: "text" as const, text }],
+    details: { batch },
+  };
+}
+
 const UNKNOWN_RUN = /unknown agent run|agent run not found/i;
 
 export function createAgentTool(
   controller: AgentRunController,
   agents: ReadonlyMap<string, unknown>,
-  opts: { acknowledgeCompletions?(ids: readonly string[]): void } = {},
+  opts: {
+    acknowledgeCompletions?(ids: readonly string[]): void;
+    /** This agent's messages: one arriving ends a wait in progress. */
+    inbox?: AgentInbox;
+    /** Batches of runs, where the host offers them. */
+    batches?: AgentBatches;
+  } = {},
 ): ToolDefinition {
   const closedRunIds = new Set<string>();
   const acknowledge = (run: AgentRunSummary) => {
@@ -250,8 +366,13 @@ export function createAgentTool(
       `Available agent roles: ${[...agents.keys()].join(", ")}. Pass a role as name; use label to distinguish concurrent runs.`,
       "Use status, message, interrupt, or close with the run id `start` returned.",
       "Message steers a running child at the next message boundary; on a settled child it resumes the same session.",
+      ...(opts.batches
+        ? [
+            "Batch runs one child per row with name and input, each labelled by its custom_id; wait, status or close take the batch id it returns.",
+          ]
+        : []),
     ].join(" "),
-    parameters: AgentToolParams,
+    parameters: AGENT_ARGUMENTS as unknown as TSchema,
     async execute(_callId, rawParams, signal, onUpdate) {
       const params = rawParams as AgentToolInput;
       try {
@@ -281,6 +402,51 @@ export function createAgentTool(
           });
           if (params.wait) return await waitFor(run, signal);
           return result(run, `Started ${runLine(run)}`);
+        }
+
+        if (params.action === "batch") {
+          if (!opts.batches) {
+            return errorResult("This session runs no batches.", controller);
+          }
+          if (!params.name || params.input === undefined) {
+            return errorResult("A batch requires name and input.", controller);
+          }
+          if (!agents.has(params.name)) {
+            return errorResult(
+              `Unknown agent "${params.name}". Available: ${[...agents.keys()].join(", ")}`,
+              controller,
+            );
+          }
+          const batch = opts.batches.start({
+            name: params.name,
+            input: params.input,
+            ...(params.concurrency !== undefined
+              ? { concurrency: params.concurrency }
+              : {}),
+            ...(params.directory ? { directory: params.directory } : {}),
+          });
+          return batchResult(batch, `Started ${batchLine(batch)}`);
+        }
+        if (params.id && opts.batches?.has(params.id)) {
+          if (params.action === "wait") {
+            return await waitForBatch(params.id, signal);
+          }
+          if (params.action === "close" && params.stop) {
+            const batch = await opts.batches.stopNow(
+              params.id,
+              (params.grace_seconds ?? 60) * 1000,
+            );
+            return batchResult(batch, `Stopped ${batchLine(batch)}`);
+          }
+          if (params.action === "close") {
+            const batch = opts.batches.stop(params.id);
+            return batchResult(
+              batch,
+              `Stopping ${batchLine(batch)}: no new row starts, and the rows running finish.`,
+            );
+          }
+          const batch = opts.batches.summary(params.id);
+          return batchResult(batch, batchLine(batch));
         }
 
         if (params.action === "status" && !params.id) {
@@ -354,6 +520,72 @@ export function createAgentTool(
   });
 
   /**
+   * Wait for `settle`, which ends when its signal aborts, unless a message
+   * arrives first and `onMessage` answers with it. A message that arrives as
+   * the wait settles is held again for the next one.
+   */
+  async function waitOrMessage<T, R>(
+    settle: (stop: AbortSignal | undefined) => Promise<T>,
+    signal: AbortSignal | undefined,
+    onMessage: (messages: AgentRunMessage[]) => R | undefined,
+  ): Promise<{ reply: R } | { value: T }> {
+    const listening = new AbortController();
+    const stopListening = () => listening.abort();
+    signal?.addEventListener("abort", stopListening, { once: true });
+    // A listener added to an aborted signal never fires.
+    if (signal?.aborted) listening.abort();
+    const message = opts.inbox?.next(listening.signal);
+    // Without an inbox nothing else ends the wait, so `settle` gets the caller's signal as it is.
+    const settled = settle(opts.inbox ? listening.signal : signal);
+    let reported = false;
+    try {
+      const first = await Promise.race([
+        settled.then((value) => ({ value })),
+        ...(message ? [message.then((received) => ({ received }))] : []),
+      ]);
+      if (!("received" in first)) return first;
+      const reply = first.received ? onMessage(first.received) : undefined;
+      if (reply === undefined) return { value: await settled };
+      reported = true;
+      return { reply };
+    } finally {
+      signal?.removeEventListener("abort", stopListening);
+      listening.abort();
+      const late = reported ? undefined : await message;
+      if (late?.length) opts.inbox!.restore(late);
+    }
+  }
+
+  /** The follow-ups held during a wait, in send order, to end its result with. */
+  function heldMessages(): string {
+    const held = opts.inbox?.take() ?? [];
+    return held.length
+      ? `\n\n${WHILE_YOU_WAITED}\n${renderAgentMessages(held)}`
+      : "";
+  }
+
+  /** Block until the batch ends, or a message arrives; an abort stops the wait, never the batch. */
+  async function waitForBatch(id: string, signal: AbortSignal | undefined) {
+    const batches = opts.batches!;
+    const end = await waitOrMessage(
+      (stop) => Promise.race([batches.settled(id), untilAborted(stop)]),
+      signal,
+      (messages) => {
+        const batch = batches.summary(id);
+        return batchResult(batch, stillRunning(messages, batchLine(batch)));
+      },
+    );
+    if ("reply" in end) return end.reply;
+    if (end.value)
+      return batchResult(end.value, `${batchLine(end.value)}${heldMessages()}`);
+    const batch = batches.summary(id);
+    return batchResult(
+      batch,
+      `Stopped waiting: ${batchLine(batch)} keeps running.${heldMessages()}`,
+    );
+  }
+
+  /**
    * Block until the run settles. An abort stops the wait, never the run: it
    * keeps working and its result is pushed when it finishes.
    */
@@ -363,34 +595,55 @@ export function createAgentTool(
     onUpdate?: (update: ReturnType<typeof result>) => void,
   ) {
     const id = typeof target === "string" ? target : target.agent_run_id;
+    const current = () =>
+      controller.get(id) ?? (typeof target === "string" ? null : target);
     // The wait is the row on screen while it lasts, so it shows the run's progress.
     const showProgress = () => {
-      const current = controller.get(id);
-      if (current && !terminal(current))
-        onUpdate?.(result(current, `Waiting for ${runLine(current)}`));
+      const run = controller.get(id);
+      if (run && !terminal(run))
+        onUpdate?.(result(run, `Waiting for ${runLine(run)}`));
     };
     const progress = onUpdate ? setInterval(showProgress, 1000) : undefined;
     progress?.unref?.();
     showProgress();
-    let run: AgentRunSummary;
+    let end;
     try {
-      run = await controller.wait(id, signal);
-    } catch (error) {
-      const fallback =
-        controller.get(id) ?? (typeof target === "string" ? null : target);
-      if (!signal?.aborted || !fallback) throw error;
-      run = fallback;
+      // A message ends the wait whichever run it is on: Pi would steer it only
+      // after this call returns, and the run may take far longer.
+      end = await waitOrMessage(
+        (stop) =>
+          controller.wait(id, stop).then(
+            (summary) => ({ summary }),
+            (error: unknown) => ({ error }),
+          ),
+        signal,
+        (messages) => {
+          const run = current();
+          return run
+            ? result(run, stillRunning(messages, runLine(run)))
+            : undefined;
+        },
+      );
     } finally {
       clearInterval(progress);
+    }
+    if ("reply" in end) return end.reply;
+    let run: AgentRunSummary;
+    if ("error" in end.value) {
+      const fallback = current();
+      if (!signal?.aborted || !fallback) throw end.value.error;
+      run = fallback;
+    } else {
+      run = end.value.summary;
     }
     if (!terminal(run)) {
       return result(
         run,
-        `Stopped waiting: ${runLine(run)} keeps working; its result reaches you when it finishes.`,
+        `Stopped waiting: ${runLine(run)} keeps working; its result reaches you when it finishes.${heldMessages()}`,
       );
     }
     acknowledge(run);
-    return result(run, statusBlock(run));
+    return result(run, `${statusBlock(run)}${heldMessages()}`);
   }
 }
 
@@ -408,6 +661,7 @@ export function createAgentTool(
 export interface DelegatedRuns {
   readonly agentToolOptions: {
     acknowledgeCompletions(ids: readonly string[]): void;
+    inbox?: AgentInbox;
   };
   /**
    * `send` prompts the session once; returning `false` ends the loop (a turn
@@ -422,7 +676,11 @@ export interface DelegatedRuns {
   interrupt(session: { agentRuns?: AgentRunController }): Promise<void>;
 }
 
-export function createDelegatedRuns(): DelegatedRuns {
+/**
+ * `inbox` is the session's messages: one arriving while the session waits
+ * between turns for its runs prompts it with the message.
+ */
+export function createDelegatedRuns(inbox?: AgentInbox): DelegatedRuns {
   // A run resumed with `message` keeps its id, and its next result is new: a
   // result is keyed by run and by when the run last did anything, which every
   // controller reports and new work always moves.
@@ -447,6 +705,7 @@ export function createDelegatedRuns(): DelegatedRuns {
           if (run) seen.add(completion(run));
         }
       },
+      ...(inbox ? { inbox } : {}),
     },
     async run(session, prompt, send) {
       runs = session.agentRuns;
@@ -458,24 +717,55 @@ export function createDelegatedRuns(): DelegatedRuns {
           const input: string = next;
           next = null;
           if ((await send(input)) === false || stopped) return;
+          // Follow-ups held while the turn ran come before waiting on its runs.
+          const held = inbox?.take() ?? [];
+          if (held.length > 0) {
+            next = renderAgentMessages(held);
+            continue;
+          }
           let running = own().filter((run) => run.status === "running");
           while (running.length > 0) {
-            await Promise.all(
+            const listening = new AbortController();
+            const settled = Promise.all(
               running.map((run) =>
-                runs!.wait(run.agent_run_id).catch(() => undefined),
+                runs!
+                  .wait(run.agent_run_id, listening.signal)
+                  .catch(() => undefined),
               ),
-            );
+            ).then(() => undefined);
+            const message = inbox?.next(listening.signal);
+            const received = await Promise.race([
+              settled,
+              ...(message ? [message] : []),
+            ]);
+            listening.abort();
+            // A message that arrived as the runs settled was taken by the losing branch.
+            if (!received) {
+              const late = await message;
+              if (late?.length) inbox!.restore(late);
+            }
             if (stopped) return;
+            if (received) {
+              next = renderAgentMessages(received);
+              break;
+            }
             running = own().filter((run) => run.status === "running");
           }
+          if (next !== null) continue;
           const unseen = own().filter(
             (run) =>
               (run.status === "completed" || run.status === "failed") &&
               !seen.has(completion(run)),
           );
           for (const run of unseen) seen.add(completion(run));
-          if (unseen.length > 0)
-            next = renderCompletionNotice(unseen.map(completionEnvelope));
+          const lateHeld = inbox?.take() ?? [];
+          const parts = [
+            ...(unseen.length > 0
+              ? [renderCompletionNotice(unseen.map(completionEnvelope))]
+              : []),
+            ...(lateHeld.length > 0 ? [renderAgentMessages(lateHeld)] : []),
+          ];
+          if (parts.length > 0) next = parts.join("\n\n");
         }
         settled = true;
       } finally {

@@ -10,6 +10,13 @@ import type {
 import { notifyAgentRunEvent } from "./agents.js";
 import { promptResultError, promptResultText } from "./child/agent.js";
 import {
+  AgentInbox,
+  ROOT_AGENT,
+  renderAgentMessage,
+  renderAgentMessages,
+  type AgentMessageBus,
+} from "./child/messages.js";
+import {
   createIsolatedChildSession,
   type IsolatedChildSessionHandle,
 } from "./child/session.js";
@@ -23,9 +30,32 @@ import type { RecipeClockOptions } from "./clock.js";
 import type { MemoryContextOverride, MemoryContextSource } from "./memory.js";
 import type { ResolvedRecipe } from "./recipe/resolve.js";
 
-/** Default in-process child concurrency. */
-const DEFAULT_SUBAGENT_CONCURRENCY = 4;
+/** How many subagent runs of one session run at once, unless the host sets another limit. */
+export const DEFAULT_SUBAGENT_CONCURRENCY = 4;
 
+interface MessageUsage {
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  cost?: { total?: number };
+}
+
+/** A run's usage with one more assistant message's added. */
+function addUsage(
+  total: AgentRunSummary["usage"],
+  usage: MessageUsage,
+): NonNullable<AgentRunSummary["usage"]> {
+  const n = (value: number | undefined) =>
+    typeof value === "number" && Number.isFinite(value) ? value : 0;
+  return {
+    input_tokens: (total?.input_tokens ?? 0) + n(usage.input),
+    output_tokens: (total?.output_tokens ?? 0) + n(usage.output),
+    cache_read_tokens: (total?.cache_read_tokens ?? 0) + n(usage.cacheRead),
+    cache_write_tokens: (total?.cache_write_tokens ?? 0) + n(usage.cacheWrite),
+    cost_usd: (total?.cost_usd ?? 0) + n(usage.cost?.total),
+  };
+}
 export interface InProcessRunControllerOptions {
   recipe: ResolvedRecipe;
   cwd: string;
@@ -51,6 +81,8 @@ export interface InProcessRunControllerOptions {
   depth?: number;
   /** Run id of the session this controller serves. Default `"root"`. */
   parentAgentRunId?: string;
+  /** The session's agents: each run is added by its label, and can message the others. */
+  messages?: AgentMessageBus;
   /** Child session factory; defaults to `createAgentSession`. Test/DI seam. */
   sessionFactory?: (
     options: CreateAgentSessionInternalOptions,
@@ -63,6 +95,8 @@ interface ChildRun {
   settled: Promise<void>;
   onUpdate?: ((summary: AgentRunSummary) => void | Promise<void>) | undefined;
   waiters: Array<() => void>;
+  inbox?: AgentInbox;
+  unregister?: () => void;
 }
 
 class RunNotFoundError extends Error {
@@ -179,6 +213,15 @@ export function createInProcessRunController(
             : {}),
           agentRunId: run.summary.agent_run_id,
           depth,
+          ...(opts.messages && run.inbox
+            ? {
+                messages: {
+                  bus: opts.messages,
+                  id: run.summary.agent_run_id,
+                  inbox: run.inbox,
+                },
+              }
+            : {}),
           ...(opts.onAgentRunEvent
             ? { onAgentRunEvent: opts.onAgentRunEvent }
             : {}),
@@ -195,7 +238,20 @@ export function createInProcessRunController(
               depth,
               event,
             });
-            const record = event as { type?: string; toolName?: unknown };
+            const record = event as {
+              type?: string;
+              toolName?: unknown;
+              message?: { role?: string; usage?: MessageUsage };
+            };
+            if (
+              record.type === "message_end" &&
+              record.message?.role === "assistant" &&
+              record.message.usage
+            ) {
+              touch(run, {
+                usage: addUsage(run.summary.usage, record.message.usage),
+              });
+            }
             if (record.type === "tool_execution_start") {
               touch(run, { current_tool: String(record.toolName ?? "") });
             }
@@ -212,7 +268,13 @@ export function createInProcessRunController(
       }
       // Resolves once the child's own runs have settled and it has had the
       // turn(s) that process their results; interactions auto-resolve.
-      await run.handle.run(prompt);
+      // Messages sent before the session was up come with its first prompt.
+      const early = run.inbox?.started() ?? [];
+      await run.handle.run(
+        early.length > 0
+          ? `${prompt}\n\n${renderAgentMessages(early)}`
+          : prompt,
+      );
       if (run.summary.status !== "running") return;
       const result = {
         messages: [...run.handle.session.messages],
@@ -247,6 +309,11 @@ export function createInProcessRunController(
     },
 
     async start(input): Promise<AgentRunSummary> {
+      if (input.label !== undefined && opts.messages?.hasName(input.label)) {
+        throw new Error(
+          `An agent named "${input.label}" is already running in this session; pick another label.`,
+        );
+      }
       const id = `agent-run-${randomUUID().slice(0, 8)}`;
       const run: ChildRun = {
         summary: {
@@ -264,6 +331,29 @@ export function createInProcessRunController(
         onUpdate: input.onUpdate,
         waiters: [],
       };
+      const inbox = new AgentInbox(async (message) => {
+        const text = renderAgentMessage(message);
+        if (message.deliver === "followUp")
+          await run.handle!.session.followUp(text);
+        else await run.handle!.session.steer(text);
+      });
+      // Held until its session is up, then given to it with its first prompt.
+      inbox.holdUntilStarted();
+      run.inbox = inbox;
+      if (opts.messages) {
+        run.unregister = opts.messages.register({
+          id,
+          ...(input.label !== undefined ? { name: input.label } : {}),
+          inbox,
+          accepting: () => run.summary.status === "running",
+          setStatus: (note) =>
+            touch(run, {
+              status_text: note.text,
+              ...(note.usage ? { reported_usage: note.usage } : {}),
+            }),
+        });
+      }
+      // Added only once registered: a refused label leaves no run behind.
       runs.set(id, run);
       run.settled = executePrompt(run, input.prompt);
       return run.summary;
@@ -297,11 +387,14 @@ export function createInProcessRunController(
       if (run.summary.status === "closed") {
         throw new Error(`Agent run is closed: ${id}`);
       }
-      if (run.summary.status === "running" && !run.handle) {
-        await run.settled;
-      }
-      if (run.summary.status === "running" && run.handle) {
-        await run.handle.session.steer(message);
+      if (run.summary.status === "running") {
+        // Its inbox keeps this behind older messages, and holds it until the session is up.
+        await run.inbox!.deliver({
+          from: opts.parentAgentRunId ?? ROOT_AGENT,
+          fromId: opts.parentAgentRunId ?? ROOT_AGENT,
+          text: message,
+          deliver: "steer",
+        });
         touch(run, {});
         return run.summary;
       }
@@ -339,6 +432,7 @@ export function createInProcessRunController(
       }
       await run.handle?.dispose().catch(() => {});
       run.handle = null;
+      run.unregister?.();
       await run.settled.catch(() => {});
       return run.summary;
     },

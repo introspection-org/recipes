@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createAgentTool,
   runProgress,
+  toolActivity,
   type AgentRunController,
   type AgentRunSummary,
 } from "../src/agents.js";
@@ -19,6 +20,52 @@ const run = (overrides: Partial<AgentRunSummary> = {}): AgentRunSummary => ({
 });
 
 describe("runProgress", () => {
+  it("shows a bash call's activity while keeping its tool name", () => {
+    const run = {
+      agent_run_id: "agent-run-1",
+      invocation_name: "runner",
+      agent_name: "runner",
+      label: "runner",
+      prompt: "p",
+      status: "running" as const,
+      started_at: 0,
+      last_activity_at: 0,
+      current_tool: "bash",
+      current_activity: "npm test",
+    };
+    expect(runProgress(run, 5_000)).toBe("00:05 · npm test");
+    expect(run.current_tool).toBe("bash");
+  });
+
+  it("marks a subscription's cost and leaves out a cost with no price", () => {
+    const run = {
+      agent_run_id: "agent-run-1",
+      invocation_name: "reader",
+      agent_name: "reader",
+      label: "reader",
+      prompt: "p",
+      status: "completed" as const,
+      started_at: 0,
+      completed_at: 57_000,
+      last_activity_at: 57_000,
+      usage: {
+        input_tokens: 20_000,
+        output_tokens: 2_500,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        cost_usd: 0.0033,
+      },
+    };
+    const priced = { subscription: true, priced: true };
+    expect(
+      runProgress({ ...run, usage: { ...run.usage, pricing: priced } }),
+    ).toBe("↑20k ↓2.5k · $0.003 (sub) · 00:57");
+    const unpriced = { subscription: true, priced: false };
+    expect(
+      runProgress({ ...run, usage: { ...run.usage, pricing: unpriced } }),
+    ).toBe("↑20k ↓2.5k · 00:57");
+  });
+
   it("shows a running run's time, output tokens, cost and current tool", () => {
     const line = runProgress(
       run({
@@ -33,7 +80,7 @@ describe("runProgress", () => {
       }),
       40_000,
     );
-    expect(line).toBe("↓ 2.3k tokens · $0.09 · 00:40 · edit");
+    expect(line).toBe("↑12 ↓2.3k · $0.090 · 00:40 · edit");
   });
 
   it("shows only the time before the first model call ends", () => {
@@ -56,7 +103,32 @@ describe("runProgress", () => {
       }),
       999_000,
     );
-    expect(line).toBe("↓ 15.2k tokens · $0.60 · 02:07");
+    expect(line).toBe("↓15k · $0.600 · 02:07");
+  });
+});
+
+describe("toolActivity", () => {
+  it("shows a bash call's command, without its leading cd and set -e", () => {
+    expect(
+      toolActivity("bash", {
+        command:
+          "set -e; cd /work/recipe && introspection eval run -r trivia-night\necho done",
+      }),
+    ).toBe("introspection eval run -r trivia-night");
+  });
+
+  it("cuts a long command to about 40 characters", () => {
+    expect(
+      toolActivity("bash", {
+        command:
+          "introspection eval run -r trivia-night --commit-sha 34b200d63f910adc",
+      }),
+    ).toBe("introspection eval run -r trivia-night…");
+  });
+
+  it("keeps any other tool's name, and bash's when there is no command", () => {
+    expect(toolActivity("edit", { path: "SYSTEM.md" })).toBe("edit");
+    expect(toolActivity("bash", {})).toBe("bash");
   });
 });
 
@@ -103,7 +175,7 @@ describe("waiting on a run", () => {
       await vi.advanceTimersByTimeAsync(2_100);
       expect(updates.length).toBeGreaterThanOrEqual(3);
       expect(updates.at(-1)).toBe(
-        "Waiting for run agent-run-6 (proposer: preview-attempt-1) [running · ↓ 2.1k tokens · $0.31 · 00:02 · bash]",
+        "Waiting for run agent-run-6 (proposer: preview-attempt-1) [running · ↑1 ↓2.1k · $0.310 · 00:02 · bash]",
       );
       running = false;
       finish();
@@ -119,5 +191,31 @@ describe("waiting on a run", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("runProgress with reported usage", () => {
+  it("shows the reported total apart from the run's own usage", () => {
+    const line = runProgress(
+      run({
+        status: "running",
+        usage: {
+          input_tokens: 1_200,
+          output_tokens: 300,
+          cache_read_tokens: 0,
+          cache_write_tokens: 0,
+          cost_usd: 0.01,
+        },
+        reported_usage: {
+          input_tokens: 40_000,
+          output_tokens: 6_000,
+          cost_usd: 0.42,
+        },
+      }),
+      9_000,
+    );
+    expect(line).toBe(
+      "↑1.2k ↓300 · $0.010 · reported ↑40k ↓6.0k $0.420 · 00:09",
+    );
   });
 });
