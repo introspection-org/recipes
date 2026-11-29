@@ -19,7 +19,7 @@ on:
       samples:
         description: quint run's --max-samples
         type: number
-        default: 50000
+        default: 500000
       run_steps:
         description: quint run's --max-steps
         type: number

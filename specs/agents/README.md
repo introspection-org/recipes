@@ -19,7 +19,8 @@ The `specs` workflow runs on a pull request that changes `specs/**` or the runti
 runs on a push to main, and the `today/` models, which fail by design, never run in CI.
 
 Started by hand, it takes `samples` and `run_steps` for `quint run`, `verify_steps` for `quint verify`,
-and `check` (`both`, `run` or `verify`); the defaults are the pull request's bounds. A deeper search:
+and `check` (`both`, `run` or `verify`). By hand, `samples` defaults to 500,000 (about 100 s on
+CI's runner); the other defaults are the pull request's bounds.
 
 ```sh
 gh workflow run specs.yml -f samples=1000000 -f check=run
