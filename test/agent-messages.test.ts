@@ -347,7 +347,7 @@ describe("send_message", () => {
     }
   });
 
-  it("shows reported usage beside the run's own, each report replacing the last", async () => {
+  it("counts reported usage into the run's own, each report replacing the last", async () => {
     const root = mkdtempSync(join(tmpdir(), "recipe-messages-"));
     try {
       const { pi, ctx, pool } = await session(root);
@@ -372,7 +372,7 @@ describe("send_message", () => {
         ctx,
       );
       await vi.waitFor(
-        () => expect(lineOfA()).toContain("reported ↑1.2k ↓40 $0.500 · "),
+        () => expect(lineOfA()).toContain("(a) · ↑1.2k ↓40 · $0.500 · "),
         { timeout: 3000 },
       );
       await send.execute(
@@ -389,7 +389,7 @@ describe("send_message", () => {
       );
       await vi.waitFor(
         () => {
-          expect(lineOfA()).toContain("reported ↑2.4M ↓80k $3.100");
+          expect(lineOfA()).toContain("(a) · ↑2.4M ↓80k · $3.100 · ");
           expect(lineOfA()).toContain("2/24 series");
           expect(lineOfA()).not.toContain("$0.500");
         },

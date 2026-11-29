@@ -57,10 +57,12 @@ batch batch-3f2a91c07b4e (eval-runner) [24 rows · 23 succeeded · 1 failed · 0
 
 Each row's result is appended to `results.jsonl` as it finishes, in
 [`runBatch`'s results format](batch.md#results-format): read it for each
-row's output. While a wait lasts, its line shows the batch's progress (rows
-done, running and queued, tokens and cost), and the running rows stay in the
-agents widget. A row's completion is reported there, not announced to the
+row's output. While a wait lasts, the call shows only its header, and the
+running rows stay in the agents widget; when it ends, the call shows the
+outcome counts, the rows' usage, each row's own plus what it reported, and the
+results path. A row's completion is reported there, not announced to the
 agent on its own. `status` with the batch id reads its counts at any time.
+
 ## Stopping a batch
 
 `close` with the batch id drains it: no new row starts, and the rows running finish.

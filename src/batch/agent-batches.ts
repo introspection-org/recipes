@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import type { AgentRunController, AgentRunSummary } from "../agents.js";
+import { combinedUsage } from "../child/agent-completions.js";
 import { resolveRunCwd } from "../agent-tool/run-cwd.js";
 import type { BatchOutcome, RunBatchOptions } from "./index.js";
 import {
@@ -92,10 +93,11 @@ interface Batch {
 type BatchUsage = NonNullable<AgentBatchSummary["usage"]>;
 
 function addUsage(total: BatchUsage, run: AgentRunSummary | null): void {
-  if (!run?.usage) return;
-  total.input_tokens += run.usage.input_tokens;
-  total.output_tokens += run.usage.output_tokens;
-  total.cost_usd += run.usage.cost_usd;
+  const usage = run && combinedUsage(run.usage, run.reported_usage);
+  if (!usage) return;
+  total.input_tokens += usage.input_tokens ?? 0;
+  total.output_tokens += usage.output_tokens;
+  total.cost_usd += usage.cost_usd;
 }
 
 /** The `agent` tool's batches, each run through the session's own controller. */

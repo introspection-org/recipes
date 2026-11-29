@@ -51,10 +51,13 @@ import {
 } from "./child/agent-store.js";
 import {
   ChildCompletionQueue,
-  costText,
+  combinedUsage,
   envelopeFromRun,
+  mergePricing,
+  runUsage,
+  sumUsage,
+  usageParts,
   renderCompletionNotice,
-  tokenText,
   usageText,
   type ChildCompletionEnvelope,
   type UsagePricing,
@@ -76,7 +79,10 @@ import {
   persistsAgentRunEvent,
   agentLine,
   runProgress,
+  runTotals,
+  waitedTotals,
   toolActivity,
+  expandHint,
 } from "./agents.js";
 import { runCwd } from "./agent-tool/run-cwd.js";
 import {
@@ -198,6 +204,7 @@ interface AgentCallParams {
   id?: string;
   name?: string;
   label?: string;
+  wait?: boolean;
 }
 
 /** Mid-turn completion delivery retries on this cadence until the session idles. */
@@ -255,8 +262,8 @@ interface ChildRun extends ChildRunSnapshot {
   notifyUpdate(): void;
   /** Take the run off the session's message bus. */
   unregisterMessages(): void;
-  /** Its latest `send_message` status note. */
-  statusNote?: AgentStatusNote;
+  /** Its latest `send_message` status note, and when it arrived in epoch ms. */
+  statusNote?: AgentStatusNote & { at?: number };
   /** Waiting for a slot under the session's subagent limit. */
   queued?: boolean;
   /** Its messages, held until its session starts. */
@@ -556,18 +563,6 @@ function notePricing(
   run.pricing = mergePricing(run.pricing, pricing);
 }
 
-/** Several runs' pricing: a subscription only if every one is, priced if any one is. */
-function mergePricing(
-  a: UsagePricing | undefined,
-  b: UsagePricing | undefined,
-): UsagePricing | undefined {
-  if (!a || !b) return a ?? b;
-  return {
-    subscription: a.subscription && b.subscription,
-    priced: a.priced || b.priced,
-  };
-}
-
 /** Adds an assistant message's usage, from a child's `message_end` event, to its run's. */
 function addMessageUsage(run: ChildRunSnapshot, event: unknown): boolean {
   const record = asRecord(event);
@@ -607,7 +602,7 @@ function streamFor(run: ChildRun, streamId: string, event: unknown): boolean {
 function controllerSummary(
   run: ChildRunSnapshot &
     Partial<Pick<ChildRun, "streaming">> & {
-      statusNote?: AgentStatusNote;
+      statusNote?: AgentStatusNote & { at?: number };
       queued?: boolean;
     },
   status: AgentRunSummary["status"] = run.status,
@@ -642,7 +637,13 @@ function controllerSummary(
           : Date.now(),
     ...(running ? { current_tool: running.name } : {}),
     ...(currentActivity ? { current_activity: currentActivity } : {}),
+    ...(latest && Number.isFinite(Date.parse(latest.startedAt))
+      ? { activity_at: Date.parse(latest.startedAt) }
+      : {}),
     ...(run.statusNote ? { status_text: run.statusNote.text } : {}),
+    ...(run.statusNote?.at !== undefined
+      ? { status_at: run.statusNote.at }
+      : {}),
     ...(run.statusNote?.usage ? { reported_usage: run.statusNote.usage } : {}),
     nested_tools: run.toolCalls.map((call) => ({
       toolName: call.name,
@@ -885,22 +886,15 @@ export function createRecipesExtension(
       (run) => run.status === "running",
     );
     if (runs.length === 0) return undefined;
-    const usages = runs.map((run) =>
-      liveUsage(run.usage, run.streaming.values()),
-    );
-    const input = usages.reduce((sum, usage) => sum + (usage?.input ?? 0), 0);
-    const output = usages.reduce((sum, usage) => sum + (usage?.output ?? 0), 0);
-    const cost = usages.reduce((sum, usage) => sum + (usage?.cost ?? 0), 0);
-    const pricing = runs.reduce<UsagePricing | undefined>(
-      (merged, run) => mergePricing(merged, run.pricing),
-      undefined,
-    );
-    const costPart = costText(cost, pricing);
+    // Each run counts what it reported for work it ran elsewhere, as its own line does.
+    const usages = runs.map((run) => {
+      const own = liveUsage(run.usage, run.streaming.values());
+      return combinedUsage(runUsage(own, run.pricing), run.statusNote?.usage);
+    });
+    const total = sumUsage(usages);
     return [
       `${runs.length} agent${runs.length === 1 ? "" : "s"}`,
-      ...(output > 0
-        ? [tokenText(input, output), ...(costPart ? [costPart] : [])]
-        : []),
+      ...(total.output_tokens > 0 ? usageParts(total) : []),
     ].join(" · ");
   };
   const watchAgents = () => {
@@ -1964,7 +1958,11 @@ export function createRecipesExtension(
           const current = run as ChildRun;
           // A note without usage keeps the last reported total.
           const usage = note.usage ?? current.statusNote?.usage;
-          current.statusNote = { text: note.text, ...(usage ? { usage } : {}) };
+          current.statusNote = {
+            text: note.text,
+            at: Date.now(),
+            ...(usage ? { usage } : {}),
+          };
           current.notifyUpdate();
         },
       }),
@@ -2024,7 +2022,7 @@ export function createRecipesExtension(
         // an empty queue, deferring delivery to the full batch window. It also
         // still notifies if the disk write fails. Wait and terminal status
         // reads acknowledge it back out.
-        const envelope = envelopeFromRun(run);
+        const envelope = envelopeFromRun(run, run.statusNote?.usage);
         // A batch row is reported in its batch's results, not on its own.
         if (envelope && !run.batchRow) completions.enqueue(envelope);
         run.notifyUpdate();
@@ -2281,7 +2279,7 @@ export function createRecipesExtension(
         liveTicker = undefined;
       }
     };
-    agentTool.renderResult = (result, _options, _theme, context) => {
+    agentTool.renderResult = (result, options, theme, context) => {
       const text =
         (context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
       const content = result.content
@@ -2290,6 +2288,20 @@ export function createRecipesExtension(
       const summary = asRecord(result.details)?.agent as
         AgentRunSummary | undefined;
       const live = summary ? childRuns.get(summary.agent_run_id) : undefined;
+      const totals =
+        !options.expanded && !options.isPartial
+          ? waitedTotals(
+              context.args as AgentCallParams,
+              result.details,
+              live && controllerSummary(live),
+            )
+          : undefined;
+      if (totals) {
+        const hint = expandHint(context);
+        const suffix = hint ? ` ${themeFg(theme, "muted", `(${hint})`)}` : "";
+        text.setText(`${totals}${suffix}`);
+        return text;
+      }
       if (!summary || !live) {
         text.setText(content);
         return text;
@@ -2298,7 +2310,7 @@ export function createRecipesExtension(
       const progress =
         current.status === "running"
           ? runProgress(current)
-          : `${current.status} · ${runProgress(current)}`;
+          : runTotals(current);
       const lead = `run ${summary.agent_run_id} (`;
       text.setText(
         content

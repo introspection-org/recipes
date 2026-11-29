@@ -1,5 +1,6 @@
 import { realpathSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 
 /**
  * The folder a run works in: `given` resolved against the parent's working
@@ -25,9 +26,23 @@ export function resolveRunCwd(parentCwd: string, given: string): string {
   return real;
 }
 
+/** `cwd` for display: relative to `parentCwd` when inside it, else with `~` for the home folder. */
+export function displayCwd(
+  cwd: string,
+  parentCwd: string,
+  home = homedir(),
+): string {
+  const rel = relative(parentCwd, cwd);
+  if (rel && !isAbsolute(rel) && rel.split(sep)[0] !== "..") return rel;
+  if (home && (cwd === home || cwd.startsWith(`${home}${sep}`)))
+    return `~${cwd.slice(home.length)}`;
+  return cwd;
+}
+
 /**
- * Where a run started with `given` works, and `shown`, that folder when it is
- * not the parent's own, for the run's summary. Without `given`, the parent's.
+ * Where a run started with `given` works, and `shown`, that folder for the
+ * run's summary as `displayCwd` writes it, when it is not the parent's own.
+ * Without `given`, the parent's.
  */
 export function runCwd(
   parentCwd: string,
@@ -35,5 +50,6 @@ export function runCwd(
 ): { cwd: string; shown?: string } {
   if (!given) return { cwd: parentCwd };
   const cwd = resolveRunCwd(parentCwd, given);
-  return cwd === realpathSync(parentCwd) ? { cwd } : { cwd, shown: cwd };
+  const parent = realpathSync(parentCwd);
+  return cwd === parent ? { cwd } : { cwd, shown: displayCwd(cwd, parent) };
 }

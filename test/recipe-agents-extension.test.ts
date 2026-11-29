@@ -270,7 +270,7 @@ describe("agent tool waiting", () => {
 
     expect(runs.wait).toHaveBeenCalledWith(id, signal);
     expect(text(result)).toBe(
-      `run ${id} (explorer: Explore) [completed]\nfound it`,
+      `run ${id} (explorer: Explore) [completed · 00:00]\nfound it`,
     );
     expect((result as any).details.agent.status).toBe("completed");
     expect(acknowledgeCompletions).toHaveBeenCalledWith([id]);
@@ -293,7 +293,7 @@ describe("agent tool waiting", () => {
     );
 
     expect(text(result)).toBe(
-      `run ${id} (explorer: Explore) [failed]\nAgent failed: expired`,
+      `run ${id} (explorer: Explore) [failed · 00:00]\nAgent failed: expired`,
     );
   });
 
@@ -345,7 +345,7 @@ describe("agent tool waiting", () => {
 
     expect(runs.wait).toHaveBeenCalledWith(id, undefined);
     expect(text(result)).toBe(
-      `run ${id} (explorer: Explore) [completed]\nfound it`,
+      `run ${id} (explorer: Explore) [completed · 00:00]\nfound it`,
     );
   });
 });
