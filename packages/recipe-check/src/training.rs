@@ -246,15 +246,17 @@ fn validate_names(value: Option<&Value>, field: &str, path: &str, ctx: &mut Chec
 /// excludes only warns when absent, since a host may snapshot the Recipe
 /// without its ignored files.
 fn validate_path(value: Option<&Value>, field: &str, path: &str, ctx: &mut CheckContext) {
-    let target = match value {
+    let authored = match value {
         None => return,
-        Some(Value::String(target)) => crate::normalize_relative(target),
+        Some(Value::String(target)) => target,
         Some(_) => return invalid(ctx, path, field, "a path relative to the Recipe root"),
     };
-    if target.is_empty()
-        || target.starts_with('/')
-        || target.split('/').any(|segment| segment == "..")
-    {
+    // Checked as written: normalizing strips a leading slash, which would let an absolute path pass.
+    if authored.starts_with('/') || authored.starts_with('\\') {
+        return invalid(ctx, path, field, "a path relative to the Recipe root");
+    }
+    let target = crate::normalize_relative(authored);
+    if target.is_empty() || target.split('/').any(|segment| segment == "..") {
         return invalid(ctx, path, field, "a path relative to the Recipe root");
     }
     if ctx.path_exists(&target) {
@@ -510,6 +512,18 @@ evaluate:
         assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
         assert_eq!(diagnostics[0].code, "training.path_missing");
         assert_eq!(diagnostics[0].severity, Severity::Error);
+        assert!(diagnostics[0].message.contains("target.script"));
+    }
+
+    #[test]
+    fn an_absolute_path_is_refused_even_when_the_relative_file_exists() {
+        let mut files = spec(&format!(
+            "target:\n  script: /training/router_target.py\n{MINIMAL}"
+        ));
+        files.push(("training/router_target.py".into(), Some(String::new())));
+        let diagnostics = training_diagnostics(&files);
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(diagnostics[0].code, "training.field_invalid");
         assert!(diagnostics[0].message.contains("target.script"));
     }
 
