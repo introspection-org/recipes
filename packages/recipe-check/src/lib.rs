@@ -10,6 +10,7 @@ mod prompts;
 pub mod resources;
 pub mod spec;
 pub mod template;
+mod training;
 
 pub use prompts::{Suggestion, SUGGESTION_PLACEHOLDERS};
 
@@ -317,6 +318,7 @@ pub fn check_recipe_files(input: &RecipeFiles) -> Report {
     let mut resource_counts = BTreeMap::new();
 
     let package = read_package(&mut ctx);
+    let mut training_agents = None;
     if let Some(package) = package {
         validate_package_identity(&package, &mut ctx);
         validate_dependency_package(&package, &mut ctx);
@@ -353,6 +355,10 @@ pub fn check_recipe_files(input: &RecipeFiles) -> Report {
             };
             prompts::validate_prompt_templates(paths, &agent_names, &mut ctx);
         }
+        training_agents = Some(AgentSet {
+            by_name: declared_agent_names(&agent_paths, &ctx),
+            uninstalled: uninstalled.clone(),
+        });
         validate_agents(
             &agent_paths,
             &resources,
@@ -367,6 +373,10 @@ pub fn check_recipe_files(input: &RecipeFiles) -> Report {
     let judge_count = judges::validate_judges(&mut ctx);
     if judge_count > 0 {
         resource_counts.insert("judges".to_owned(), judge_count);
+    }
+    let training_count = training::validate_training_specs(training_agents.as_ref(), &mut ctx);
+    if training_count > 0 {
+        resource_counts.insert("training".to_owned(), training_count);
     }
 
     if let Some(source) = ctx.content(PACKAGE_JSON).map(str::to_owned) {
