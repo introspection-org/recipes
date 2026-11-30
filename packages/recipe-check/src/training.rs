@@ -259,8 +259,16 @@ fn validate_path(value: Option<&Value>, field: &str, path: &str, ctx: &mut Check
     if target.is_empty() || target.split('/').any(|segment| segment == "..") {
         return invalid(ctx, path, field, "a path relative to the Recipe root");
     }
-    if ctx.path_exists(&target) {
+    if ctx.has_file(&target) {
         return;
+    }
+    if ctx.has_dir(&target) {
+        return ctx.error(
+            PATH_MISSING,
+            path,
+            format!("Training spec `{field}` names '{target}', which is a directory, not a file"),
+            Some("point it at a file in the Recipe, relative to the Recipe root"),
+        );
     }
     if is_ignored(&target, ctx) {
         ctx.warning(
@@ -525,6 +533,15 @@ evaluate:
         assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
         assert_eq!(diagnostics[0].code, "training.field_invalid");
         assert!(diagnostics[0].message.contains("target.script"));
+    }
+
+    #[test]
+    fn a_directory_is_not_a_training_input() {
+        let diagnostics =
+            training_diagnostics(&spec(&format!("target:\n  script: training\n{MINIMAL}")));
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(diagnostics[0].code, "training.path_missing");
+        assert!(diagnostics[0].message.contains("a directory"));
     }
 
     #[test]
