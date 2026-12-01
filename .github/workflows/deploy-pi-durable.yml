@@ -29,10 +29,11 @@ jobs:
   deploy:
     name: Deploy ${{ inputs.production && 'Production' || 'Preview' }}
     runs-on: ubuntu-latest
+    environment: build
     env:
       VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ vars.VERCEL_PI_DURABLE_PROJECT_ID }}
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_API_TOKEN }}
       PREVIEW_DOMAIN: pi-durable.staging.introspection.dev
       VERCEL_SCOPE: introspection-team
     defaults:
@@ -43,7 +44,7 @@ jobs:
         if: vars.VERCEL_ORG_ID == '' || vars.VERCEL_PI_DURABLE_PROJECT_ID == ''
         working-directory: .
         run: |
-          echo "::error::Set vars.VERCEL_ORG_ID and vars.VERCEL_PI_DURABLE_PROJECT_ID (and secrets.VERCEL_TOKEN) to deploy."
+          echo "::error::Set vars.VERCEL_ORG_ID and vars.VERCEL_PI_DURABLE_PROJECT_ID (and the build environment's VERCEL_API_TOKEN) to deploy."
           exit 1
 
       - uses: actions/checkout@v7
