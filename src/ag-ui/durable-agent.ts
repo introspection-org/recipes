@@ -366,7 +366,11 @@ export function createDurableAgUiAgent(
       const pending: AGUIEvent[] = [];
       let reporter: DurableRunReporter | null = null;
       // Written from callbacks, so read through an object the compiler does not narrow.
-      const state: { settled: Settled | null } = { settled: null };
+      const state: {
+        settled: Settled | null;
+        /** The stop a disconnect started, its failure kept as a value so a rejection is never left unobserved. */
+        stopping: Promise<{ error: unknown } | null> | null;
+      } = { settled: null, stopping: null };
       let wake: (() => void) | null = null;
       const notify = (): void => wake?.();
       watch.start((call) => {
@@ -391,10 +395,10 @@ export function createDurableAgUiAgent(
         // Until the turn is submitted there is nothing of this run to stop;
         // a disconnect that lands during submission is handled once it resolves.
         if (options.onDisconnect === "abort" && submission) {
-          stop(submission).catch((error: unknown) => {
-            state.settled ??= { error };
-            notify();
-          });
+          state.stopping = stop(submission).then(
+            () => null,
+            (error: unknown) => ({ error }),
+          );
         }
         state.settled ??= { outcome: { status: "detached" } };
         notify();
@@ -439,6 +443,9 @@ export function createDurableAgUiAgent(
           });
           wake = null;
         }
+        // Awaited before the run ends: a host may release the conversation as soon as it does.
+        const stopFailure = await state.stopping;
+        if (stopFailure) throw stopFailure.error;
         const settled: Settled = state.settled;
         if ("error" in settled) throw settled.error;
         const outcome = record(settled.outcome) ?? {};

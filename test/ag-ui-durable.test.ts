@@ -468,6 +468,61 @@ describe("createDurableAgUiAgent", () => {
     },
   );
 
+  it("ends only once the stop a disconnect started has finished, and reports its failure", async () => {
+    const calls: string[] = [];
+    let failStop = false;
+    const conversation: DurableConversationLike = {
+      async watch() {
+        return {
+          value: view([]),
+          start() {},
+          async stop() {
+            calls.push("watch stopped");
+          },
+        };
+      },
+      async submit() {
+        return {
+          id: 8,
+          wait: () => new Promise(() => {}),
+          async abort() {
+            calls.push("withdraw started");
+            // A stop that takes a while: the run must not end before it does.
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            calls.push("withdraw finished");
+            if (failStop) throw new Error("storage lost");
+            return "aborted";
+          },
+        };
+      },
+      async abort() {},
+    };
+    const run = async (): Promise<string> => {
+      const controller = new AbortController();
+      const agent = createDurableAgUiAgent(conversation, {
+        context: null,
+        onDisconnect: "abort",
+      });
+      setTimeout(() => controller.abort(), 5);
+      try {
+        for await (const event of agent.run(runInput(), controller.signal)) {
+          void event;
+        }
+        return "ended";
+      } catch (error) {
+        return (error as Error).message;
+      }
+    };
+    expect(await run()).toBe("ended");
+    expect(calls).toEqual([
+      "withdraw started",
+      "withdraw finished",
+      "watch stopped",
+    ]);
+    failStop = true;
+    expect(await run()).toBe("storage lost");
+  });
+
   it("still submits for a client that left early when a disconnect only detaches", async () => {
     const { conversation, state } = fakeConversation({ initial: view([]) });
     const controller = new AbortController();
