@@ -60,6 +60,10 @@
       "types": "./dist/pi-extension.d.ts",
       "import": "./dist/pi-extension.js"
     },
+    "./ag-ui": {
+      "types": "./dist/ag-ui/index.d.ts",
+      "import": "./dist/ag-ui/index.js"
+    },
     "./agents": {
       "types": "./dist/agents.d.ts",
       "import": "./dist/agents.js"
@@ -154,6 +158,7 @@
     "report:tool-modes": "node scripts/tool-modes-report.mjs && prettier --write test/recordings/tool-modes/report.md"
   },
   "dependencies": {
+    "@ag-ui/core": "^1.0.5",
     "@earendil-works/pi-mcp": ">=1.1.0 <2.0.0",
     "@introspection-sdk/introspection-pi": ">=0.60.0",
     "ajv": "^8.20.0",

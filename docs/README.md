@@ -19,6 +19,7 @@ at run time.
 | Understand the portable artifact contract                      | [Recipe Format](recipe-format.md)            |
 | Run a Recipe in your host                                      | [Host API](host-api.md)                      |
 | Run a Recipe in Pi                                             | [Pi extension](pi-extension.md)              |
+| Serve an agent to AG-UI clients                                | [AG-UI adapter](ag-ui.md)                    |
 | Compose agents and subagents                                   | [Agent composition](agent-composition.md)    |
 | Run an agent over many inputs, resumably                       | [Batch runs](batch.md)                       |
 | Ask for user input across hosts                                | [Interactions](interactions.md)              |
@@ -50,6 +51,8 @@ createAgentSession()     complete live Pi agent
 
 Recipes stops at the live session boundary. It does not ship a generic server,
 task store, scheduler, sandbox, or provider-specific hosting integration.
+The [AG-UI adapter](ag-ui.md) is a request handler a host mounts in its own
+server, not a server of its own.
 
 The same contracts power:
 
