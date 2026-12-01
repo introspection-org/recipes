@@ -376,8 +376,11 @@ export function createDurableAgUiAgent(
         }
         return Promise.resolve();
       });
+      let submitted = false;
       const disconnected = (): void => {
-        if (options.onDisconnect === "abort") {
+        // Before the turn is submitted there is nothing of this run to abort,
+        // and aborting the conversation would stop whatever else it is running.
+        if (options.onDisconnect === "abort" && submitted) {
           conversation.abort(context).catch((error: unknown) => {
             state.settled ??= { error };
             notify();
@@ -391,6 +394,9 @@ export function createDurableAgUiAgent(
       if (signal.aborted) disconnected();
       try {
         await options.beforeSubmit?.();
+        // A caller that asked for a disconnect to stop the run, and has already left, gets no run.
+        if (signal.aborted && options.onDisconnect === "abort") return;
+        submitted = true;
         const submission = await conversation.submit(
           { type: "input", content: turn.prompt, requestId: input.runId },
           context,

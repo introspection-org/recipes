@@ -398,18 +398,34 @@ describe("createDurableAgUiAgent", () => {
     },
   );
 
-  it("aborts a run whose client left before the watch opened", async () => {
+  it("starts no run for a client that left before the turn was submitted", async () => {
     const { conversation, state } = fakeConversation({ initial: view([]) });
     const controller = new AbortController();
-    controller.abort();
     const agent = createDurableAgUiAgent(conversation, {
       context: null,
       onDisconnect: "abort",
+      // The connection closes while the host arms its wake-up.
+      beforeSubmit: async () => controller.abort(),
     });
     for await (const event of agent.run(runInput(), controller.signal)) {
       void event;
     }
-    expect(state.aborted).toBe(true);
+    expect(state.submitted).toEqual([]);
+    // Nothing of this run exists yet, and the conversation may be running another.
+    expect(state.aborted).toBe(false);
+    expect(state.stopped).toBe(true);
+  });
+
+  it("still submits for a client that left early when a disconnect only detaches", async () => {
+    const { conversation, state } = fakeConversation({ initial: view([]) });
+    const controller = new AbortController();
+    controller.abort();
+    const agent = createDurableAgUiAgent(conversation, { context: null });
+    for await (const event of agent.run(runInput(), controller.signal)) {
+      void event;
+    }
+    expect(state.submitted).toHaveLength(1);
+    expect(state.aborted).toBe(false);
   });
 
   it("arms the host's wake-up before the turn is submitted", async () => {
