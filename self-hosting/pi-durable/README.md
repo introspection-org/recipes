@@ -50,8 +50,7 @@ One command installs the example and starts a host. Pick one:
 ./scripts/run.sh --vercel
 ```
 
-The script builds the AG-UI adapter from this checkout when it has not been
-built, runs `pnpm install`, and starts the host. It takes its settings from
+The script runs `pnpm install` and starts the host. It takes its settings from
 the environment, never from arguments: `ANTHROPIC_API_KEY` for a real model,
 `TOOL_DELAY_MS` and `MCP_URL` as described below. For Cloudflare it writes
 them to `.dev.vars`, which is where `wrangler dev` reads a Worker's variables.
@@ -111,8 +110,10 @@ cut off by a restart then ends as an error the model sees.
 `workers.dev` subdomain refuses TLS connections for a few minutes, until its
 certificate is issued.
 
-**Vercel.** Deploy the directory as a Next.js project and set
-`ANTHROPIC_API_KEY` in its environment. The agent reaches the MCP route at
+**Vercel.** Create a project from this repository with its root directory set
+to `self-hosting/pi-durable`, and set `ANTHROPIC_API_KEY` in its environment.
+The committed `pnpm-lock.yaml` is what makes Vercel install with pnpm, which
+the pinned `@workflow/*` versions depend on. The agent reaches the MCP route at
 `https://$VERCEL_URL/api/mcp`; set `MCP_URL` if deployment protection or a
 custom domain means that address does not answer.
 
@@ -166,12 +167,6 @@ invariants on what the code did.
 - **The `@workflow/*` packages are pinned through `overrides`** in
   `pnpm-workspace.yaml` to the versions `durable-harness` 0.0.2 was built
   against. Newer ones refuse the way it starts a session.
-- **The adapter comes from this checkout.** The same file overrides
-  `@introspection-ai/recipes` with a copy of the repository's own build, so
-  a change to the adapter needs `pnpm build:ts` at the repository root and
-  the script run again. Remove that override to install the published
-  package, which a copy of this folder outside the repository, or a Vercel
-  deployment of it, needs.
 
 ## Checked, and not
 
