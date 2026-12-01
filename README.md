@@ -88,10 +88,7 @@ npm install @introspection-ai/recipes
 ```
 
 ```ts
-import {
-  createAgentSession,
-  resolveRecipe,
-} from "@introspection-ai/recipes";
+import { createAgentSession, resolveRecipe } from "@introspection-ai/recipes";
 
 const recipe = resolveRecipe({ recipeDir: "./my-recipe" });
 const handle = await createAgentSession({
@@ -172,6 +169,7 @@ Recipe that was never checked can start with errors the validator would catch.
 - [Recipe workflow](docs/recipe-flow.md)
 - [Recipe Format](docs/recipe-format.md)
 - [Host API](docs/host-api.md)
+- [AG-UI adapter](docs/ag-ui.md)
 - [Pi extension](docs/pi-extension.md)
 - [Agent composition](docs/agent-composition.md)
 - [Interactions](docs/interactions.md)

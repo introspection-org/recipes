@@ -1,0 +1,95 @@
+/**
+ * Cloudflare host: one Durable Object per thread, its SQLite as the storage,
+ * and an alarm as the wake-up, since an object can be evicted mid-run.
+ */
+import { DurableObject } from "cloudflare:workers";
+import type { Harness, Wake } from "@earendil-works/pi-durable";
+import { openDurableObjectSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
+import { serveAgUi, type AgUiAgent } from "@introspection-ai/recipes/ag-ui";
+import { agentOn, openHarness, type AgentEnv } from "../agent/agent";
+import { serveMcp } from "../mcp/server";
+
+interface Env extends AgentEnv {
+  AGENT_THREAD: DurableObjectNamespace<AgentThread>;
+  /** An MCP server elsewhere. Unset, the agent uses the one this Worker serves at `/mcp`. */
+  MCP_URL?: string;
+}
+
+const RECOVERY_HEARTBEAT_MS = 60_000;
+
+export class AgentThread extends DurableObject<Env> {
+  #agent!: AgUiAgent;
+  #harness!: Harness;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    void ctx.blockConcurrencyWhile(async () => {
+      // Armed before anything can throw, so an object whose open fails is started again.
+      const fallback = Date.now() + RECOVERY_HEARTBEAT_MS;
+      const current = await ctx.storage.getAlarm();
+      if (current === null || current > fallback)
+        await ctx.storage.setAlarm(fallback);
+      this.#harness = await openHarness(
+        await openDurableObjectSqliteStorage(ctx.storage),
+        env,
+        {
+          // A Worker's own server is reached through its handler, with no trip
+          // out to the network and back: the calls are MCP either way.
+          mcp: env.MCP_URL
+            ? { url: env.MCP_URL }
+            : { url: "https://hello.mcp/mcp", fetch: serveMcp },
+          // A failed alarm write resets the object; it arms again when it next starts.
+          onWake: (wake) =>
+            void this.#arm(wake).catch(() => ctx.abort("Alarm write failed")),
+        },
+      );
+      this.#agent = await agentOn(this.#harness, {
+        // Work must never start without a wake-up behind it.
+        beforeSubmit: () =>
+          this.#arm({ ...this.#harness.wake(), active: true }),
+      });
+      await this.#arm(this.#harness.wake());
+      this.#harness.resume();
+    });
+  }
+
+  override fetch(request: Request): Promise<Response> {
+    return serveAgUi(this.#agent, request);
+  }
+
+  override async alarm(): Promise<void> {
+    await this.#arm({ ...this.#harness.wake(), active: true });
+    this.#harness.resume();
+  }
+
+  /** A heartbeat while work runs, never later than the earliest sleep. */
+  async #arm(wake: Wake): Promise<void> {
+    const heartbeat = wake.active
+      ? Date.now() + RECOVERY_HEARTBEAT_MS
+      : undefined;
+    const at =
+      heartbeat === undefined || wake.at === undefined
+        ? (heartbeat ?? wake.at)
+        : Math.min(heartbeat, wake.at);
+    if (at === undefined) await this.ctx.storage.deleteAlarm();
+    else await this.ctx.storage.setAlarm(at);
+  }
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    if (new URL(request.url).pathname === "/mcp") return serveMcp(request);
+    // The thread picks the object. A body that is not a run still reaches one, which refuses it.
+    const body = (await request
+      .clone()
+      .json()
+      .catch(() => null)) as { threadId?: unknown } | null;
+    const threadId =
+      typeof body?.threadId === "string" && body.threadId
+        ? body.threadId
+        : "default";
+    return env.AGENT_THREAD.get(env.AGENT_THREAD.idFromName(threadId)).fetch(
+      request,
+    );
+  },
+} satisfies ExportedHandler<Env>;

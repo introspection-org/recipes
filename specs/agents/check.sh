@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the cases.tsv rows of the given groups (default: all) and fail on any unexpected verdict:
-#   check.sh [exhaustive|simulate|controls ...]
+#   check.sh [exhaustive|simulate|controls|durable ...]
 # A bfs pass needs exit 0, TLC's completion banner and an empty queue. A -simulate run prints no
 # banner: exit 0, its "Finished in" line and no error, violation or deadlock is "pass (simulated)".
 # A violation needs exit 12, a trace, and exactly the named invariant. Anything else fails.
@@ -12,7 +12,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 traces="${TRACES:-50000}" depth="${DEPTH:-30}" limit="${CASE_TIMEOUT:-900}"
 logs="${LOGS:-$(mktemp -d)}"
 mkdir -p "$logs"
-groups=" ${*:-exhaustive simulate controls} "
+groups=" ${*:-exhaustive simulate controls durable} "
 gnu_time=""
 /usr/bin/time -v true >/dev/null 2>&1 && gnu_time=1
 status=0
