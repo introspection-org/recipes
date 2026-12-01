@@ -73,11 +73,12 @@ jobs:
         with:
           path: ~/.tla/tla2tools.jar
           key: tla2tools-${{ env.TLA_VERSION }}-${{ env.TLA_SHA256 }}
+      # GitHub's release download intermittently refuses a runner with a non-standard status, which curl does not retry by default.
       - name: Fetch tla2tools.jar
         if: steps.want.outputs.run && steps.jar.outputs.cache-hit != 'true'
         run: |
           mkdir -p ~/.tla
-          curl -fsSL -o ~/.tla/tla2tools.jar "https://github.com/tlaplus/tlaplus/releases/download/$TLA_VERSION/tla2tools.jar"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o ~/.tla/tla2tools.jar "https://github.com/tlaplus/tlaplus/releases/download/$TLA_VERSION/tla2tools.jar"
       - name: TLC gives every ${{ matrix.group }} case its expected verdict
         if: steps.want.outputs.run
         env:
