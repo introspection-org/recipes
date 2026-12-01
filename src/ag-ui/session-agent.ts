@@ -92,6 +92,8 @@ export function createSessionAgUiAgent(
           );
         }
         await options.loadHistory(turn.history);
+        // A listener added to a signal that has already fired never runs.
+        if (signal.aborted) return;
       }
 
       const translator = new AgUiRunTranslator(input.threadId, input.runId);

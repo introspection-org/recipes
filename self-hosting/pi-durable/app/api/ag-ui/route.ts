@@ -26,17 +26,28 @@ export async function POST(request: Request): Promise<Response> {
   const lease = await acquireHarness(known, open);
   const sessionId = lease.storage.sessionId;
   sessions.set(threadId, sessionId);
-  const agent = await agentOn(lease.harness);
-  const leased: AgUiAgent = {
-    async *run(input, signal) {
-      try {
-        // Sent as `threadId` on a later run, this reaches the session from any instance.
-        yield { type: EventType.CUSTOM, name: "session", value: { sessionId } };
-        yield* agent.run(input, signal);
-      } finally {
-        await lease.release();
-      }
-    },
-  };
-  return serveAgUi(leased, request);
+  let started = false;
+  try {
+    const agent = await agentOn(lease.harness);
+    const leased: AgUiAgent = {
+      async *run(input, signal) {
+        started = true;
+        try {
+          // Sent as `threadId` on a later run, this reaches the session from any instance.
+          yield {
+            type: EventType.CUSTOM,
+            name: "session",
+            value: { sessionId },
+          };
+          yield* agent.run(input, signal);
+        } finally {
+          await lease.release();
+        }
+      },
+    };
+    return await serveAgUi(leased, request);
+  } finally {
+    // A request refused before its run starts never reaches the release above.
+    if (!started) await lease.release();
+  }
 }

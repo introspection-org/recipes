@@ -353,6 +353,8 @@ export function createDurableAgUiAgent(
         notify();
       };
       signal.addEventListener("abort", disconnected, { once: true });
+      // The connection can close while the watch opens, before the listener exists.
+      if (signal.aborted) disconnected();
       try {
         await options.beforeSubmit?.();
         const submission = await conversation.submit(

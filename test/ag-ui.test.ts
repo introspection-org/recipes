@@ -557,6 +557,20 @@ describe("createSessionAgUiAgent", () => {
     expect(session.prompts).toEqual(["c"]);
   });
 
+  it("does not prompt a session whose client left while its history loaded", async () => {
+    const session = fakeSession(async () => {});
+    const controller = new AbortController();
+    const agent = createSessionAgUiAgent(session, {
+      // The connection closes mid-load, before the abort listener exists.
+      loadHistory: async () => controller.abort(),
+    });
+    const input = runInput({
+      messages: [user("m1", "a"), assistant("m2", "b"), user("m3", "c")],
+    });
+    for await (const event of agent.run(input, controller.signal)) void event;
+    expect(session.prompts).toEqual([]);
+  });
+
   it("aborts the session when the client disconnects", async () => {
     let finish = (): void => {};
     const session = fakeSession(

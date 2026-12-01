@@ -350,6 +350,20 @@ describe("createDurableAgUiAgent", () => {
     },
   );
 
+  it("aborts a run whose client left before the watch opened", async () => {
+    const { conversation, state } = fakeConversation({ initial: view([]) });
+    const controller = new AbortController();
+    controller.abort();
+    const agent = createDurableAgUiAgent(conversation, {
+      context: null,
+      onDisconnect: "abort",
+    });
+    for await (const event of agent.run(runInput(), controller.signal)) {
+      void event;
+    }
+    expect(state.aborted).toBe(true);
+  });
+
   it("arms the host's wake-up before the turn is submitted", async () => {
     const order: string[] = [];
     const { conversation, state } = fakeConversation({ initial: view([]) });
