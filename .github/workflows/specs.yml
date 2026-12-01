@@ -12,6 +12,7 @@ on:
       - "src/batch/**"
       - "src/run-controller.ts"
       - "src/pi-extension.ts"
+      - "src/ag-ui/**"
       - ".github/workflows/specs.yml"
   push:
     branches: [main]

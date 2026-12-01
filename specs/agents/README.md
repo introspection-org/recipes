@@ -17,6 +17,11 @@ as an environment Recipes does not change, checked by TLC.
   row is blocked (`noRowStartsWhileBlocked`); `Blocked_admit_bug.cfg` checks only at the queue.
   It stands apart from `Runtime.tla` because blocking adds no inbox state: the notice is a steer
   and the run's wait an ordinary inbox wait, both modelled there.
+- `Durable.tla`: one AG-UI request served from a durable conversation
+  (`src/ag-ui/durable-agent.ts`), with the client's connection and one other submission as its
+  environment. It stands apart because that conversation is not Pi's session: its assumptions
+  (D1 to D4, listed in the module) are about `pi-durable`, and
+  `self-hosting/pi-durable/scripts/assumptions.mjs` checks them against a real one.
 - `today/`: a model of the inbox as it was before this machine (`InboxToday.tla`, `RuntimeToday.tla`),
   which the counterexamples below were found against. It is expected to fail where the inventory says.
 
@@ -31,7 +36,8 @@ TLA_JAR=tla2tools.jar specs/agents/check.sh controls
 ```
 
 The `specs` workflow runs on a pull request that changes `specs/**` or the runtime it models
-(`src/child/**`, `src/agents.ts`, `src/batch/**`, `src/run-controller.ts`, `src/pi-extension.ts`),
+(`src/child/**`, `src/agents.ts`, `src/batch/**`, `src/run-controller.ts`, `src/pi-extension.ts`,
+`src/ag-ui/**`),
 and on every push to main. It pins `tla2tools.jar` v1.8.0, a pre-release whose tag has been republished, by SHA-256, so a
 changed asset fails until it is reviewed; it runs three groups in parallel:
 
@@ -74,6 +80,32 @@ and a `_bug`/`_fix` pair in `cases.tsv`.
    and before it prompts. _Fix:_ recheck the stop after each inbox await, and end the turn with
    `turnEnded(unsent)`, which holds what it opened with. TLC then found that a steer handed in that
    window was taken back ahead of the older opening messages; `turnEnded` now holds them all in send order.
+
+### The durable AG-UI source
+
+Found in review, then modelled in `Durable.tla`; each has a `_bug` config that reverts its fix and
+a test in `test/ag-ui-durable.test.ts`.
+
+5. **A turn submitted for a client that had left** (`noTurnForAClientThatLeft`; `submit`). The
+   connection closes while the watch opens or the host arms its wake-up, and the turn is submitted
+   anyway. _Fix:_ ask before submitting.
+6. **A disconnect during submission never acted on** (`leftClientIsActedOn`; `during`). It lands
+   while the submission is being stored, finds no turn to stop, and nothing looks again.
+   _Fix:_ ask again once the submission resolves.
+7. **A disconnect stops a run that was there first** (`noEarlierTurnStopped`; `early`, `queued`).
+   Aborting the conversation before this request's turn exists, or while it is only queued, stops
+   whatever the conversation is running. _Fix:_ stop nothing until the turn is submitted, and
+   withdraw a queued turn through its own submission.
+8. **Another run's output reported as this one's** (`ownOutputOnly`, `finishedRunReadBack`;
+   `report`, `retry`). A view shows whichever run is working, so a finished run retried while a
+   later one streams reported the later one and was never read back. _Fix:_ a view counts only
+   while it shows this request's run.
+
+One behaviour the model shows is a property of the conversation, not a fault (`witness-later`):
+stopping a run that has started means aborting the conversation, which withdraws what is queued
+behind it (D3). So with a disconnect set to stop the run, a turn another client submitted after
+this one goes with it. `self-hosting/pi-durable/scripts/conformance.mjs` runs the source against a
+real conversation through these scenarios, the witness included.
 
 Two more were modelling errors. The first Pi model said a steer queued during `agent_end` waits for the
 next user turn; Pi's `AgentSession` gives it a fresh run (A5, pinned by a test against a real session).

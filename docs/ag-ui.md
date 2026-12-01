@@ -126,7 +126,10 @@ It reads the conversation structurally, so this package takes no dependency on
 
 - **The run outlives the connection.** A closed connection leaves the run
   going by default, since it is durable; pass `onDisconnect: "abort"` to stop
-  it.
+  it. A turn still queued is withdrawn on its own. One whose run has started
+  can only be stopped by aborting the conversation, which also withdraws any
+  turn queued behind it, so use `abort` where a thread has one client at a
+  time.
 - **The `runId` is the submission's request id.** A request retried with the
   same `runId` joins its run: it reads the run from its start while it is in
   flight, and the whole run once it has finished. It never starts a second.

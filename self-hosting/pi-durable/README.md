@@ -132,6 +132,28 @@ custom domain means that address does not answer.
   from any instance. A deployment with clients that keep their own thread ids
   needs that map in a store every instance reads.
 
+## The model behind it
+
+How the source handles a disconnect, a retry and a conversation shared with
+another run is modelled in TLA+ ([`specs/agents/Durable.tla`](../../specs/agents/README.md))
+and checked by TLC. Two scripts tie that model to the real library:
+
+```bash
+npm run assumptions
+```
+
+checks what the model assumes about a `pi-durable` conversation: how a busy
+one queues a turn, and what aborting a submission or the conversation does.
+Run it after moving `pi-durable`.
+
+```bash
+npm run conformance
+```
+
+runs the source against a real conversation through the scenarios the model
+explores, with two requests sharing one conversation, and checks the model's
+invariants on what the code did.
+
 ## Versions
 
 - **Pi 1.7.** The four `@earendil-works` packages move together.
