@@ -17,6 +17,7 @@
       "@introspection-ai/recipes/mcp": ["../src/api/mcp.ts"],
       "@introspection-ai/recipes/api-bindings": ["../src/api/api-bindings.ts"],
       "@introspection-ai/recipes/pi-extension": ["../src/pi-extension.ts"],
+      "@introspection-ai/recipes/ag-ui": ["../src/ag-ui/index.ts"],
       "@introspection-ai/recipes/agents": ["../src/agents.ts"],
       "@introspection-ai/recipes/batch": ["../src/batch/index.ts"],
       "@introspection-ai/recipes/judges": ["../src/judges/index.ts"],
