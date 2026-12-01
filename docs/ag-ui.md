@@ -37,6 +37,49 @@ A session holds one conversation, so the host decides which session a
 `threadId` reaches before it calls `serveAgUi`. The adapter does not keep a
 thread table.
 
+## Components
+
+A client talks to a route in your host. The route hands the request to the
+wire layer, which drives one source, and the source drives whatever runs the
+turn.
+
+```mermaid
+flowchart TB
+  client["AG-UI client<br/>HttpAgent, CopilotKit, any stock client"]
+
+  subgraph host["Host: a Node server, a Cloudflare Worker, a Vercel route"]
+    route["HTTP route<br/>maps the thread to a session or conversation"]
+    wire["serveAgUi<br/>wire layer"]
+    subgraph source["Source: an AgUiAgent"]
+      session["createSessionAgUiAgent"]
+      durable["createDurableAgUiAgent"]
+      custom["a source of your own"]
+    end
+  end
+
+  subgraph runs["What runs the turn"]
+    pi["Pi session<br/>createAgentSession(recipe)"]
+    pidurable["pi-durable conversation"]
+    other["anything else<br/>a remote agent, another harness"]
+  end
+
+  storage[("Durable storage<br/>SQLite file, Durable Object, Workflow World")]
+  tools["Tools and MCP servers"]
+
+  client -- "POST RunAgentInput" --> route
+  route --> wire
+  wire -- "SSE: AG-UI events" --> client
+  wire -- "run(input, signal)" --> session
+  wire -- "run(input, signal)" --> durable
+  wire -- "run(input, signal)" --> custom
+  session -- "prompt, subscribe" --> pi
+  durable -- "submit, watch" --> pidurable
+  custom --> other
+  pidurable --> storage
+  pi --> tools
+  pidurable --> tools
+```
+
 ## Two layers
 
 | Layer  | Export                                                                     | What it owns                                                                                      |
