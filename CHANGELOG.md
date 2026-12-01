@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.68.0](https://github.com/introspection-org/recipes/compare/v0.67.0...v0.68.0) (2026-12-01)
+
+
+### Features
+
+* **ag-ui:** serve an agent over the AG-UI HTTP protocol ([#638](https://github.com/introspection-org/recipes/issues/638)) ([971290d](https://github.com/introspection-org/recipes/commit/971290dd67a0cc06e2d6132b50ad1fb8723fb4b9))
+
 ## [0.67.0](https://github.com/introspection-org/recipes/compare/v0.66.0...v0.67.0) (2026-11-29)
 
 
