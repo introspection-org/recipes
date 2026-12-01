@@ -14,6 +14,8 @@ export interface DurableWatchLike {
 export interface DurableSubmissionLike {
   readonly id?: unknown;
   wait(context: unknown): Promise<unknown>;
+  /** Withdraws a submission still queued; answers `already_placed` once its run has started. */
+  abort?(context: never): Promise<unknown>;
 }
 
 /**
@@ -376,12 +378,20 @@ export function createDurableAgUiAgent(
         }
         return Promise.resolve();
       });
-      let submitted = false;
+      let submission: DurableSubmissionLike | null = null;
+      // Stops this request's turn and nothing else: a queued turn is
+      // withdrawn, and only one already running takes the conversation with it.
+      const stop = async (turn: DurableSubmissionLike): Promise<void> => {
+        const withdrawn = await turn.abort?.(context);
+        if (withdrawn !== "aborted" && withdrawn !== "settled") {
+          await conversation.abort(context);
+        }
+      };
       const disconnected = (): void => {
-        // Before the turn is submitted there is nothing of this run to abort,
-        // and aborting the conversation would stop whatever else it is running.
-        if (options.onDisconnect === "abort" && submitted) {
-          conversation.abort(context).catch((error: unknown) => {
+        // Until the turn is submitted there is nothing of this run to stop;
+        // a disconnect that lands during submission is handled once it resolves.
+        if (options.onDisconnect === "abort" && submission) {
+          stop(submission).catch((error: unknown) => {
             state.settled ??= { error };
             notify();
           });
@@ -396,18 +406,22 @@ export function createDurableAgUiAgent(
         await options.beforeSubmit?.();
         // A caller that asked for a disconnect to stop the run, and has already left, gets no run.
         if (signal.aborted && options.onDisconnect === "abort") return;
-        submitted = true;
-        const submission = await conversation.submit(
+        const turnSubmission = await conversation.submit(
           { type: "input", content: turn.prompt, requestId: input.runId },
           context,
         );
+        if (signal.aborted && options.onDisconnect === "abort") {
+          await stop(turnSubmission);
+          return;
+        }
+        submission = turnSubmission;
         reporter = new DurableRunReporter(
           input.runId,
-          joinedRunStart(before, submission.id) ?? newestEntryId(before),
-          submission.id,
+          joinedRunStart(before, turnSubmission.id) ?? newestEntryId(before),
+          turnSubmission.id,
         );
         for (const view of early) pending.push(...reporter.report(view));
-        submission.wait(context).then(
+        turnSubmission.wait(context).then(
           (outcome) => {
             state.settled ??= { outcome };
             notify();

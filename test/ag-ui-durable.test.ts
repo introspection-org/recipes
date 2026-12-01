@@ -416,6 +416,58 @@ describe("createDurableAgUiAgent", () => {
     expect(state.stopped).toBe(true);
   });
 
+  it.each([
+    [
+      "a queued turn is withdrawn and the conversation left alone",
+      "aborted",
+      false,
+    ],
+    [
+      "a turn already running takes the conversation with it",
+      "already_placed",
+      true,
+    ],
+  ] as const)(
+    "on a disconnect during submission, %s",
+    async (_name, withdrawal, conversationAborted) => {
+      const calls: string[] = [];
+      const controller = new AbortController();
+      const conversation: DurableConversationLike = {
+        async watch() {
+          return { value: view([]), start() {}, async stop() {} };
+        },
+        async submit() {
+          calls.push("submit");
+          // The connection closes while the submission is still being stored.
+          controller.abort();
+          return {
+            id: 8,
+            wait: () => new Promise(() => {}),
+            async abort() {
+              calls.push("withdraw");
+              return withdrawal;
+            },
+          };
+        },
+        async abort() {
+          calls.push("abort conversation");
+        },
+      };
+      const agent = createDurableAgUiAgent(conversation, {
+        context: null,
+        onDisconnect: "abort",
+      });
+      for await (const event of agent.run(runInput(), controller.signal)) {
+        void event;
+      }
+      expect(calls).toEqual([
+        "submit",
+        "withdraw",
+        ...(conversationAborted ? ["abort conversation"] : []),
+      ]);
+    },
+  );
+
   it("still submits for a client that left early when a disconnect only detaches", async () => {
     const { conversation, state } = fakeConversation({ initial: view([]) });
     const controller = new AbortController();
