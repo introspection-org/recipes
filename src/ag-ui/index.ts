@@ -1,3 +1,10 @@
+export { createDurableAgUiAgent, DurableRunReporter } from "./durable-agent.js";
+export type {
+  DurableAgUiAgentOptions,
+  DurableConversationLike,
+  DurableSubmissionLike,
+  DurableWatchLike,
+} from "./durable-agent.js";
 export { parseRunAgentInput, readAgUiTurn } from "./input.js";
 export type { AgUiTurn, ParsedRunAgentInput } from "./input.js";
 export { AgUiRunError, serveAgUi } from "./serve.js";
