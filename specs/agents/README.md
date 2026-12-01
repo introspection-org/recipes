@@ -39,11 +39,12 @@ The `specs` workflow runs on a pull request that changes `specs/**` or the runti
 (`src/child/**`, `src/agents.ts`, `src/batch/**`, `src/run-controller.ts`, `src/pi-extension.ts`,
 `src/ag-ui/**`),
 and on every push to main. It pins `tla2tools.jar` v1.8.0, a pre-release whose tag has been republished, by SHA-256, so a
-changed asset fails until it is reviewed; it runs three groups in parallel:
+changed asset fails until it is reviewed; it runs four groups in parallel:
 
 - `exhaustive`: every reachable state of `Runtime.cfg`, two agents and four messages.
 - `simulate`: `-simulate` over 50,000 traces of up to 30 steps, the quick check.
 - `controls`: the `_bug` and `_fix` pairs, the witnesses and the `today/` models.
+- `durable`: every `Durable.tla` case, apart so a change to the AG-UI source reports on its own.
 
 Started by hand, it takes `traces`, `depth` and `check` (`all`, or one group):
 

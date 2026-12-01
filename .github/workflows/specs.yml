@@ -29,7 +29,7 @@ on:
       check:
         description: Which groups of specs/agents/cases.tsv to run
         type: choice
-        options: [all, exhaustive, simulate, controls]
+        options: [all, exhaustive, simulate, controls, durable]
         default: all
 
 permissions:
@@ -53,7 +53,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [exhaustive, simulate, controls]
+        group: [exhaustive, simulate, controls, durable]
     steps:
       - name: Skip unless this group was asked for
         id: want
