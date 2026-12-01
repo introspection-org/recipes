@@ -8,3 +8,4 @@ tsconfig.tsbuildinfo
 # Next.js writes this for coding agents on `next dev`.
 AGENTS.md
 .dev.vars
+.vercel

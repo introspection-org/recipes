@@ -110,12 +110,15 @@ cut off by a restart then ends as an error the model sees.
 `workers.dev` subdomain refuses TLS connections for a few minutes, until its
 certificate is issued.
 
-**Vercel.** Create a project from this repository with its root directory set
-to `self-hosting/pi-durable`, and set `ANTHROPIC_API_KEY` in its environment.
-The committed `pnpm-lock.yaml` is what makes Vercel install with pnpm, which
-the pinned `@workflow/*` versions depend on. The agent reaches the MCP route at
-`https://$VERCEL_URL/api/mcp`; set `MCP_URL` if deployment protection or a
-custom domain means that address does not answer.
+**Vercel.** From this folder, `vercel deploy` (or `vercel build` then
+`vercel deploy --prebuilt`, as `.github/workflows/deploy-pi-durable.yml`
+does) deploys it; the project needs no Git connection and no Root Directory.
+Set `ANTHROPIC_API_KEY` in its environment for a real model. The committed
+`pnpm-lock.yaml` is what makes Vercel install with pnpm, which the pinned
+`@workflow/*` versions and the `durable-harness` patch depend on. The agent
+reaches the MCP route at `https://$VERCEL_URL/api/mcp`, a deployment's own
+address, which Vercel Authentication protects; set `MCP_URL` to a public
+domain's `/api/mcp` for each environment that has one.
 
 ## Things to know
 

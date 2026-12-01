@@ -1,0 +1,82 @@
+name: Deploy pi-durable
+
+# The durable self-hosting example on Vercel. A push to main deploys a preview
+# aliased to the staging domain; a manual run with `production` deploys to
+# production. The Vercel project needs no Git connection and no Root Directory:
+# the CLI builds the example here and uploads only its prebuilt output.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "self-hosting/pi-durable/**"
+      - ".github/workflows/deploy-pi-durable.yml"
+  workflow_dispatch:
+    inputs:
+      production:
+        description: "Deploy to production (pi-durable-xi.vercel.app)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-pi-durable-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy ${{ inputs.production && 'Production' || 'Preview' }}
+    runs-on: ubuntu-latest
+    env:
+      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ vars.VERCEL_PI_DURABLE_PROJECT_ID }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      PREVIEW_DOMAIN: pi-durable.staging.introspection.dev
+      VERCEL_SCOPE: introspection-team
+    defaults:
+      run:
+        working-directory: self-hosting/pi-durable
+    steps:
+      - name: Require the Vercel settings
+        if: vars.VERCEL_ORG_ID == '' || vars.VERCEL_PI_DURABLE_PROJECT_ID == ''
+        working-directory: .
+        run: |
+          echo "::error::Set vars.VERCEL_ORG_ID and vars.VERCEL_PI_DURABLE_PROJECT_ID (and secrets.VERCEL_TOKEN) to deploy."
+          exit 1
+
+      - uses: actions/checkout@v7
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "pnpm"
+          cache-dependency-path: self-hosting/pi-durable/pnpm-lock.yaml
+
+      # The example is its own pnpm workspace, with its own lockfile and the
+      # durable-harness patch; it installs from the published packages.
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Vercel CLI
+        run: pnpm install --global vercel@66.6.0
+
+      - name: Pull Vercel environment
+        run: vercel pull --yes --environment=${{ inputs.production && 'production' || 'preview' }}
+
+      - name: Build project artifacts
+        run: vercel build ${{ inputs.production && '--prod' || '' }}
+
+      - name: Deploy to Vercel
+        run: |
+          if [ "${{ inputs.production }}" = "true" ]; then
+            vercel deploy --prebuilt --prod
+          else
+            url="$(vercel deploy --prebuilt)"
+            vercel alias set "${url}" "${PREVIEW_DOMAIN}" --scope "${VERCEL_SCOPE}"
+          fi
