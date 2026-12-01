@@ -55,7 +55,11 @@ globalThis.fetch = (input, init = {}) => {
 /** One turn from a fresh client holding only `text`; returns the session id and the reply. */
 async function ask(threadId, text) {
   const client = new HttpAgent({ url, threadId });
-  client.messages.push({ id: `user-${Date.now()}`, role: "user", content: text });
+  client.messages.push({
+    id: `user-${Date.now()}`,
+    role: "user",
+    content: text,
+  });
   sent.length = 0;
   let session = threadId;
   await client.runAgent(
@@ -72,7 +76,9 @@ async function ask(threadId, text) {
   if (onWire.length !== 1 || onWire[0].role !== "user") {
     fail(`the client sent ${JSON.stringify(onWire)}, not one user message`);
   }
-  console.log(`> ${text}   (thread ${threadId}; sent 1 user message, no history)`);
+  console.log(
+    `> ${text}   (thread ${threadId}; sent 1 user message, no history)`,
+  );
   const reply = client.messages
     .filter((message) => message.role === "assistant")
     .map((message) => message.content)
@@ -109,8 +115,11 @@ const [, answer, last] =
   /The answer is (-?[\d.]+)\. The last answer was (-?[\d.]+)/.exec(reply) ?? [];
 // Knowing N, the answer is exactly 2N - 1; on a session asked earlier with an
 // unknown N, one less than the last answer it recalled.
-const expected = mode === "follow-up" && !asked ? Number(last) - 1 : number * 2 - 1;
+const expected =
+  mode === "follow-up" && !asked ? Number(last) - 1 : number * 2 - 1;
 if (answer === undefined || Number(answer) !== expected) {
   fail(`the session did not recall its last answer (expected ${expected})`);
 }
-console.log(`ok    the session recalled ${last} from storage: ${last} - 1 = ${answer}`);
+console.log(
+  `ok    the session recalled ${last} from storage: ${last} - 1 = ${answer}`,
+);

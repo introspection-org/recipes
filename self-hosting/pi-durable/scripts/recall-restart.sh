@@ -39,7 +39,7 @@ case "$host" in
   cloudflare) port=8787 path=/ ;;
 esac
 url=http://localhost:$port$path
-log=$(mktemp -t recall-restart)
+log=$(mktemp "${TMPDIR:-/tmp}/recall-restart.XXXXXX")
 server=
 
 # The process listening on the port, empty when none is.
@@ -87,7 +87,13 @@ start() {
 
 stop() {
   [ -n "$server" ] || return 0
-  kill -INT -- "-$server" 2>/dev/null || true
+  # Without a terminal a shell may give the job no process group of its own.
+  # Then the signal goes to the launcher and to whatever holds the port.
+  if ! kill -INT -- "-$server" 2>/dev/null; then
+    held=$(listener)
+    [ -z "$held" ] || kill -INT "$held" 2>/dev/null || true
+    kill -INT "$server" 2>/dev/null || true
+  fi
   wait "$server" 2>/dev/null || true
   server=
 }
