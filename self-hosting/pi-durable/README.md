@@ -36,29 +36,31 @@ No credential is needed: without `ANTHROPIC_API_KEY`, a scripted model answers
 every message by calling `echo` on the MCP server and reporting what came
 back.
 
-```bash
-npm install --legacy-peer-deps
-```
-
-Start one host:
+One command installs the example and starts a host. Pick one:
 
 ```bash
-npm run node
+./scripts/run.sh --node
 ```
 
 ```bash
-npm run cloudflare
+./scripts/run.sh --cloudflare
 ```
 
 ```bash
-npm run vercel
+./scripts/run.sh --vercel
 ```
+
+The script builds the AG-UI adapter from this checkout when it has not been
+built, runs `pnpm install`, and starts the host. It takes its settings from
+the environment, never from arguments: `ANTHROPIC_API_KEY` for a real model,
+`TOOL_DELAY_MS` and `MCP_URL` as described below. For Cloudflare it writes
+them to `.dev.vars`, which is where `wrangler dev` reads a Worker's variables.
 
 Then send a turn with a stock AG-UI client. The URL is `http://localhost:8787/`
 for Node and Cloudflare, and `http://localhost:3000/api/ag-ui` for Vercel:
 
 ```bash
-npm run try -- http://localhost:8787/ thread-1 "hello"
+pnpm try http://localhost:8787/ thread-1 "hello"
 ```
 
 The reply ends with `The hello MCP server answered: Echo: hello`. Send another
@@ -72,11 +74,11 @@ stop the host mid-run. `RUN_ID` names the run, so sending it again joins that
 run instead of starting another.
 
 ```bash
-TOOL_DELAY_MS=6000 npm run node
+TOOL_DELAY_MS=6000 ./scripts/run.sh --node
 ```
 
 ```bash
-RUN_ID=run-1 npm run try -- http://localhost:8787/ thread-2 "hello"
+RUN_ID=run-1 pnpm try http://localhost:8787/ thread-2 "hello"
 ```
 
 Stop the host while the client is waiting on the tool, start it again with the
@@ -85,10 +87,8 @@ from its start: the tool call is made again, and the answer follows. Sent once
 more after the run has finished, the same command reads the whole run back at
 once.
 
-On Cloudflare, pass the delay as
-`npm run cloudflare -- --var TOOL_DELAY_MS:6000`. A restarted Worker resumes
-the run from its alarm, about a minute later, whether or not a request
-arrives.
+On Cloudflare, a restarted Worker resumes the run from its alarm, about a
+minute later, whether or not a request arrives.
 
 ## The MCP server
 
@@ -106,7 +106,7 @@ cut off by a restart then ends as an error the model sees.
 
 ## Deploy
 
-**Cloudflare.** `npm run cloudflare:deploy`. Set the model key with
+**Cloudflare.** `pnpm cloudflare:deploy`. Set the model key with
 `wrangler secret put ANTHROPIC_API_KEY`.
 
 **Vercel.** Deploy the directory as a Next.js project and set
@@ -139,7 +139,7 @@ another run is modelled in TLA+ ([`specs/agents/Durable.tla`](../../specs/agents
 and checked by TLC. Two scripts tie that model to the real library:
 
 ```bash
-npm run assumptions
+pnpm assumptions
 ```
 
 checks what the model assumes about a `pi-durable` conversation: how a busy
@@ -147,7 +147,7 @@ one queues a turn, and what aborting a submission or the conversation does.
 Run it after moving `pi-durable`.
 
 ```bash
-npm run conformance
+pnpm conformance
 ```
 
 runs the source against a real conversation through the scenarios the model
@@ -161,11 +161,15 @@ invariants on what the code did.
   storage contract `pi-durable` had before 1.5. `hosts/vercel.ts` adapts its
   storage to the current one, in about twenty lines. Remove the adapter when a
   `durable-harness` built for the current contract is released.
-- **The `@workflow/*` packages are pinned through `overrides`** to the versions
-  `durable-harness` 0.0.2 was built against. Newer ones refuse the way it
-  starts a session.
-- **`--legacy-peer-deps`** skips `durable-harness`'s optional peers for the
-  harnesses this example does not use.
+- **The `@workflow/*` packages are pinned through `overrides`** in
+  `pnpm-workspace.yaml` to the versions `durable-harness` 0.0.2 was built
+  against. Newer ones refuse the way it starts a session.
+- **The adapter comes from this checkout.** The same file overrides
+  `@introspection-ai/recipes` with a copy of the repository's own build, so
+  a change to the adapter needs `pnpm build:ts` at the repository root and
+  the script run again. Remove that override to install the published
+  package, which a copy of this folder outside the repository, or a Vercel
+  deployment of it, needs.
 
 ## Checked, and not
 

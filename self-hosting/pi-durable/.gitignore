@@ -7,3 +7,5 @@ next-env.d.ts
 tsconfig.tsbuildinfo
 # Next.js writes this for coding agents on `next dev`.
 AGENTS.md
+pnpm-lock.yaml
+.dev.vars

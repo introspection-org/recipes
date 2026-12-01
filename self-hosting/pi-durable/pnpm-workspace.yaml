@@ -1,0 +1,17 @@
+packages:
+  - .
+
+overrides:
+  # The adapter this checkout builds, copied in. Remove this line to install
+  # the published package instead, as a copy of this folder elsewhere must.
+  "@introspection-ai/recipes": file:../..
+  # The versions durable-harness 0.0.2 was built against; newer ones refuse
+  # the way it starts a session.
+  "@workflow/utils": 5.0.2
+  "@workflow/world": 5.0.5
+  "@workflow/world-local": 5.1.2
+  "@workflow/world-vercel": 5.2.3
+
+onlyBuiltDependencies:
+  - esbuild
+  - workerd

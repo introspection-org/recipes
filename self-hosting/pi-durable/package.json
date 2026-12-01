@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "start": "./scripts/run.sh",
     "node": "tsx hosts/node.ts",
     "cloudflare": "wrangler dev",
     "cloudflare:deploy": "wrangler deploy",
@@ -36,11 +37,5 @@
     "tsx": ">=4.0.0",
     "typescript": ">=5.6.0",
     "wrangler": ">=4.145.0"
-  },
-  "overrides": {
-    "@workflow/utils": "5.0.2",
-    "@workflow/world": "5.0.5",
-    "@workflow/world-local": "5.1.2",
-    "@workflow/world-vercel": "5.2.3"
   }
 }
