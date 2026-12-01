@@ -66,6 +66,29 @@ The reply ends with `The hello MCP server answered: Echo: hello`. Send another
 turn with the same thread id, before or after restarting the host, and it
 continues the same conversation.
 
+## Watch a session remember
+
+`pnpm recall` asks `what is 2+2`, then sends `what is last answer -1` from a
+new client that holds no history, so only the session's stored conversation
+can answer 3. The scripted model reads `last answer` from the conversation,
+as a real model would.
+
+```bash
+pnpm recall http://localhost:3000/api/ag-ui
+```
+
+It prints the session id. Restart the host, or redeploy, and ask again on that
+session; the new process answers from storage alone:
+
+```bash
+pnpm recall http://localhost:3000/api/ag-ui wrun_...
+```
+
+The host closes a session's harness when each response ends, so even without
+a restart the second request reopens the session from storage. On Vercel a
+session id (`wrun_...`) reaches the session from any instance; a thread name
+such as `thread-1` is mapped to one only in the instance's memory.
+
 ## Watch a run survive a restart
 
 `TOOL_DELAY_MS` makes the tool wait before its MCP call, which leaves time to
