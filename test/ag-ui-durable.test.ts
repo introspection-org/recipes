@@ -284,6 +284,54 @@ describe("createDurableAgUiAgent", () => {
     expect(types(events)).toContain("TOOL_CALL_RESULT");
   });
 
+  it("reads a finished run back while the conversation runs a later one", async () => {
+    // The retried run settled long ago; another submission's reply is streaming.
+    const laterRun = {
+      run: { taskId: 30, inputs: [22], first: 21 },
+      generation: {
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "Other" }],
+        },
+      },
+    };
+    const { conversation } = fakeConversation({
+      initial: view(
+        [...(RUN_VIEWS.at(-1)?.entries as unknown[]), userEntry(21, "next")],
+        laterRun,
+      ),
+    });
+    const events = await collect(conversation);
+    const deltas = events.flatMap((event) =>
+      event.type === "TEXT_MESSAGE_CONTENT" ? [event.delta] : [],
+    );
+    expect(deltas).toEqual(["Checking.", "Sunny."]);
+  });
+
+  it("starts after the entries of a run it waited behind", async () => {
+    const other = assistantEntry(5, 4, [{ type: "text", text: "Other run." }]);
+    const otherRun = { run: { taskId: 4, inputs: [2], first: 1 } };
+    const { conversation } = fakeConversation({
+      initial: view([userEntry(1, "first")], otherRun),
+      views: [
+        view([userEntry(1, "first"), other], otherRun),
+        ...RUN_VIEWS.map((next) => ({
+          ...next,
+          entries: [
+            userEntry(1, "first"),
+            other,
+            ...(next.entries as unknown[]),
+          ],
+        })),
+      ],
+    });
+    const events = await collect(conversation);
+    const deltas = events.flatMap((event) =>
+      event.type === "TEXT_MESSAGE_CONTENT" ? [event.delta] : [],
+    );
+    expect(deltas).toEqual(["Check", "ing.", "Sun", "ny."]);
+  });
+
   it("ends in RUN_ERROR when the run goes unanswered", async () => {
     const { conversation } = fakeConversation({
       initial: view([]),

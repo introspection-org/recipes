@@ -184,7 +184,9 @@ class ResponseReporter {
  * A durable harness emits no agent events: everything a client needs is
  * committed state. Each view carries the partial reply, the running tools and
  * the committed entries, and the reporter yields what a view adds to what it
- * has already reported. Entries at or before `after` belong to earlier runs.
+ * has already reported. Entries at or before `after` belong to earlier runs,
+ * and with a `submissionId`, a view counts only while it shows that
+ * submission's run: a conversation can be running another one.
  */
 export class DurableRunReporter {
   private readonly seenEntries = new Set<unknown>();
@@ -194,7 +196,8 @@ export class DurableRunReporter {
 
   constructor(
     private readonly runId: string,
-    private readonly after: number,
+    private after: number,
+    private readonly submissionId?: unknown,
   ) {}
 
   /** True once any view has produced an event. */
@@ -202,31 +205,19 @@ export class DurableRunReporter {
     return this.reportedAny;
   }
 
-  report(view: unknown, upTo = Number.POSITIVE_INFINITY): AGUIEvent[] {
+  report(view: unknown): AGUIEvent[] {
     const fields = record(view);
     if (!fields) return [];
-    const events: AGUIEvent[] = [];
-    for (const entry of list(fields.entries)) {
-      const id = entry.id;
-      if (typeof id !== "number" || id <= this.after || id > upTo) continue;
-      if (this.seenEntries.has(id)) continue;
-      this.seenEntries.add(id);
-      const message = record(list(entry.model)[0]);
-      if (entry.kind === "pi.assistant") {
-        events.push(...this.response(entry.byTaskId).commit(message));
-      } else if (entry.kind === "pi.tool-result" && message) {
-        events.push({
-          type: EventType.TOOL_CALL_RESULT,
-          messageId: `${this.runId}:result:${id}`,
-          toolCallId: text(message.toolCallId),
-          content: contentText(message.content),
-          role: "tool",
-        });
-      }
-    }
     const live = liveOf(fields);
+    const run = record(live.run);
+    if (!this.isOwn(run)) return [];
+    // A run that waited behind another starts after that one's entries.
+    if (typeof run?.first === "number" && run.first > this.after) {
+      this.after = run.first;
+    }
+    const events = this.entries(fields, Number.POSITIVE_INFINITY);
     const generating = record(live.generation)?.message;
-    const taskId = record(live.run)?.taskId;
+    const taskId = run?.taskId;
     if (generating && taskId !== undefined) {
       events.push(...this.response(taskId).advance(generating));
     }
@@ -254,6 +245,49 @@ export class DurableRunReporter {
       });
     }
     if (events.length > 0) this.reportedAny = true;
+    return events;
+  }
+
+  /**
+   * What a settled run committed that no view has reported yet: its entries
+   * after `entry`, up to its `answer`, whatever the conversation runs now.
+   */
+  settle(view: unknown, entry: number, answer: number): AGUIEvent[] {
+    const fields = record(view);
+    if (!fields) return [];
+    if (entry > this.after) this.after = entry;
+    const events = this.entries(fields, answer);
+    if (events.length > 0) this.reportedAny = true;
+    return events;
+  }
+
+  private isOwn(run: Fields | null): boolean {
+    if (this.submissionId === undefined) return true;
+    // A harness that does not list a run's inputs gives no way to tell runs apart.
+    if (!run) return false;
+    return !Array.isArray(run.inputs) || run.inputs.includes(this.submissionId);
+  }
+
+  private entries(fields: Fields, upTo: number): AGUIEvent[] {
+    const events: AGUIEvent[] = [];
+    for (const entry of list(fields.entries)) {
+      const id = entry.id;
+      if (typeof id !== "number" || id <= this.after || id > upTo) continue;
+      if (this.seenEntries.has(id)) continue;
+      this.seenEntries.add(id);
+      const message = record(list(entry.model)[0]);
+      if (entry.kind === "pi.assistant") {
+        events.push(...this.response(entry.byTaskId).commit(message));
+      } else if (entry.kind === "pi.tool-result" && message) {
+        events.push({
+          type: EventType.TOOL_CALL_RESULT,
+          messageId: `${this.runId}:result:${id}`,
+          toolCallId: text(message.toolCallId),
+          content: contentText(message.content),
+          role: "tool",
+        });
+      }
+    }
     return events;
   }
 
@@ -364,6 +398,7 @@ export function createDurableAgUiAgent(
         reporter = new DurableRunReporter(
           input.runId,
           joinedRunStart(before, submission.id) ?? newestEntryId(before),
+          submission.id,
         );
         for (const view of early) pending.push(...reporter.report(view));
         submission.wait(context).then(
@@ -390,14 +425,16 @@ export function createDurableAgUiAgent(
         // The commit that settles a run can reach the waiter before the watch's listener.
         yield* reporter.report(watch.value);
         if (
-          !reporter.reported &&
           outcome.status === "done" &&
           typeof outcome.entry === "number" &&
           typeof outcome.answer === "number"
         ) {
-          // A request retried after its run finished: the run is read back whole.
-          const replay = new DurableRunReporter(input.runId, outcome.entry);
-          yield* replay.report(watch.value, outcome.answer);
+          // A request retried after its run finished has seen none of it, and
+          // reads it back whole, from a reporter that starts at the run's entry.
+          const settling = reporter.reported
+            ? reporter
+            : new DurableRunReporter(input.runId, outcome.entry);
+          yield* settling.settle(watch.value, outcome.entry, outcome.answer);
         }
         yield* reporter.finish();
         if (outcome.status === "unanswered") {
