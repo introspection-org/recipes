@@ -107,7 +107,9 @@ cut off by a restart then ends as an error the model sees.
 ## Deploy
 
 **Cloudflare.** `pnpm cloudflare:deploy`. Set the model key with
-`wrangler secret put ANTHROPIC_API_KEY`.
+`wrangler secret put ANTHROPIC_API_KEY`. A first deployment to a new
+`workers.dev` subdomain refuses TLS connections for a few minutes, until its
+certificate is issued.
 
 **Vercel.** Deploy the directory as a Next.js project and set
 `ANTHROPIC_API_KEY` in its environment. The agent reaches the MCP route at
@@ -182,5 +184,8 @@ Checked locally on all three hosts, with the scripted model and a stock
   run id. On Cloudflare the alarm resumed it with no request.
 - `next build` succeeds, and the package typechecks.
 
-Not checked: a deployment to either platform, a real model, and on Vercel a
-run resumed by the World's queue with no request.
+A deployment to Cloudflare has answered a turn from the same client.
+
+Not checked: a real model, a deployment to Vercel, a run resumed on a deployed
+host, and on
+Vercel a run resumed by the World's queue with no request.
