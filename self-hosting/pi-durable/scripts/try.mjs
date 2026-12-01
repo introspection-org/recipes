@@ -1,5 +1,6 @@
 // Send one turn to a host with a stock AG-UI client and print what came back.
 //   node scripts/try.mjs <url> [threadId] [message]
+//   RUN_ID=<id> node scripts/try.mjs ...   retry or rejoin the run with that id
 import { HttpAgent } from "@ag-ui/client";
 
 const [url, threadId = "thread-1", text = "Do I need an umbrella in Paris?"] =
@@ -10,20 +11,18 @@ if (!url)
 const client = new HttpAgent({ url, threadId });
 client.messages.push({ id: `user-${Date.now()}`, role: "user", content: text });
 const started = Date.now();
-await client.runAgent(
-  {},
-  {
-    onEvent: ({ event }) => {
-      const detail = event.delta ?? event.toolCallName ?? event.name ?? "";
-      console.log(
-        `${String(Date.now() - started).padStart(5)}ms ${event.type} ${JSON.stringify(detail).slice(0, 60)}`,
-      );
-      if (event.type === "CUSTOM" && event.name === "session") {
-        console.log(`       session id: ${event.value.sessionId}`);
-      }
-    },
+// A run id sent again joins the run it started, so RUN_ID retries one after a restart.
+await client.runAgent(process.env.RUN_ID ? { runId: process.env.RUN_ID } : {}, {
+  onEvent: ({ event }) => {
+    const detail = event.delta ?? event.toolCallName ?? event.name ?? "";
+    console.log(
+      `${String(Date.now() - started).padStart(5)}ms ${event.type} ${JSON.stringify(detail).slice(0, 60)}`,
+    );
+    if (event.type === "CUSTOM" && event.name === "session") {
+      console.log(`       session id: ${event.value.sessionId}`);
+    }
   },
-);
+});
 console.log("\nmessages the client now holds:");
 for (const message of client.messages) {
   const calls = message.toolCalls

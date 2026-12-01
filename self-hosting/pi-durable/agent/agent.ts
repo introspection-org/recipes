@@ -9,7 +9,7 @@ import {
   fauxText,
   fauxToolCall,
   InMemoryCredentialStore,
-  Type,
+  type FauxResponseStep,
 } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
@@ -20,45 +20,69 @@ import {
   Harness,
   type HarnessOptions,
 } from "@earendil-works/pi-durable";
-import type { AgUiAgent } from "@introspection-ai/recipes/ag-ui";
+import { obj, str } from "@earendil-works/pi-schema";
 import {
   createDurableAgUiAgent,
+  type AgUiAgent,
   type DurableAgUiAgentOptions,
-} from "./durable-agent";
+} from "@introspection-ai/recipes/ag-ui";
+import { callMcpTool, type McpBinding } from "../mcp/client";
 
 export const context = BACKGROUND_CONTEXT;
 
-const weather = defineTool({
-  name: "weather",
-  description: "Look up the current weather for a city",
-  parameters: Type.Object({ city: Type.String() }),
-  // A lookup has no side effect, so a call cut off by a restart may run again.
-  replay: "safe",
-  execute: async (args, api) => {
-    api.output(`Looking up ${args.city}...\n`);
-    return { output: [{ type: "text", text: `Sunny, 21°C in ${args.city}` }] };
-  },
-});
+/**
+ * The agent's one tool: it calls `echo` on the MCP server. `delayMs` makes a
+ * call slow enough to interrupt, to watch a run resume.
+ */
+function echoTool(mcp: McpBinding, delayMs: number) {
+  return defineTool({
+    name: "echo",
+    description: "Echo a message through the hello MCP server",
+    parameters: obj({ message: str() }),
+    // The call changes nothing on the server, so one cut off by a restart may run again.
+    replay: "safe",
+    execute: async (args, api) => {
+      api.output(`Calling the hello MCP server at ${mcp.url}...\n`);
+      if (delayMs > 0)
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      const text = await callMcpTool(mcp, "echo", { message: args.message });
+      return { output: [{ type: "text", text }] };
+    },
+  });
+}
 
-const Demo = defineExtension({ name: "demo", tools: [weather] });
-
-/** A scripted model, so the example runs with no credential. */
+/**
+ * A scripted model, so the example runs with no credential. It reads the
+ * conversation, as a model does: a tool result gets the answer, anything else
+ * a call to `echo` with the user's message. That keeps a run resumed in a new
+ * process on the same path.
+ */
 function scriptedModel() {
   const faux = fauxProvider({ tokensPerSecond: 40 });
-  const ask = () =>
-    fauxAssistantMessage(
-      [
-        fauxText("Let me check the weather."),
-        fauxToolCall("weather", { city: "Paris" }),
-      ],
-      { stopReason: "toolUse" },
-    );
-  const answer = () =>
-    fauxAssistantMessage("It is sunny and 21°C there, so no umbrella needed.");
-  // One tool round per user message, for as long as the process lives.
-  faux.setResponses(
-    Array.from({ length: 200 }, (_, turn) => (turn % 2 === 0 ? ask : answer)),
-  );
+  const textOf = (content: unknown): string =>
+    typeof content === "string"
+      ? content
+      : Array.isArray(content)
+        ? content
+            .map((part) => (part?.type === "text" ? String(part.text) : ""))
+            .join("")
+        : "";
+  const reply: FauxResponseStep = (conversation) => {
+    const last = conversation.messages.at(-1);
+    return last?.role === "toolResult"
+      ? fauxAssistantMessage(
+          `The hello MCP server answered: ${textOf(last.content)}`,
+        )
+      : fauxAssistantMessage(
+          [
+            fauxText("Let me ask the hello MCP server."),
+            fauxToolCall("echo", { message: textOf(last?.content) }),
+          ],
+          { stopReason: "toolUse" },
+        );
+  };
+  // The provider takes a finite script: one step per model call.
+  faux.setResponses(Array.from({ length: 1000 }, () => reply));
   return { provider: faux.provider, model: faux.getModel() };
 }
 
@@ -66,6 +90,13 @@ export interface AgentEnv {
   /** Set to run a real model; unset, the scripted one answers. */
   ANTHROPIC_API_KEY?: string;
   AGENT_MODEL?: string;
+  /** Milliseconds the tool waits before its MCP call, so a run can be interrupted mid-call. */
+  TOOL_DELAY_MS?: string;
+}
+
+export interface AgentHost extends Pick<HarnessOptions, "onWake"> {
+  /** Where the agent's MCP server is. */
+  mcp: McpBinding;
 }
 
 type Storage = Parameters<typeof Harness.open>[0];
@@ -73,8 +104,8 @@ type Storage = Parameters<typeof Harness.open>[0];
 /** Open the agent's harness over `storage`: the one call each host makes its own way. */
 export async function openHarness(
   storage: Storage,
-  env: AgentEnv = {},
-  host: Pick<HarnessOptions, "onWake"> = {},
+  env: AgentEnv,
+  host: AgentHost,
 ): Promise<Harness> {
   // The key comes from the host's own env, which is not `process.env` on every host.
   const credentials = new InMemoryCredentialStore();
@@ -97,10 +128,15 @@ export async function openHarness(
     model = { provider: scripted.model.provider, modelId: scripted.model.id };
   }
   const registry = createRegistry();
-  registry.install(Demo);
+  registry.install(
+    defineExtension({
+      name: "demo",
+      tools: [echoTool(host.mcp, Number(env.TOOL_DELAY_MS ?? 0) || 0)],
+    }),
+  );
   const harness = await Harness.open(
     storage,
-    { models, registry, ...host },
+    { models, registry, onWake: host.onWake },
     context,
   );
   // `root()` records the agent's choices on first use and returns the same conversation after.

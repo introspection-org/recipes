@@ -39,10 +39,10 @@ thread table.
 
 ## Two layers
 
-| Layer  | Export                                         | What it owns                                                                                      |
-| ------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Wire   | `serveAgUi(agent, request, options)`           | Reading the body, the event stream, the run's opening and closing events, heartbeats, disconnects |
-| Source | `AgUiAgent`, built by `createSessionAgUiAgent` | Running the turn and reporting what happens in it                                                 |
+| Layer  | Export                                                                     | What it owns                                                                                      |
+| ------ | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Wire   | `serveAgUi(agent, request, options)`                                       | Reading the body, the event stream, the run's opening and closing events, heartbeats, disconnects |
+| Source | `AgUiAgent`, built by `createSessionAgUiAgent` or `createDurableAgUiAgent` | Running the turn and reporting what happens in it                                                 |
 
 The wire layer imports nothing from Pi. A source is any object with one method:
 
@@ -56,8 +56,43 @@ interface AgUiAgent {
 its agent another way, such as a durable harness that checkpoints each step or
 a remote agent it proxies, implements `AgUiAgent` itself and keeps the same
 wire layer. [`self-hosting/pi-durable`](../self-hosting/pi-durable/README.md)
-does this for a `pi-durable` agent, hosted on Node, Cloudflare and Vercel from
-one shared module.
+hosts a durable agent this way on Node, Cloudflare and Vercel from one shared
+module.
+
+## Serve a durable conversation
+
+`createDurableAgUiAgent` is the source for a `pi-durable` conversation. A
+durable harness emits no agent events: everything a client needs is committed
+state, read through a watch. The source reports what each view of the
+conversation adds to the last as AG-UI events.
+
+```ts
+import {
+  createDurableAgUiAgent,
+  serveAgUi,
+} from "@introspection-ai/recipes/ag-ui";
+
+const conversation = await harness.root(context);
+const agent = createDurableAgUiAgent(conversation, { context });
+
+export const POST = (request: Request) => serveAgUi(agent, request);
+```
+
+It reads the conversation structurally, so this package takes no dependency on
+`pi-durable`. What differs from a session:
+
+- **The run outlives the connection.** A closed connection leaves the run
+  going by default, since it is durable; pass `onDisconnect: "abort"` to stop
+  it.
+- **The `runId` is the submission's request id.** A request retried with the
+  same `runId` joins its run: it reads the run from its start while it is in
+  flight, and the whole run once it has finished. It never starts a second.
+- **The conversation holds its own history,** so only the caller's new user
+  text is read.
+- **Text arrives in batches,** as often as the harness commits a partial
+  reply, not per token.
+- **`beforeSubmit`** runs before the turn is submitted. A host that can be
+  evicted arms its wake-up there.
 
 ## What the wire layer guarantees
 

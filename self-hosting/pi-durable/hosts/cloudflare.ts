@@ -7,9 +7,12 @@ import type { Harness, Wake } from "@earendil-works/pi-durable";
 import { openDurableObjectSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
 import { serveAgUi, type AgUiAgent } from "@introspection-ai/recipes/ag-ui";
 import { agentOn, openHarness, type AgentEnv } from "../agent/agent";
+import { serveMcp } from "../mcp/server";
 
 interface Env extends AgentEnv {
   AGENT_THREAD: DurableObjectNamespace<AgentThread>;
+  /** An MCP server elsewhere. Unset, the agent uses the one this Worker serves at `/mcp`. */
+  MCP_URL?: string;
 }
 
 const RECOVERY_HEARTBEAT_MS = 60_000;
@@ -30,6 +33,11 @@ export class AgentThread extends DurableObject<Env> {
         await openDurableObjectSqliteStorage(ctx.storage),
         env,
         {
+          // A Worker's own server is reached through its handler, with no trip
+          // out to the network and back: the calls are MCP either way.
+          mcp: env.MCP_URL
+            ? { url: env.MCP_URL }
+            : { url: "https://hello.mcp/mcp", fetch: serveMcp },
           // A failed alarm write resets the object; it arms again when it next starts.
           onWake: (wake) =>
             void this.#arm(wake).catch(() => ctx.abort("Alarm write failed")),
@@ -70,6 +78,7 @@ export class AgentThread extends DurableObject<Env> {
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    if (new URL(request.url).pathname === "/mcp") return serveMcp(request);
     // The thread picks the object. A body that is not a run still reaches one, which refuses it.
     const body = (await request
       .clone()

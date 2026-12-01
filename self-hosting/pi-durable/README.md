@@ -2,24 +2,28 @@
 
 One agent, three hosts. The agent runs on
 [`pi-durable`](https://www.npmjs.com/package/@earendil-works/pi-durable), which
-checkpoints every model turn and tool call, and is served over the
+checkpoints every model turn and tool call. It is served over the
 [AG-UI](https://docs.ag-ui.com) HTTP protocol by
-[`@introspection-ai/recipes/ag-ui`](../../docs/ag-ui.md). A stock AG-UI client
-talks to any of the three the same way.
+[`@introspection-ai/recipes/ag-ui`](../../docs/ag-ui.md), and its one tool
+calls an MCP server. A stock AG-UI client talks to any of the three hosts the
+same way.
 
-| Host       | Entry point              | A thread's storage                      | Wakes an unfinished run       |
-| ---------- | ------------------------ | --------------------------------------- | ----------------------------- |
-| Node       | `hosts/node.ts`          | One SQLite file per thread, in `.data/` | The process, when it restarts |
-| Cloudflare | `hosts/cloudflare.ts`    | A Durable Object's SQLite               | The object's alarm            |
-| Vercel     | `app/api/ag-ui/route.ts` | A Workflow World session                | The World's queue             |
+| Host       | Entry point              | A thread's storage                      | Wakes an unfinished run       | MCP server at |
+| ---------- | ------------------------ | --------------------------------------- | ----------------------------- | ------------- |
+| Node       | `hosts/node.ts`          | One SQLite file per thread, in `.data/` | The process, when it restarts | `/mcp`        |
+| Cloudflare | `hosts/cloudflare.ts`    | A Durable Object's SQLite               | The object's alarm            | `/mcp`        |
+| Vercel     | `app/api/ag-ui/route.ts` | A Workflow World session                | The session's next request    | `/api/mcp`    |
 
 Everything else is shared:
 
-- `agent/agent.ts` is the agent: its one tool, its model, and `openHarness()`,
+- `agent/agent.ts` is the agent: its tool, its model, and `openHarness()`,
   which each host calls with its own storage.
-- `agent/durable-agent.ts` is the AG-UI source. `pi-durable` exposes committed
-  state through a watch instead of emitting events, so the source reports the
-  difference between one view and the next as AG-UI events.
+- `mcp/server.ts` is the MCP server: `echo` and `get_greeting` over streamable
+  HTTP, stateless. `mcp/client.ts` is how the agent's tool calls it.
+- `createDurableAgUiAgent` from `@introspection-ai/recipes/ag-ui` serves the
+  conversation. `pi-durable` exposes committed state through a watch instead
+  of emitting events, so the source reports the difference between one view
+  and the next as AG-UI events.
 
 This example does not run a Recipe. Recipes builds its sessions on Pi's
 coding-agent session, which `pi-durable` does not use, so the agent here is
@@ -29,7 +33,8 @@ adapter makes possible.
 ## Run it locally
 
 No credential is needed: without `ANTHROPIC_API_KEY`, a scripted model answers
-every message with one tool call and a reply.
+every message by calling `echo` on the MCP server and reporting what came
+back.
 
 ```bash
 npm install --legacy-peer-deps
@@ -53,20 +58,61 @@ Then send a turn with a stock AG-UI client. The URL is `http://localhost:8787/`
 for Node and Cloudflare, and `http://localhost:3000/api/ag-ui` for Vercel:
 
 ```bash
-npm run try -- http://localhost:8787/
+npm run try -- http://localhost:8787/ thread-1 "hello"
 ```
 
-`try` takes a thread id and a message after the URL. Send a second turn with
-the same thread id, before or after restarting the host, and it continues the
-same conversation.
+The reply ends with `The hello MCP server answered: Echo: hello`. Send another
+turn with the same thread id, before or after restarting the host, and it
+continues the same conversation.
+
+## Watch a run survive a restart
+
+`TOOL_DELAY_MS` makes the tool wait before its MCP call, which leaves time to
+stop the host mid-run. `RUN_ID` names the run, so sending it again joins that
+run instead of starting another.
+
+```bash
+TOOL_DELAY_MS=6000 npm run node
+```
+
+```bash
+RUN_ID=run-1 npm run try -- http://localhost:8787/ thread-2 "hello"
+```
+
+Stop the host while the client is waiting on the tool, start it again with the
+first command, and send the second command again. The client receives the run
+from its start: the tool call is made again, and the answer follows. Sent once
+more after the run has finished, the same command reads the whole run back at
+once.
+
+On Cloudflare, pass the delay as
+`npm run cloudflare -- --var TOOL_DELAY_MS:6000`. A restarted Worker resumes
+the run from its alarm, about a minute later, whether or not a request
+arrives.
+
+## The MCP server
+
+The agent's `echo` tool is an MCP client call. Where it goes is a binding:
+
+- **Node and Vercel** call the host's own MCP route over HTTP, the way any
+  remote MCP server is reached. `MCP_URL` points the agent at another server.
+- **Cloudflare** hands the request to its own handler by default, since a
+  Worker need not leave the network to reach itself. Set `MCP_URL` to call a
+  server elsewhere, such as an MCP server deployed as its own Worker.
+
+A call may run twice if the host restarts mid-call, so the tool is declared
+`replay: "safe"`. Declare a tool that changes something without it: a call
+cut off by a restart then ends as an error the model sees.
 
 ## Deploy
 
 **Cloudflare.** `npm run cloudflare:deploy`. Set the model key with
 `wrangler secret put ANTHROPIC_API_KEY`.
 
-**Vercel.** Deploy the directory as a Next.js project. Set
-`ANTHROPIC_API_KEY` in the project's environment.
+**Vercel.** Deploy the directory as a Next.js project and set
+`ANTHROPIC_API_KEY` in its environment. The agent reaches the MCP route at
+`https://$VERCEL_URL/api/mcp`; set `MCP_URL` if deployment protection or a
+custom domain means that address does not answer.
 
 ## Things to know
 
@@ -88,27 +134,27 @@ same conversation.
 
 ## Versions
 
-The three hosts share one install, so they share one version of Pi:
-
-- **Pi is pinned to 1.4.0.** `durable-harness` 0.0.2, the Vercel integration,
-  reaches into `pi-durable` internals that changed in 1.5. Version 1.4.0 is the
-  newest it works with, and it already has the Cloudflare storage and the wake
-  hook the Cloudflare host needs.
+- **Pi 1.7.** The four `@earendil-works` packages move together.
+- **`durable-harness` 0.0.2**, the Vercel integration, was built against the
+  storage contract `pi-durable` had before 1.5. `hosts/vercel.ts` adapts its
+  storage to the current one, in about twenty lines. Remove the adapter when a
+  `durable-harness` built for the current contract is released.
 - **The `@workflow/*` packages are pinned through `overrides`** to the versions
   `durable-harness` 0.0.2 was built against. Newer ones refuse the way it
   starts a session.
 - **`--legacy-peer-deps`** skips `durable-harness`'s optional peers for the
   harnesses this example does not use.
 
-Raise all three together when a newer `durable-harness` is released.
-
 ## Checked, and not
 
-Checked locally, with the scripted model and a stock `@ag-ui/client`
-`HttpAgent`: each host streams the reply and the tool call, and continues a
-thread after the host restarts. `next build` succeeds.
+Checked locally on all three hosts, with the scripted model and a stock
+`@ag-ui/client` `HttpAgent`:
 
-Not checked: a deployment to either platform, a real model, and a run cut off
-mid-turn (the Cloudflare alarm and the Vercel queue never fired in these short
-runs). `next dev` and `next build` print `Cannot find module as expression is
-too dynamic` from a dependency's dynamic import; the route works regardless.
+- The reply streams, and the tool's MCP call reaches the server and comes back.
+- A thread continues after the host restarts.
+- A run interrupted mid-call resumes after a restart and is rejoined by its
+  run id. On Cloudflare the alarm resumed it with no request.
+- `next build` succeeds, and the package typechecks.
+
+Not checked: a deployment to either platform, a real model, and on Vercel a
+run resumed by the World's queue with no request.
