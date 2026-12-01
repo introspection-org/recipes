@@ -84,11 +84,18 @@ export async function serveAgUi(
 
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
+      // Set by the run's terminal event: a source may still be cleaning up
+      // after it, and nothing it does then, nor a heartbeat, may follow it.
+      let ended = false;
       const send = (event: AGUIEvent): void => {
-        if (!open) return;
+        if (!open || ended) return;
         controller.enqueue(
           encoder.encode(`data: ${JSON.stringify(event)}\n\n`),
         );
+        if (isTerminal(event)) {
+          ended = true;
+          if (heartbeat !== undefined) clearInterval(heartbeat);
+        }
       };
       const close = (): void => {
         if (heartbeat !== undefined) clearInterval(heartbeat);

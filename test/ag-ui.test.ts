@@ -206,6 +206,46 @@ describe("serveAgUi", () => {
     ).toEqual({ type: "RUN_ERROR", message: "boom" });
   });
 
+  it("sends nothing after a source's terminal event, whatever its cleanup does", async () => {
+    vi.useFakeTimers();
+    try {
+      let sent = false;
+      const agent: AgUiAgent = {
+        run: () => ({
+          [Symbol.asyncIterator]: () => ({
+            next: async () => {
+              if (sent) return { done: true, value: undefined };
+              sent = true;
+              return {
+                done: false,
+                value: {
+                  type: EventType.RUN_ERROR,
+                  message: "model unavailable",
+                },
+              };
+            },
+            // Slow cleanup that then fails: neither a heartbeat nor a second error may follow.
+            return: async () => {
+              await vi.advanceTimersByTimeAsync(3000);
+              throw new Error("cleanup failed");
+            },
+          }),
+        }),
+      };
+      const response = await serveAgUi(agent, post(runInput()), {
+        heartbeatMs: 1000,
+      });
+      const events = await readEvents(response);
+      expect(types(events)).toEqual(["RUN_STARTED", "RUN_ERROR"]);
+      expect(events[1]).toEqual({
+        type: "RUN_ERROR",
+        message: "model unavailable",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("refuses a request that is not a run before any stream starts", async () => {
     const agent = silentAgent(async () => {});
     const get = new Request("http://agent.test/ag-ui");
@@ -420,6 +460,42 @@ describe("AgUiRunTranslator", () => {
       },
       { type: "TOOL_CALL_START", toolCallId: "call-2", toolCallName: "bash" },
     ]);
+  });
+
+  it("keeps each streamed call's arguments when two calls interleave", () => {
+    const partial = () => ({
+      role: "assistant",
+      content: [
+        { type: "toolCall", id: "call-a", name: "read" },
+        { type: "toolCall", id: "call-b", name: "ls" },
+      ],
+    });
+    const update = (type: string, contentIndex: number, delta?: string) => ({
+      type: "message_update",
+      assistantMessageEvent: { type, contentIndex, delta, partial: partial() },
+    });
+    const events = translate([
+      update("toolcall_start", 0),
+      update("toolcall_delta", 0, '{"path":'),
+      update("toolcall_start", 1),
+      update("toolcall_delta", 0, '"a"}'),
+      update("toolcall_delta", 1, "{}"),
+      update("toolcall_end", 0),
+      update("toolcall_end", 1),
+    ]);
+    const args = (id: string) =>
+      events
+        .flatMap((event) =>
+          event.type === EventType.TOOL_CALL_ARGS && event.toolCallId === id
+            ? [event.delta]
+            : [],
+        )
+        .join("");
+    expect(args("call-a")).toBe('{"path":"a"}');
+    expect(args("call-b")).toBe("{}");
+    expect(
+      events.filter((event) => event.type === EventType.TOOL_CALL_END),
+    ).toHaveLength(2);
   });
 
   it("emits a call the model did not stream in one burst", () => {

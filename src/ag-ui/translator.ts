@@ -234,7 +234,9 @@ export class AgUiRunTranslator {
   }
 
   private openToolCall(toolCallId: string, toolCallName: string): AGUIEvent[] {
-    const events = this.closeOpen();
+    // A model can stream several calls' arguments interleaved, so another
+    // call stays open until its own end.
+    const events = [...this.closeReasoning(), ...this.closeText()];
     this.toolCalls.set(toolCallId, { args: "", ended: false });
     events.push({
       type: EventType.TOOL_CALL_START,
