@@ -1,0 +1,37 @@
+// Send one turn to a host with a stock AG-UI client and print what came back.
+//   node scripts/try.mjs <url> [threadId] [message]
+import { HttpAgent } from "@ag-ui/client";
+
+const [url, threadId = "thread-1", text = "Do I need an umbrella in Paris?"] =
+  process.argv.slice(2);
+if (!url)
+  throw new Error("usage: node scripts/try.mjs <url> [threadId] [message]");
+
+const client = new HttpAgent({ url, threadId });
+client.messages.push({ id: `user-${Date.now()}`, role: "user", content: text });
+const started = Date.now();
+await client.runAgent(
+  {},
+  {
+    onEvent: ({ event }) => {
+      const detail = event.delta ?? event.toolCallName ?? event.name ?? "";
+      console.log(
+        `${String(Date.now() - started).padStart(5)}ms ${event.type} ${JSON.stringify(detail).slice(0, 60)}`,
+      );
+      if (event.type === "CUSTOM" && event.name === "session") {
+        console.log(`       session id: ${event.value.sessionId}`);
+      }
+    },
+  },
+);
+console.log("\nmessages the client now holds:");
+for (const message of client.messages) {
+  const calls = message.toolCalls
+    ?.map((call) => `${call.function.name}(${call.function.arguments})`)
+    .join(", ");
+  const content =
+    typeof message.content === "string" ? message.content.trim() : "";
+  console.log(
+    `  ${message.role.padEnd(9)} ${content}${calls ? ` [${calls}]` : ""}`,
+  );
+}

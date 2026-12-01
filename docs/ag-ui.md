@@ -55,7 +55,9 @@ interface AgUiAgent {
 `createSessionAgUiAgent` is the source for a live Pi session. A host that runs
 its agent another way, such as a durable harness that checkpoints each step or
 a remote agent it proxies, implements `AgUiAgent` itself and keeps the same
-wire layer.
+wire layer. [`self-hosting/pi-durable`](../self-hosting/pi-durable/README.md)
+does this for a `pi-durable` agent, hosted on Node, Cloudflare and Vercel from
+one shared module.
 
 ## What the wire layer guarantees
 
