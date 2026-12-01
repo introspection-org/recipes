@@ -42,13 +42,22 @@ url=http://localhost:$port$path
 log=$(mktemp "${TMPDIR:-/tmp}/recall-restart.XXXXXX")
 server=
 
-# The process listening on the port, empty when none is.
+# The process listening on the port, empty when none is or `lsof` cannot see it.
 listener() { lsof -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null | head -n 1; }
+
+answers() { [ "$(curl -s -o /dev/null -w '%{http_code}' "$url" || true)" != 000 ]; }
+
+# What tells one run of the host from the next: the process on the port, or,
+# where that cannot be read, the launcher this script started.
+serving() {
+  pid=$(listener)
+  echo "${pid:-${server:+launcher $server}}"
+}
 
 # Wait up to 90s for the port to answer HTTP.
 wait_up() {
   i=0
-  while [ "$(curl -s -o /dev/null -w '%{http_code}' "$url" || true)" = 000 ]; do
+  while ! answers; do
     i=$((i + 1))
     if [ "$i" -gt 90 ]; then
       echo "FAIL  nothing answered at $url after 90s (host log: $log)" >&2
@@ -58,10 +67,10 @@ wait_up() {
   done
 }
 
-# Wait up to 20s for nothing to listen on the port.
+# Wait up to 20s for nothing to listen on the port, nor answer on it.
 wait_down() {
   i=0
-  while [ -n "$(listener)" ]; do
+  while [ -n "$(listener)" ] || answers; do
     i=$((i + 1))
     if [ "$i" -gt 20 ]; then
       echo "FAIL  the host still listens on :$port 20s after Ctrl+C" >&2
@@ -77,6 +86,11 @@ start() {
   set -m
   if [ "$host" = vercel ]; then
     env -u ANTHROPIC_API_KEY pnpm run vercel --port "$port" >>"$log" 2>&1 &
+  elif [ "$host" = cloudflare ]; then
+    # `wrangler dev` reads a Worker's variables from `.dev.vars`, which an
+    # earlier `run.sh --cloudflare` may have left a key in. An empty value
+    # here overrides it and leaves that file alone.
+    pnpm run cloudflare --var ANTHROPIC_API_KEY: >>"$log" 2>&1 &
   else
     env -u ANTHROPIC_API_KEY PORT="$port" pnpm run "$host" >>"$log" 2>&1 &
   fi
@@ -85,15 +99,19 @@ start() {
   wait_up
 }
 
+# SIGINT to a process and everything it started, children first.
+interrupt_tree() {
+  for child in $(pgrep -P "$1" 2>/dev/null); do
+    interrupt_tree "$child"
+  done
+  kill -s INT "$1" 2>/dev/null || true
+}
+
 stop() {
   [ -n "$server" ] || return 0
-  # Without a terminal a shell may give the job no process group of its own.
-  # Then the signal goes to the launcher and to whatever holds the port.
-  if ! kill -INT -- "-$server" 2>/dev/null; then
-    held=$(listener)
-    [ -z "$held" ] || kill -INT "$held" 2>/dev/null || true
-    kill -INT "$server" 2>/dev/null || true
-  fi
+  # Without a terminal a shell turns job control off and the host has no
+  # process group of its own, so the signal goes to each of its processes.
+  kill -s INT -- "-$server" 2>/dev/null || interrupt_tree "$server"
   wait "$server" 2>/dev/null || true
   server=
 }
@@ -128,7 +146,7 @@ if [ "$manual" = true ]; then
 else
   start
 fi
-before=$(listener)
+before=$(serving)
 echo "   listening on :$port as pid $before"
 
 echo "== 2. ask the first question"
@@ -158,8 +176,12 @@ if [ "$manual" = true ]; then
 else
   start
 fi
-after=$(listener)
+after=$(serving)
 echo "   listening on :$port as pid $after"
+if [ -z "$after" ]; then
+  echo "FAIL  cannot tell which process serves :$port (is lsof installed?), so not that it restarted" >&2
+  exit 1
+fi
 if [ "$after" = "$before" ]; then
   echo "FAIL  the same process ($before) still serves; the host did not restart" >&2
   exit 1
