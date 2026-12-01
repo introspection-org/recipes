@@ -84,6 +84,15 @@ session; the new process answers from storage alone:
 pnpm recall http://localhost:3000/api/ag-ui wrun_...
 ```
 
+Or let a script do both and the restart in between. It runs the host, sends
+it SIGINT as Ctrl+C does, starts it again, and fails unless a new process
+answers 3:
+
+```bash
+pnpm recall:restart --vercel        # or --node, --cloudflare
+pnpm recall:restart --node --manual # you run the host and press Ctrl+C
+```
+
 The host closes a session's harness when each response ends, so even without
 a restart the second request reopens the session from storage. On Vercel a
 session id (`wrun_...`) reaches the session from any instance; a thread name

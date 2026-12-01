@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "try": "node scripts/try.mjs",
     "recall": "node scripts/recall.mjs",
+    "recall:restart": "./scripts/recall-restart.sh",
     "assumptions": "node scripts/assumptions.mjs",
     "conformance": "node scripts/conformance.mjs"
   },

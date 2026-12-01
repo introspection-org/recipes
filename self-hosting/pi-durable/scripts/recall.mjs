@@ -4,13 +4,16 @@
 // harness when each response ends, so the second request reopens it from
 // storage, on whichever instance serves it.
 //   node scripts/recall.mjs <url>               both turns
+//   node scripts/recall.mjs <url> --first       only the first, printing
+//                                               `session <id>` to ask again with
 //   node scripts/recall.mjs <url> <sessionId>   only the follow-up, on a session
 //                                               asked earlier (say, before a
 //                                               restart or a redeploy)
 import { HttpAgent } from "@ag-ui/client";
 
 const [url, existing] = process.argv.slice(2);
-if (!url) throw new Error("usage: node scripts/recall.mjs <url> [sessionId]");
+if (!url)
+  throw new Error("usage: node scripts/recall.mjs <url> [--first | sessionId]");
 
 /** One turn from a fresh client holding only `text`; returns the session id and the reply. */
 async function ask(threadId, text) {
@@ -36,11 +39,19 @@ async function ask(threadId, text) {
   return { sessionId, reply };
 }
 
-let sessionId = existing;
+const first = existing === "--first";
+let sessionId = first ? undefined : existing;
 if (!sessionId) {
   // A thread name of its own, so the first turn opens a new session.
-  ({ sessionId } = await ask(`recall-${Date.now()}`, "what is 2+2"));
-  console.log(`session ${sessionId} stored; asking again from a new client\n`);
+  const asked = await ask(`recall-${Date.now()}`, "what is 2+2");
+  if (!/The answer is 4\b/.test(asked.reply)) {
+    console.error("FAIL  the first turn did not answer 4");
+    process.exit(1);
+  }
+  sessionId = asked.sessionId;
+  console.log(`session ${sessionId}`);
+  if (first) process.exit(0);
+  console.log("asking again from a new client\n");
 }
 const { reply } = await ask(sessionId, "what is last answer -1");
 // 3 after `what is 2+2`; on a session asked before, one less than its last answer.
@@ -49,7 +60,7 @@ const [, answer, last] =
 if (
   answer === undefined ||
   Number(answer) !== Number(last) - 1 ||
-  (!existing && Number(answer) !== 3)
+  (existing === undefined && Number(answer) !== 3)
 ) {
   console.error("FAIL  the session did not recall its last answer");
   process.exit(1);
