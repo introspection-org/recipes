@@ -128,7 +128,9 @@ const agent = createSessionAgUiAgent(handle.session, {
 | `tool_execution_end`                      | `TOOL_CALL_RESULT`                                                               |
 | `compaction_start`, `compaction_end`      | `ACTIVITY_SNAPSHOT` with `activityType: "compaction"`                            |
 
-Message ids are `{runId}:{kind}:{ordinal}`, stable within a run. A message or
+Message ids are `{runId}:{kind}:{ordinal}`, stable within a run. A tool call names
+the text of the same model response as its `parentMessageId`, so a client
+attaches the call to that message. A message or
 tool call is closed before the next one opens. The run ends in `RUN_ERROR`
 when its last model call failed, unless the caller aborted it.
 

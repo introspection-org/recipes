@@ -390,6 +390,38 @@ describe("AgUiRunTranslator", () => {
     });
   });
 
+  it("names the message's text as the parent of its tool calls, and no other message's", () => {
+    const call = (id: string): PiSessionEventLike => ({
+      type: "tool_execution_start",
+      toolCallId: id,
+      toolName: "bash",
+      args: {},
+    });
+    const assistantStart: PiSessionEventLike = {
+      type: "message_start",
+      message: { role: "assistant", content: [] },
+    };
+    const events = translate([
+      assistantStart,
+      textDelta("Looking"),
+      { type: "message_end", message: { role: "assistant", content: [] } },
+      call("call-1"),
+      assistantStart,
+      { type: "message_end", message: { role: "assistant", content: [] } },
+      call("call-2"),
+    ]);
+    const starts = events.filter((e) => e.type === EventType.TOOL_CALL_START);
+    expect(starts).toEqual([
+      {
+        type: "TOOL_CALL_START",
+        toolCallId: "call-1",
+        toolCallName: "bash",
+        parentMessageId: "run-1:text:0",
+      },
+      { type: "TOOL_CALL_START", toolCallId: "call-2", toolCallName: "bash" },
+    ]);
+  });
+
   it("emits a call the model did not stream in one burst", () => {
     const events = translate([
       {

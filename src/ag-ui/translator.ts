@@ -88,6 +88,8 @@ export class AgUiRunTranslator {
     { args: string; ended: boolean }
   >();
   private streamedText = false;
+  /** The text of the assistant message in progress, which its tool calls belong to. */
+  private parentTextId: string | null = null;
   private segmentOrdinal = 0;
   private resultOrdinal = 0;
   private terminal = false;
@@ -101,6 +103,11 @@ export class AgUiRunTranslator {
   translate(event: PiSessionEventLike): AGUIEvent[] {
     if (this.terminal) return [];
     switch (event.type) {
+      case "message_start":
+        if (record(event.message)?.role === "assistant") {
+          this.parentTextId = null;
+        }
+        return [];
       case "message_update":
         return this.messageUpdate(event);
       case "message_end":
@@ -154,6 +161,7 @@ export class AgUiRunTranslator {
       const events = this.closeReasoning();
       if (!this.openTextId) {
         this.openTextId = this.nextMessageId("text");
+        this.parentTextId = this.openTextId;
         events.push({
           type: EventType.TEXT_MESSAGE_START,
           messageId: this.openTextId,
@@ -228,7 +236,12 @@ export class AgUiRunTranslator {
   private openToolCall(toolCallId: string, toolCallName: string): AGUIEvent[] {
     const events = this.closeOpen();
     this.toolCalls.set(toolCallId, { args: "", ended: false });
-    events.push({ type: EventType.TOOL_CALL_START, toolCallId, toolCallName });
+    events.push({
+      type: EventType.TOOL_CALL_START,
+      toolCallId,
+      toolCallName,
+      ...(this.parentTextId ? { parentMessageId: this.parentTextId } : {}),
+    });
     return events;
   }
 
@@ -255,6 +268,7 @@ export class AgUiRunTranslator {
     const content = streamed ? "" : messageText(message);
     if (!content) return events;
     const messageId = this.nextMessageId("text");
+    this.parentTextId = messageId;
     events.push(
       { type: EventType.TEXT_MESSAGE_START, messageId, role: "assistant" },
       { type: EventType.TEXT_MESSAGE_CONTENT, messageId, delta: content },
