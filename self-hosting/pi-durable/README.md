@@ -167,6 +167,11 @@ invariants on what the code did.
 - **The `@workflow/*` packages are pinned through `overrides`** in
   `pnpm-workspace.yaml` to the versions `durable-harness` 0.0.2 was built
   against. Newer ones refuse the way it starts a session.
+- **`durable-harness` 0.0.2 is patched** (`patches/`, applied by pnpm). It
+  named a session's journal Hook `hook_<run ulid>`, the id the hosted Workflow
+  service now reserves for a run's start Hook, so creating a session on Vercel
+  failed with `start-hook-id-reserved`. The patch gives that Hook its own id;
+  replay finds it by token. Drop the patch with the adapter above.
 
 ## Checked, and not
 
