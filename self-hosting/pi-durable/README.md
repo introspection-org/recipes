@@ -68,30 +68,26 @@ continues the same conversation.
 
 ## Watch a session remember
 
-`pnpm recall` asks `what is 2+2`, then sends `what is last answer -1` from a
-new client that holds no history, so only the session's stored conversation
-can answer 3. The scripted model reads `last answer` from the conversation,
-as a real model would.
+Pick a number, N. `pnpm recall:restart` asks a session `what is N * 2`, stops
+the host with SIGINT as Ctrl+C does, starts it again, and asks `what is last
+answer - 1` from a new client. The answer, 2N - 1, can only come from the
+session's stored conversation:
 
 ```bash
-pnpm recall http://localhost:3000/api/ag-ui
+pnpm recall:restart --node           # or --vercel, --cloudflare
+pnpm recall:restart --node --manual  # you run the host and press Ctrl+C
 ```
 
-It prints the session id. Restart the host, or redeploy, and ask again on that
-session; the new process answers from storage alone:
+It asks for N in a terminal, reads it from `NUMBER`, or picks one. It fails
+unless a different process answers the follow-up, and it checks each request
+body: the follow-up carries the one new user message and no history. Last, it
+asks the same follow-up on a session never asked, which must find no last
+answer. The scripted model reads `last answer` from the conversation, as a
+real model would, so `ANTHROPIC_API_KEY` is ignored here.
 
-```bash
-pnpm recall http://localhost:3000/api/ag-ui wrun_...
-```
-
-Or let a script do both and the restart in between. It runs the host, sends
-it SIGINT as Ctrl+C does, starts it again, and fails unless a new process
-answers 3:
-
-```bash
-pnpm recall:restart --vercel        # or --node, --cloudflare
-pnpm recall:restart --node --manual # you run the host and press Ctrl+C
-```
+`pnpm recall <url>` asks both questions against a host already running;
+`--first` asks only the first and prints the session id, and `pnpm recall
+<url> <session id>` asks the follow-up, after a restart or a redeploy.
 
 The host closes a session's harness when each response ends, so even without
 a restart the second request reopens the session from storage. On Vercel a

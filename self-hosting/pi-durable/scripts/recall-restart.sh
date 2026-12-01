@@ -1,7 +1,8 @@
 #!/bin/sh
-# Ask a session `what is 2+2`, stop the host with Ctrl+C, start it again, and
-# ask `what is last answer -1` from a new client that sends no history. Only
-# the session's storage can answer 3, so this shows it survives the restart.
+# Ask a session `what is N * 2`, stop the host with Ctrl+C, start it again, and
+# ask `what is last answer - 1` from a new client that sends no history. Only
+# the session's storage can answer 2N - 1, so this shows it survives the
+# restart. A session never asked must then find no last answer.
 #
 #   ./scripts/recall-restart.sh --node | --cloudflare | --vercel [--manual]
 #
@@ -9,12 +10,13 @@
 # sends. With --manual you run the host yourself (./scripts/run.sh --<host> in
 # another terminal) and press Ctrl+C there when told to. Either way the test
 # fails unless a different process is listening on the port for the second
-# turn. The scripted model answers: ANTHROPIC_API_KEY is ignored. PORT moves
-# the Node and Vercel hosts off their default ports (8787, 3000).
+# turn. The scripted model answers: ANTHROPIC_API_KEY is ignored. N is asked
+# for in a terminal, read from NUMBER, or else random. PORT moves the Node and
+# Vercel hosts off their default ports (8787, 3000).
 set -eu
 
 usage() {
-  sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -96,6 +98,20 @@ if [ -n "$(listener)" ] && [ "$manual" = false ]; then
   exit 1
 fi
 
+number=${NUMBER:-}
+if [ -z "$number" ] && [ -t 0 ]; then
+  printf 'Pick a whole number to double: '
+  read -r number
+fi
+[ -n "$number" ] || number=$(awk 'BEGIN { srand(); print int(2 + rand() * 98) }')
+case "$number" in
+  '' | *[!0-9-]* | ?*-*)
+    echo "FAIL  $number is not a whole number" >&2
+    exit 2
+    ;;
+esac
+echo "N = $number: expect $((number * 2)), then $((number * 2 - 1))"
+
 pnpm install --silent
 
 echo "== 1. start the $host host"
@@ -111,7 +127,7 @@ echo "   listening on :$port as pid $before"
 
 echo "== 2. ask the first question"
 status=0
-first=$(node scripts/recall.mjs "$url" --first 2>&1) || status=$?
+first=$(node scripts/recall.mjs "$url" --number "$number" --first 2>&1) || status=$?
 echo "$first" | sed 's/^/   /'
 [ "$status" -eq 0 ] || exit "$status"
 session=$(echo "$first" | sed -n 's/^session //p')
@@ -145,7 +161,13 @@ fi
 
 echo "== 5. ask the follow-up from a new client, on session $session"
 status=0
-second=$(node scripts/recall.mjs "$url" "$session" 2>&1) || status=$?
+second=$(node scripts/recall.mjs "$url" --number "$number" "$session" 2>&1) || status=$?
 echo "$second" | sed 's/^/   /'
 [ "$status" -eq 0 ] || exit "$status"
-echo "ok    session $session answered from storage after a restart"
+
+echo "== 6. control: the same follow-up on a session never asked"
+status=0
+control=$(node scripts/recall.mjs "$url" --fresh 2>&1) || status=$?
+echo "$control" | sed 's/^/   /'
+[ "$status" -eq 0 ] || exit "$status"
+echo "ok    session $session answered $((number * 2 - 1)) from storage after a restart"
