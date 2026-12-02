@@ -50,8 +50,7 @@ One command installs the example and starts a host. Pick one:
 ./scripts/run.sh --vercel
 ```
 
-The script builds the AG-UI adapter from this checkout when it has not been
-built, runs `pnpm install`, and starts the host. It takes its settings from
+The script runs `pnpm install` and starts the host. It takes its settings from
 the environment, never from arguments: `ANTHROPIC_API_KEY` for a real model,
 `TOOL_DELAY_MS` and `MCP_URL` as described below. For Cloudflare it writes
 them to `.dev.vars`, which is where `wrangler dev` reads a Worker's variables.
@@ -66,6 +65,34 @@ pnpm try http://localhost:8787/ thread-1 "hello"
 The reply ends with `The hello MCP server answered: Echo: hello`. Send another
 turn with the same thread id, before or after restarting the host, and it
 continues the same conversation.
+
+## Watch a session remember
+
+Pick a number, N. `pnpm recall:restart` asks a session `what is N * 2`, stops
+the host with SIGINT as Ctrl+C does, starts it again, and asks `what is last
+answer - 1` from a new client. The answer, 2N - 1, can only come from the
+session's stored conversation:
+
+```bash
+pnpm recall:restart --node           # or --vercel, --cloudflare
+pnpm recall:restart --node --manual  # you run the host and press Ctrl+C
+```
+
+It asks for N in a terminal, reads it from `NUMBER`, or picks one. It fails
+unless a different process answers the follow-up, and it checks each request
+body: the follow-up carries the one new user message and no history. Last, it
+asks the same follow-up on a session never asked, which must find no last
+answer. The scripted model reads `last answer` from the conversation, as a
+real model would, so `ANTHROPIC_API_KEY` is ignored here.
+
+`pnpm recall <url>` asks both questions against a host already running;
+`--first` asks only the first and prints the session id, and `pnpm recall
+<url> <session id>` asks the follow-up, after a restart or a redeploy.
+
+The host closes a session's harness when each response ends, so even without
+a restart the second request reopens the session from storage. On Vercel a
+session id (`wrun_...`) reaches the session from any instance; a thread name
+such as `thread-1` is mapped to one only in the instance's memory.
 
 ## Watch a run survive a restart
 
@@ -111,10 +138,15 @@ cut off by a restart then ends as an error the model sees.
 `workers.dev` subdomain refuses TLS connections for a few minutes, until its
 certificate is issued.
 
-**Vercel.** Deploy the directory as a Next.js project and set
-`ANTHROPIC_API_KEY` in its environment. The agent reaches the MCP route at
-`https://$VERCEL_URL/api/mcp`; set `MCP_URL` if deployment protection or a
-custom domain means that address does not answer.
+**Vercel.** From this folder, `vercel deploy` (or `vercel build` then
+`vercel deploy --prebuilt`, as `.github/workflows/deploy-pi-durable.yml`
+does) deploys it; the project needs no Git connection and no Root Directory.
+Set `ANTHROPIC_API_KEY` in its environment for a real model. The committed
+`pnpm-lock.yaml` is what makes Vercel install with pnpm, which the pinned
+`@workflow/*` versions and the `durable-harness` patch depend on. The agent
+reaches the MCP route at `https://$VERCEL_URL/api/mcp`, a deployment's own
+address, which Vercel Authentication protects; set `MCP_URL` to a public
+domain's `/api/mcp` for each environment that has one.
 
 ## Things to know
 
@@ -166,12 +198,11 @@ invariants on what the code did.
 - **The `@workflow/*` packages are pinned through `overrides`** in
   `pnpm-workspace.yaml` to the versions `durable-harness` 0.0.2 was built
   against. Newer ones refuse the way it starts a session.
-- **The adapter comes from this checkout.** The same file overrides
-  `@introspection-ai/recipes` with a copy of the repository's own build, so
-  a change to the adapter needs `pnpm build:ts` at the repository root and
-  the script run again. Remove that override to install the published
-  package, which a copy of this folder outside the repository, or a Vercel
-  deployment of it, needs.
+- **`durable-harness` 0.0.2 is patched** (`patches/`, applied by pnpm). It
+  named a session's journal Hook `hook_<run ulid>`, the id the hosted Workflow
+  service now reserves for a run's start Hook, so creating a session on Vercel
+  failed with `start-hook-id-reserved`. The patch gives that Hook its own id;
+  replay finds it by token. Drop the patch with the adapter above.
 
 ## Checked, and not
 
@@ -184,8 +215,14 @@ Checked locally on all three hosts, with the scripted model and a stock
   run id. On Cloudflare the alarm resumed it with no request.
 - `next build` succeeds, and the package typechecks.
 
-A deployment to Cloudflare has answered a turn from the same client.
+`pnpm recall:restart` passes on the Node and Vercel hosts: the follow-up is
+answered by a new process, carries no history, and fails once the session's
+store is deleted.
 
-Not checked: a real model, a deployment to Vercel, a run resumed on a deployed
-host, and on
-Vercel a run resumed by the World's queue with no request.
+A deployment to Cloudflare has answered a turn from the same client. A
+deployment to Vercel has answered a turn, including the tool's MCP call over
+the public domain, and recalled a session's last answer on a production
+deployment made after the session's first turn.
+
+Not checked: a real model, a run resumed on a deployed host, and on Vercel a
+run resumed by the World's queue with no request.

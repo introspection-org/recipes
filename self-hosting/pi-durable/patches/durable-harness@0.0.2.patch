@@ -1,0 +1,16 @@
+diff --git a/dist/pi-durable.js b/dist/pi-durable.js
+index 9b9730cf34fb7c65a9153375b138a0b8d148034f..ba33a9fc43b94117049545f384842616063c9b3f 100644
+--- a/dist/pi-durable.js
++++ b/dist/pi-durable.js
+@@ -260,7 +260,10 @@ var ulid = monotonicFactory();
+ var WAKE_QUEUE = PI_WAKE_QUEUE;
+ var journalToken = (runId) => `pi:${runId}:journal`;
+ var RUN_ULID = /^wrun_([0-7][0-9A-HJKMNP-TV-Z]{25})$/;
+-var journalHookId = (runId) => `hook_${RUN_ULID.exec(runId)?.[1] ?? ulid()}`;
++// A World on Workflow spec 5.4+ reserves `hook_<run ulid>` for the run's start
++// Hook and refuses a `hook_created` with that id. Replay finds the journal Hook
++// by its token, so its id only has to be unique.
++var journalHookId = (_runId) => `hook_${ulid()}`;
+ var StorageFenced = class extends Error {
+   constructor(sessionId) {
+     super(`pi-world: session ${sessionId} was committed to by another process; this storage no longer owns it, reopen it`);

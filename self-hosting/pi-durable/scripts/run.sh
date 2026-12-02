@@ -22,10 +22,6 @@ esac
 
 cd "$(dirname "$0")/.."
 
-if [ ! -f ../../dist/ag-ui/index.js ]; then
-  echo "Building the AG-UI adapter from this checkout..." >&2
-  (cd ../.. && pnpm install && pnpm build:ts)
-fi
 pnpm install
 
 if [ "$host" = cloudflare ]; then

@@ -1,0 +1,14 @@
+# What `vercel deploy` from this folder leaves out: what .gitignore keeps out
+# of the repository, local run data and local secrets among it.
+node_modules
+.next
+.data
+.workflow-data
+.wrangler
+.vercel
+.dev.vars
+.env*
+next-env.d.ts
+tsconfig.tsbuildinfo
+AGENTS.md
+package-lock.json
