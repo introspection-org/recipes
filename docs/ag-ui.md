@@ -223,6 +223,10 @@ when its last model call failed, unless the caller aborted it.
   an AG-UI interrupt. Without a pause/resume host, the built-in
   `ask_user_question` tool tells the model to ask in its reply
   ([Interactions](interactions.md)).
+- **Subagents on the durable source.** The durable source keeps the agent's
+  own conversation, not the runs its `agent` tool starts; those end as
+  `interrupted` when the process does
+  ([Agent composition](agent-composition.md)).
 - **Reattaching to a run.** The protocol's single request is the only handle on
   a run, so a client that loses the stream cannot ask for the rest.
 - **Files and steering.** `RunAgentInput` has no field for either. A host that

@@ -165,6 +165,17 @@ domain's `/api/mcp` for each environment that has one.
   `session`: a client that sends that id as its `threadId` reaches the session
   from any instance. A deployment with clients that keep their own thread ids
   needs that map in a store every instance reads.
+- **Interrupts are not supported.** A run that carries AG-UI `resume` entries
+  or tool results is refused with `unsupported_input`, so a tool cannot pause
+  the run for the user's answer. Without a pause/resume host the built-in
+  `ask_user_question` tool tells the model to ask in its reply instead
+  ([Interactions](../../docs/interactions.md)).
+- **Subagents are not durable.** The session holds the agent's own
+  conversation, not the runs its `agent` tool starts: those live in the host
+  process, with a status snapshot under `.pi/agents/`. A run in progress when
+  the process ends, on a crash, a restart or a redeploy, is shown as
+  `interrupted` and is not resumed, and on Vercel the snapshot goes with the
+  instance. This example's agent starts no subagents.
 
 ## The model behind it
 
