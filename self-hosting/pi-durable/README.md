@@ -215,8 +215,14 @@ Checked locally on all three hosts, with the scripted model and a stock
   run id. On Cloudflare the alarm resumed it with no request.
 - `next build` succeeds, and the package typechecks.
 
-A deployment to Cloudflare has answered a turn from the same client.
+`pnpm recall:restart` passes on the Node and Vercel hosts: the follow-up is
+answered by a new process, carries no history, and fails once the session's
+store is deleted.
 
-Not checked: a real model, a deployment to Vercel, a run resumed on a deployed
-host, and on
-Vercel a run resumed by the World's queue with no request.
+A deployment to Cloudflare has answered a turn from the same client. A
+deployment to Vercel has answered a turn, including the tool's MCP call over
+the public domain, and recalled a session's last answer on a production
+deployment made after the session's first turn.
+
+Not checked: a real model, a run resumed on a deployed host, and on Vercel a
+run resumed by the World's queue with no request.

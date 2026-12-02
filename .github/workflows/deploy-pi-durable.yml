@@ -33,7 +33,6 @@ jobs:
     env:
       VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ vars.VERCEL_PI_DURABLE_PROJECT_ID }}
-      VERCEL_TOKEN: ${{ secrets.VERCEL_API_TOKEN }}
       PREVIEW_DOMAIN: pi-durable.staging.introspection.dev
       VERCEL_SCOPE: introspection-team
     defaults:
@@ -67,13 +66,19 @@ jobs:
       - name: Install Vercel CLI
         run: pnpm install --global vercel@66.6.0
 
+      # The token is set only on the steps that call Vercel, never while an
+      # install runs third-party scripts (`vercel build` installs again).
       - name: Pull Vercel environment
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_API_TOKEN }}
         run: vercel pull --yes --environment=${{ inputs.production && 'production' || 'preview' }}
 
       - name: Build project artifacts
         run: vercel build ${{ inputs.production && '--prod' || '' }}
 
       - name: Deploy to Vercel
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_API_TOKEN }}
         run: |
           if [ "${{ inputs.production }}" = "true" ]; then
             vercel deploy --prebuilt --prod
