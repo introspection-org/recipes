@@ -43,10 +43,12 @@ export {
   introspectionOpenDone,
   introspectionOpenFailed,
   introspectionOpenTargetOf,
+  NEW_BINDING_KINDS,
   parseIntrospectionOpenTarget,
   providerName,
   type IntrospectionOpenTarget,
   type IntrospectionOpenTargetKind,
+  type NewBindingKind,
 } from "./open.js";
 
 export const REVIEW_ARTIFACTS_TOOL_NAME = "review_artifacts";

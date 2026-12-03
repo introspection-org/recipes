@@ -1,7 +1,8 @@
 /**
  * `introspection_open`: the agent asks the person to open a platform page
- * (connect an integration, a connector, their own account, a binding, or look
- * at a runtime, task, training or issue) and, with `wait`, continues with what they did.
+ * (connect an integration, a connector, their own account, a binding, add a
+ * new binding, or look at a runtime, task, training or issue) and, with
+ * `wait`, continues with what they did.
  *
  * It is a Recipes interaction (docs/interactions.md), so it works on every
  * host. A pause/resume host renders its own card from `details.interrupt`
@@ -21,7 +22,7 @@ import type {
   ExtensionUIContext,
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import type { TSchema } from "typebox";
 
 import type { AskUserOutcome } from "./interaction-text.js";
 import { askUser, ASK_USER_REASON_INPUT_REQUIRED } from "./interactions.js";
@@ -36,6 +37,8 @@ import {
   type IntrospectionOpenTarget,
 } from "./open.js";
 import type { RecipeExtensionRegistrationRegistry } from "./extensions.js";
+import type { IntrospectionOpenArguments } from "./introspection-open/arguments.js";
+import { INTROSPECTION_OPEN_ARGUMENTS } from "./introspection-open/arguments.generated.js";
 
 const BUILTIN_OWNER = "<builtin:introspection_open>";
 
@@ -65,155 +68,11 @@ export interface IntrospectionOpenToolOptions {
   runCli?: CliRunner;
 }
 
-const target = Type.Union([
-  Type.Object(
-    {
-      kind: Type.Literal("integration"),
-      provider: Type.String({ description: "`github` or `slack`." }),
-    },
-    {
-      additionalProperties: false,
-      description: "Install a project-level integration (project admin).",
-    },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("connector"),
-      provider: Type.String({
-        description: "The catalog template, e.g. `google_workspace`.",
-      }),
-    },
-    {
-      additionalProperties: false,
-      description:
-        "An admin adds the project's connector: its OAuth client (project admin).",
-    },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("connection"),
-      provider: Type.String({
-        description:
-          "The connector's slug or provider, e.g. `google_workspace`.",
-      }),
-    },
-    {
-      additionalProperties: false,
-      description: "The person connects their own account.",
-    },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("sso"),
-      provider: Type.String({ description: "`google` or `entra`." }),
-    },
-    {
-      additionalProperties: false,
-      description:
-        "An organization admin sets up sign-in to Introspection with this provider.",
-    },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("binding"),
-      runtime: Type.String({ description: "The Runtime's slug." }),
-      name: Type.String({
-        description: "The MCP server id the Recipe declares.",
-      }),
-      environment: Type.Optional(
-        Type.String({
-          description: "`development`, `staging` or `production`.",
-        }),
-      ),
-    },
-    {
-      additionalProperties: false,
-      description: "Connect one of a Runtime's MCP servers.",
-    },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("runtime"),
-      runtime: Type.String({ description: "The Runtime's slug." }),
-    },
-    { additionalProperties: false, description: "Show a Runtime's page." },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("task"),
-      task: Type.String({ description: "The task's id." }),
-    },
-    { additionalProperties: false, description: "Show a task's chat." },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("training"),
-      training: Type.String({
-        description:
-          "The training's id, as `introspection training start` returned it.",
-      }),
-    },
-    {
-      additionalProperties: false,
-      description:
-        "Show a training's run page, where its loss draws as it trains.",
-    },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("issue"),
-      issue: Type.String({
-        description:
-          "The issue's handle as the issues tool returned it, e.g. `introspection:I-7`, or its id.",
-      }),
-    },
-    {
-      additionalProperties: false,
-      description:
-        "Show an Introspection issue. A Linear or Jira issue has its own link; share that instead.",
-    },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("repository"),
-      provider: Type.Literal("github"),
-      name: Type.String({ description: "The new repository's name." }),
-      template: Type.Optional(
-        Type.String({
-          description: "`owner/repo` of a template repository to start from.",
-        }),
-      ),
-    },
-    {
-      additionalProperties: false,
-      description:
-        "The person creates a new repository on GitHub, which is then registered with the project.",
-    },
-  ),
-]);
-
-const parameters = Type.Object(
-  {
-    target,
-    reason: Type.String({
-      description:
-        'One line the person reads on the card, e.g. "So I can open pull requests on your repository".',
-    }),
-    wait: Type.Optional(
-      Type.Boolean({
-        description:
-          "Pause until the person is done and continue with what they did. Default false: open it and carry on. A runtime, task, training or issue page has nothing to finish, so it answers `returned` once it opens.",
-      }),
-    ),
-  },
-  { additionalProperties: false },
-);
-
 const description = [
-  "Ask the person to open an Introspection page: install an integration (GitHub, Slack), create a GitHub repository, add a connector, connect their own account, set up sign-in, connect a Runtime's MCP server, or look at a Runtime, task, training or Introspection issue.",
+  "Ask the person to open an Introspection page: install an integration (GitHub, Slack), create a GitHub repository, add a connector, connect their own account, set up sign-in, connect a Runtime's MCP server, add a new binding (a variable, a credential, an LLM provider's key, an API endpoint, an MCP server), or look at a Runtime, task, training or Introspection issue.",
   "Name the target; never write a link yourself. With wait: true the conversation pauses until they finish, and the result is `Answer: connected`, `Answer: returned`, `Answer: failed: <reason>`, or a decline.",
   "A runtime, task, training or issue page has nothing to finish: with wait: true it answers `Answer: returned` as soon as the page opens, without waiting for the person to come back.",
-  "The answer is what the person did, not proof: after `connected`, read the real state with the CLI (`introspection integrations list`, `introspection connectors connections list`, `introspection bindings mcp list`) before saying it is connected.",
+  "The answer is what the person did, not proof: after `connected`, read the real state with the CLI (`introspection integrations list`, `introspection connectors connections list`, `introspection bindings mcp list`, and `introspection bindings endpoints list`, `variables list` or `credentials list` for a new binding) before saying it is connected.",
   "Call it on its own in a turn, not beside a question, so the person does one thing at a time.",
 ].join("\n");
 
@@ -248,6 +107,16 @@ export function introspectionOpenCliArgs(
         "--name",
         target.name,
         ...(target.template ? ["--template", target.template] : []),
+        ...waitFlag,
+      ];
+    case "new_binding":
+      return [
+        "open",
+        "--binding",
+        target.binding,
+        ...(target.provider ? ["--provider", target.provider] : []),
+        ...(target.name ? ["--name", target.name] : []),
+        ...(target.url ? ["--endpoint-url", target.url] : []),
         ...waitFlag,
       ];
     case "connector":
@@ -374,7 +243,7 @@ export function createIntrospectionOpenTool(
   options: IntrospectionOpenToolOptions = {},
 ): ToolDefinition {
   const env = () => options.env ?? process.env;
-  const tool: ToolDefinition<typeof parameters> = {
+  const tool: ToolDefinition = {
     name: INTROSPECTION_OPEN_TOOL_NAME,
     label: "Open in Introspection",
     description,
@@ -384,11 +253,12 @@ export function createIntrospectionOpenTool(
       "When the person must connect an integration, a connector or their own account, or look at a Runtime, task, training or Introspection issue, use introspection_open with wait: true instead of writing a link.",
       "introspection_open with wait: true answers `returned` for a Runtime, task, training or issue page as soon as it opens; the person may still be looking at it.",
     ],
-    parameters,
+    parameters: INTROSPECTION_OPEN_ARGUMENTS as unknown as TSchema,
     // Interactions must not race other tools: a host pause would strand
     // half-finished parallel calls.
     executionMode: "sequential",
-    async execute(toolCallId, params, signal, _onUpdate, ctx) {
+    async execute(toolCallId, rawParams, signal, _onUpdate, ctx) {
+      const params = rawParams as IntrospectionOpenArguments;
       const parsed = parseIntrospectionOpenTarget(params.target);
       if (!parsed && params.target.kind === "issue") {
         const issue = params.target.issue.trim();
