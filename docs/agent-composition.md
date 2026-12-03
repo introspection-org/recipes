@@ -225,6 +225,8 @@ Skill and subagent selection controls prompt exposure and active capability,
 not filesystem isolation. All agents run in the same Recipe package. Use
 sandboxing and external authorization for security boundaries.
 
+Subagent runs are not durable. A run lives in the host process, with a status snapshot at `<workspace>/.pi/agents/<runId>/status.json`; a later process in the same workspace reads a finished run's result from it, and shows a run that was still running as `interrupted`, readable but not controllable, never resumed. That holds on a durable host too: a `pi-durable` session keeps the agent's own conversation across restarts, not the runs its `agent` tool started.
+
 A session runs at most 4 subagent runs at once; later starts are recorded and wait, shown as `queued`, until a run ends. The Pi extension takes another limit as `subagentConcurrency`, and an embedded host as `inProcessRunController.concurrency`. A queued run can be waited on, read or closed; closing it takes it out of the queue, and a message to it answers that it has not started yet.
 
 The `agent` tool's `batch` action runs one subagent per row of a list; see
