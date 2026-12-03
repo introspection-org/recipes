@@ -24,6 +24,8 @@ export type IntrospectionOpenTarget =
   | { kind: "runtime"; runtime: string }
   /** A task's chat. */
   | { kind: "task"; task: string }
+  /** A training's run page, where its loss draws as it trains. */
+  | { kind: "training"; training: string }
   /** An Introspection issue: its handle as the issues tool returned it (`introspection:I-7`) or its id. */
   | { kind: "issue"; issue: string }
   /** A new repository the person creates on GitHub, registered once the App reaches it. */
@@ -40,6 +42,7 @@ export const INTROSPECTION_OPEN_TARGET_KINDS: readonly IntrospectionOpenTargetKi
     "binding",
     "runtime",
     "task",
+    "training",
     "issue",
     "repository",
   ];
@@ -48,7 +51,7 @@ export const INTROSPECTION_OPEN_TARGET_KINDS: readonly IntrospectionOpenTargetKi
 export const INTROSPECTION_OPEN_ANSWER = {
   /** The person finished the connection. */
   connected: "connected",
-  /** The person came back from a page with nothing to connect (`runtime`, `task`, `issue`). */
+  /** The person came back from a page with nothing to connect (`runtime`, `task`, `training`, `issue`). */
   returned: "returned",
 } as const;
 
@@ -59,7 +62,7 @@ export function introspectionOpenFailed(error: string): string {
 }
 
 /**
- * Whether opening the target is the whole action: a `runtime`, `task` or `issue` page,
+ * Whether opening the target is the whole action: a `runtime`, `task`, `training` or `issue` page,
  * where the person has nothing to finish. Hosts answer `returned` as soon as it
  * opens instead of waiting for the person to come back.
  */
@@ -69,6 +72,7 @@ export function introspectionOpenIsPage(
   return (
     target.kind === "runtime" ||
     target.kind === "task" ||
+    target.kind === "training" ||
     target.kind === "issue"
   );
 }
@@ -147,6 +151,10 @@ export function parseIntrospectionOpenTarget(
       const task = text(raw.task);
       return task ? { kind: "task", task } : null;
     }
+    case "training": {
+      const training = text(raw.training);
+      return training ? { kind: "training", training } : null;
+    }
     case "issue": {
       const issue = text(raw.issue);
       return issue && isIntrospectionIssue(issue)
@@ -224,6 +232,8 @@ export function introspectionOpenAction(
       return "Open the runtime";
     case "task":
       return "Open the task";
+    case "training":
+      return "Open the training";
     case "issue":
       return "Open the issue";
     case "repository":

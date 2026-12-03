@@ -138,6 +138,9 @@ describe("introspection_open targets", () => {
       introspectionOpenCliArgs({ kind: "task", task: "t1" }, false),
     ).toEqual(["open", "--task", "t1"]);
     expect(
+      introspectionOpenCliArgs({ kind: "training", training: "tr1" }, false),
+    ).toEqual(["open", "--training", "tr1"]);
+    expect(
       introspectionOpenCliArgs({ kind: "sso", provider: "google" }, true),
     ).toBeNull();
   });
@@ -320,6 +323,7 @@ describe("introspection_open in Pi's terminal", () => {
         ["open", "--runtime", "support"],
       ],
       [{ kind: "task", task: "t1" }, ["open", "--task", "t1"]],
+      [{ kind: "training", training: "tr1" }, ["open", "--training", "tr1"]],
       [
         { kind: "issue", issue: "introspection:I-7" },
         ["open", "--issue", "introspection:I-7"],
