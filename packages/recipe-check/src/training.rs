@@ -13,20 +13,29 @@ use crate::{
 };
 
 const TRAINING_DIR: &str = "training";
-const PROVIDERS: &[&str] = &["fireworks", "tinker"];
-const METHODS: &[&str] = &["sft", "dpo", "rl"];
+const PROVIDERS: &[&str] = &["fireworks", "tinker", "baseten"];
+const METHODS: &[&str] = &["sft", "dpo"];
+/// Methods a spec may name that no trainer runs yet.
+const RESERVED_METHODS: &[&str] = &["rl", "distill"];
+/// A method's own settings block under `train`, allowed only under that method.
+const METHOD_BLOCKS: &[&str] = &["dpo", "rl", "distill"];
+const DPO_LOSSES: &[&str] = &["sigmoid"];
+const RESERVED_DPO_LOSSES: &[&str] = &["ipo", "simpo", "orpo"];
 const POSITIVE_INTEGER_FIELDS: &[&str] = &[
     "lora_rank",
     "epochs",
     "batch_size",
     "max_seq_len",
     "max_steps",
+    "eval_every",
 ];
 
 const YAML_MALFORMED: &str = "training.yaml_malformed";
 const TRAIN_INVALID: &str = "training.train_invalid";
 const PROVIDER_UNKNOWN: &str = "training.provider_unknown";
 const METHOD_UNKNOWN: &str = "training.method_unknown";
+const METHOD_RESERVED: &str = "training.method_reserved";
+const METHOD_MISMATCH: &str = "training.method_mismatch";
 const AGENT_UNKNOWN: &str = "training.agent_unknown";
 const PATH_MISSING: &str = "training.path_missing";
 const PATH_IGNORED: &str = "training.path_ignored";
@@ -129,21 +138,53 @@ fn validate_train(train: &Map<String, Value>, path: &str, ctx: &mut CheckContext
             PROVIDER_UNKNOWN,
             path,
             format!("Training provider {} is not supported", display(provider)),
-            Some("set `train.provider` to `fireworks` or `tinker`"),
+            Some("set `train.provider` to `fireworks`, `tinker` or `baseten`"),
         ),
     }
-    match train.get("method") {
-        None => {}
-        Some(Value::String(method)) if METHODS.contains(&method.as_str()) => {}
-        Some(method) => ctx.warning(
-            METHOD_UNKNOWN,
-            path,
-            format!(
-                "Training method {} is not one of sft, dpo or rl",
-                display(method)
-            ),
-            Some("set `train.method` to `sft`, `dpo` or `rl`"),
-        ),
+    let method = match train.get("method") {
+        None => Some("sft"),
+        Some(Value::String(method)) if METHODS.contains(&method.as_str()) => Some(method.as_str()),
+        Some(Value::String(method)) if RESERVED_METHODS.contains(&method.as_str()) => {
+            ctx.error(
+                METHOD_RESERVED,
+                path,
+                format!("Training method '{method}' is reserved and does not run yet"),
+                Some("set `train.method` to `sft` or `dpo`"),
+            );
+            None
+        }
+        Some(method) => {
+            ctx.warning(
+                METHOD_UNKNOWN,
+                path,
+                format!(
+                    "Training method {} is not one of sft or dpo",
+                    display(method)
+                ),
+                Some("set `train.method` to `sft` or `dpo`"),
+            );
+            None
+        }
+    };
+    for block in METHOD_BLOCKS {
+        if train.contains_key(*block) && method.is_some_and(|method| method != *block) {
+            ctx.error(
+                METHOD_MISMATCH,
+                path,
+                format!(
+                    "Training spec `train.{block}` applies only to `method: {block}`, and this run is `{}`",
+                    method.unwrap_or_default()
+                ),
+                Some("remove the block, or set `train.method` to match it"),
+            );
+        }
+    }
+    if method == Some("dpo") {
+        match train.get("dpo") {
+            None => {}
+            Some(Value::Object(dpo)) => validate_dpo(dpo, path, ctx),
+            Some(_) => invalid(ctx, path, "train.dpo", "a mapping"),
+        }
     }
     match train.get("base_model") {
         None => {}
@@ -184,6 +225,36 @@ fn validate_train(train: &Map<String, Value>, path: &str, ctx: &mut CheckContext
         Value::is_u64,
         "an integer of at least 0",
     );
+}
+
+fn validate_dpo(dpo: &Map<String, Value>, path: &str, ctx: &mut CheckContext) {
+    check_number(
+        dpo.get("beta"),
+        "train.dpo.beta",
+        path,
+        ctx,
+        |value| value.as_f64().is_some_and(|n| n.is_finite() && n > 0.0),
+        "a positive number",
+    );
+    match dpo.get("loss") {
+        None => {}
+        Some(Value::String(loss)) if DPO_LOSSES.contains(&loss.as_str()) => {}
+        Some(Value::String(loss)) if RESERVED_DPO_LOSSES.contains(&loss.as_str()) => ctx.error(
+            FIELD_INVALID,
+            path,
+            format!("Training spec `train.dpo.loss` '{loss}' is reserved and does not run yet"),
+            Some("set `train.dpo.loss` to `sigmoid`, or leave it out"),
+        ),
+        Some(_) => invalid(ctx, path, "train.dpo.loss", "`sigmoid`"),
+    }
+    if dpo.contains_key("label_smoothing") {
+        ctx.error(
+            FIELD_INVALID,
+            path,
+            "Training spec `train.dpo.label_smoothing` is reserved and does not run yet",
+            Some("remove `train.dpo.label_smoothing`"),
+        );
+    }
 }
 
 fn validate_agent(
@@ -497,6 +568,95 @@ evaluate:
     }
 
     #[test]
+    fn a_reserved_method_is_an_error() {
+        for method in ["rl", "distill"] {
+            let diagnostics = training_diagnostics(&spec(&format!("train:\n  method: {method}\n")));
+            assert_eq!(diagnostics.len(), 1, "{method}: {diagnostics:?}");
+            assert_eq!(diagnostics[0].code, "training.method_reserved");
+            assert_eq!(diagnostics[0].severity, Severity::Error);
+        }
+    }
+
+    #[test]
+    fn baseten_is_a_provider() {
+        assert!(codes(&spec(
+            "train:\n  provider: baseten\n  base_model: org/model\n"
+        ))
+        .is_empty());
+    }
+
+    #[test]
+    fn a_dpo_spec_checks_clean() {
+        let dpo = fireworks_spec()
+            .replace(
+                "method: sft",
+                "method: dpo\n  dpo:\n    beta: 0.1\n    loss: sigmoid",
+            )
+            .replace("learning_rate: 1.0e-4", "learning_rate: 1.0e-5");
+        let mut files = example(&fireworks_spec());
+        files.push(("training/prompt-router-dpo.yaml".into(), Some(dpo)));
+        let report = check_recipe_files(&snapshot(&files));
+        assert!(report.valid, "{:?}", report.diagnostics);
+        assert!(training_diagnostics(&files).is_empty());
+        assert_eq!(report.resources.get("training"), Some(&2));
+    }
+
+    #[test]
+    fn each_spec_is_checked_on_its_own() {
+        let files = vec![
+            (
+                "training/router-sft.yaml".to_owned(),
+                Some("train:\n  provider: tinker\n".to_owned()),
+            ),
+            (
+                "training/router-dpo.yaml".to_owned(),
+                Some("train:\n  method: dpo\n  dpo:\n    beta: 0\n".to_owned()),
+            ),
+        ];
+        let diagnostics = training_diagnostics(&files);
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(diagnostics[0].path, "training/router-dpo.yaml");
+        assert!(diagnostics[0].message.contains("`train.dpo.beta`"));
+    }
+
+    #[test]
+    fn a_method_block_needs_its_method() {
+        for yaml in [
+            "train:\n  dpo:\n    beta: 0.1\n",
+            "train:\n  method: sft\n  dpo:\n    beta: 0.1\n",
+            "train:\n  method: dpo\n  rl:\n    group_size: 8\n",
+        ] {
+            assert_eq!(codes(&spec(yaml)), ["training.method_mismatch"], "{yaml}");
+        }
+    }
+
+    #[test]
+    fn dpo_settings_are_checked() {
+        for (yaml, needle) in [
+            ("beta: -1", "`train.dpo.beta`"),
+            ("beta: '0.1'", "`train.dpo.beta`"),
+            ("loss: hinge", "`train.dpo.loss`"),
+            ("loss: ipo", "reserved"),
+            ("label_smoothing: 0.1", "reserved"),
+        ] {
+            let diagnostics = training_diagnostics(&spec(&format!(
+                "train:\n  method: dpo\n  dpo:\n    {yaml}\n"
+            )));
+            assert_eq!(diagnostics.len(), 1, "{yaml}: {diagnostics:?}");
+            assert_eq!(diagnostics[0].code, "training.field_invalid", "{yaml}");
+            assert!(
+                diagnostics[0].message.contains(needle),
+                "{yaml}: {}",
+                diagnostics[0].message
+            );
+        }
+        assert_eq!(
+            codes(&spec("train:\n  method: dpo\n  dpo: 0.1\n")),
+            ["training.field_invalid"]
+        );
+    }
+
+    #[test]
     fn train_must_be_a_mapping() {
         for train in ["train: sft\n", "train: [sft]\n", "train:\n"] {
             assert_eq!(codes(&spec(train)), ["training.train_invalid"], "{train}");
@@ -587,6 +747,7 @@ evaluate:
             ("train.batch_size", "train:\n  batch_size: -1\n"),
             ("train.max_seq_len", "train:\n  max_seq_len: '2048'\n"),
             ("train.max_steps", "train:\n  max_steps: 0\n"),
+            ("train.eval_every", "train:\n  eval_every: 0\n"),
             ("train.learning_rate", "train:\n  learning_rate: 0\n"),
             (
                 "train.validation_fraction",
