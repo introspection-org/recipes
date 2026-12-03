@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.69.0](https://github.com/introspection-org/recipes/compare/v0.68.0...v0.69.0) (2026-12-03)
+
+
+### Features
+
+* **open:** introspection_open shows a training's run page ([#643](https://github.com/introspection-org/recipes/issues/643)) ([864679f](https://github.com/introspection-org/recipes/commit/864679ff28f3a7d36fa00f9f0976771c7e4ac9eb))
+
+
+### Bug Fixes
+
+* **self-hosting:** make the durable example deployable to Vercel from the published package ([#640](https://github.com/introspection-org/recipes/issues/640)) ([150d11f](https://github.com/introspection-org/recipes/commit/150d11f306d8bcbf3003788775d5e9a32ada3cce))
+
 ## [0.68.0](https://github.com/introspection-org/recipes/compare/v0.67.0...v0.68.0) (2026-12-01)
 
 
