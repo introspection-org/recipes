@@ -1,7 +1,7 @@
 /**
  * `introspection_open`: the agent asks the person to open a platform page
  * (connect an integration, a connector, their own account, a binding, or look
- * at a runtime, task or issue) and, with `wait`, continues with what they did.
+ * at a runtime, task, training or issue) and, with `wait`, continues with what they did.
  *
  * It is a Recipes interaction (docs/interactions.md), so it works on every
  * host. A pause/resume host renders its own card from `details.interrupt`
@@ -9,7 +9,7 @@
  * resumes with `{ answer: "connected" | "returned" | "failed: …" }` or a
  * decline. In Pi's terminal it runs the Introspection CLI's own loopback
  * (`introspection open --wait`, `connectors authorize`), which returns when the
- * browser comes back. A `runtime`, `task` or `issue` page has nothing to finish, so on
+ * browser comes back. A `runtime`, `task`, `training` or `issue` page has nothing to finish, so on
  * every host opening it is the answer (`returned`) and nothing waits.
  */
 
@@ -147,6 +147,20 @@ const target = Type.Union([
   ),
   Type.Object(
     {
+      kind: Type.Literal("training"),
+      training: Type.String({
+        description:
+          "The training's id, as `introspection training start` returned it.",
+      }),
+    },
+    {
+      additionalProperties: false,
+      description:
+        "Show a training's run page, where its loss draws as it trains.",
+    },
+  ),
+  Type.Object(
+    {
       kind: Type.Literal("issue"),
       issue: Type.String({
         description:
@@ -188,7 +202,7 @@ const parameters = Type.Object(
     wait: Type.Optional(
       Type.Boolean({
         description:
-          "Pause until the person is done and continue with what they did. Default false: open it and carry on. A runtime, task or issue page has nothing to finish, so it answers `returned` once it opens.",
+          "Pause until the person is done and continue with what they did. Default false: open it and carry on. A runtime, task, training or issue page has nothing to finish, so it answers `returned` once it opens.",
       }),
     ),
   },
@@ -196,9 +210,9 @@ const parameters = Type.Object(
 );
 
 const description = [
-  "Ask the person to open an Introspection page: install an integration (GitHub, Slack), create a GitHub repository, add a connector, connect their own account, set up sign-in, connect a Runtime's MCP server, or look at a Runtime, task or Introspection issue.",
+  "Ask the person to open an Introspection page: install an integration (GitHub, Slack), create a GitHub repository, add a connector, connect their own account, set up sign-in, connect a Runtime's MCP server, or look at a Runtime, task, training or Introspection issue.",
   "Name the target; never write a link yourself. With wait: true the conversation pauses until they finish, and the result is `Answer: connected`, `Answer: returned`, `Answer: failed: <reason>`, or a decline.",
-  "A runtime, task or issue page has nothing to finish: with wait: true it answers `Answer: returned` as soon as the page opens, without waiting for the person to come back.",
+  "A runtime, task, training or issue page has nothing to finish: with wait: true it answers `Answer: returned` as soon as the page opens, without waiting for the person to come back.",
   "The answer is what the person did, not proof: after `connected`, read the real state with the CLI (`introspection integrations list`, `introspection connectors connections list`, `introspection bindings mcp list`) before saying it is connected.",
   "Call it on its own in a turn, not beside a question, so the person does one thing at a time.",
 ].join("\n");
@@ -223,6 +237,8 @@ export function introspectionOpenCliArgs(
       return ["open", "--runtime", target.runtime, ...waitFlag];
     case "task":
       return ["open", "--task", target.task, ...waitFlag];
+    case "training":
+      return ["open", "--training", target.training, ...waitFlag];
     case "issue":
       return ["open", "--issue", target.issue, ...waitFlag];
     case "repository":
@@ -299,7 +315,7 @@ async function runLoopback(
   signal: AbortSignal | undefined,
   runCli: CliRunner,
 ): Promise<AskUserOutcome> {
-  // A runtime, task or issue page has nothing to finish: like the hosted card, opening
+  // A runtime, task, training or issue page has nothing to finish: like the hosted card, opening
   // it is the answer, so the CLI only opens it and the agent carries on.
   const page = introspectionOpenIsPage(target);
   const args = introspectionOpenCliArgs(target, !page);
@@ -365,8 +381,8 @@ export function createIntrospectionOpenTool(
     promptSnippet:
       "Ask the person to connect something or open a page, and wait for them",
     promptGuidelines: [
-      "When the person must connect an integration, a connector or their own account, or look at a Runtime, task or Introspection issue, use introspection_open with wait: true instead of writing a link.",
-      "introspection_open with wait: true answers `returned` for a Runtime, task or issue page as soon as it opens; the person may still be looking at it.",
+      "When the person must connect an integration, a connector or their own account, or look at a Runtime, task, training or Introspection issue, use introspection_open with wait: true instead of writing a link.",
+      "introspection_open with wait: true answers `returned` for a Runtime, task, training or issue page as soon as it opens; the person may still be looking at it.",
     ],
     parameters,
     // Interactions must not race other tools: a host pause would strand
