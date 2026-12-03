@@ -7,35 +7,35 @@
  */
 
 /** Install a project-level integration (project admin). */
-export interface IntegrationTarget {
+interface IntegrationTarget {
   kind: "integration";
   /** `github` or `slack`. */
   provider: string;
 }
 
 /** An admin adds the project's connector: its OAuth client (project admin). */
-export interface ConnectorTarget {
+interface ConnectorTarget {
   kind: "connector";
   /** The catalog template, e.g. `google_workspace`. */
   provider: string;
 }
 
 /** The person connects their own account. */
-export interface ConnectionTarget {
+interface ConnectionTarget {
   kind: "connection";
   /** The connector's slug or provider, e.g. `google_workspace`. */
   provider: string;
 }
 
 /** An organization admin sets up sign-in to Introspection with this provider. */
-export interface SsoTarget {
+interface SsoTarget {
   kind: "sso";
   /** `google` or `entra`. */
   provider: string;
 }
 
 /** Connect one of a Runtime's MCP servers. */
-export interface BindingTarget {
+interface BindingTarget {
   kind: "binding";
   /** The Runtime's slug. */
   runtime: string;
@@ -46,35 +46,35 @@ export interface BindingTarget {
 }
 
 /** Show a Runtime's page. */
-export interface RuntimeTarget {
+interface RuntimeTarget {
   kind: "runtime";
   /** The Runtime's slug. */
   runtime: string;
 }
 
 /** Show a task's chat. */
-export interface TaskTarget {
+interface TaskTarget {
   kind: "task";
   /** The task's id. */
   task: string;
 }
 
 /** Show a training's run page, where its loss draws as it trains. */
-export interface TrainingTarget {
+interface TrainingTarget {
   kind: "training";
   /** The training's id, as `introspection training start` returned it. */
   training: string;
 }
 
 /** Show an Introspection issue. A Linear or Jira issue has its own link; share that instead. */
-export interface IssueTarget {
+interface IssueTarget {
   kind: "issue";
   /** The issue's handle as the issues tool returned it, e.g. `introspection:I-7`, or its id. */
   issue: string;
 }
 
 /** The person creates a new repository on GitHub, which is then registered with the project. */
-export interface RepositoryTarget {
+interface RepositoryTarget {
   kind: "repository";
   provider: "github";
   /** The new repository's name. */
@@ -90,7 +90,7 @@ export type NewBindingKind = "variable" | "credential" | "llm" | "api" | "mcp";
  * The project's Bindings page with New Binding open on this kind, prefilled, to add a project
  * binding from scratch (a Runtime's declared MCP server is a `binding`).
  */
-export interface NewBindingTarget {
+interface NewBindingTarget {
   kind: "new_binding";
   /** The New Binding kind: `variable`, `credential`, `llm` (an LLM key), `api` (an API endpoint) or `mcp` (an MCP server). */
   binding: NewBindingKind;
