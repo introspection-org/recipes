@@ -198,6 +198,63 @@ describe("introspection_open targets", () => {
       ),
     ).toEqual(["open", "--repository", "--name", "my-agent", "--wait"]);
   });
+
+  it("reads a new binding, which an LLM key needs a provider for", () => {
+    expect(
+      parseIntrospectionOpenTarget({
+        kind: "new_binding",
+        binding: "llm",
+        provider: " fireworks ",
+        runtime: "x",
+      }),
+    ).toEqual({ kind: "new_binding", binding: "llm", provider: "fireworks" });
+    expect(
+      parseIntrospectionOpenTarget({ kind: "new_binding", binding: "llm" }),
+    ).toBeNull();
+    expect(
+      parseIntrospectionOpenTarget({ kind: "new_binding", binding: "custom" }),
+    ).toBeNull();
+    const mcp = {
+      kind: "new_binding",
+      binding: "mcp",
+      name: "docs",
+      url: "https://mcp.example.com/mcp",
+    } as const;
+    expect(parseIntrospectionOpenTarget(mcp)).toEqual(mcp);
+    expect(introspectionOpenIsPage(mcp)).toBe(false);
+    expect(introspectionOpenCliArgs(mcp, true)).toEqual([
+      "open",
+      "--binding",
+      "mcp",
+      "--name",
+      "docs",
+      "--endpoint-url",
+      "https://mcp.example.com/mcp",
+      "--wait",
+    ]);
+    expect(
+      introspectionOpenCliArgs(
+        { kind: "new_binding", binding: "llm", provider: "openai" },
+        false,
+      ),
+    ).toEqual(["open", "--binding", "llm", "--provider", "openai"]);
+    for (const [target, action] of [
+      [{ binding: "variable", name: "REGION" }, "Set REGION"],
+      [
+        { binding: "credential", name: "STRIPE_KEY" },
+        "Add the STRIPE_KEY credential",
+      ],
+      [{ binding: "credential" }, "Add a credential"],
+      [{ binding: "llm", provider: "openai" }, "Add your OpenAI key"],
+      [{ binding: "llm", provider: "fireworks" }, "Add your Fireworks key"],
+      [{ binding: "api" }, "Add the API endpoint"],
+      [{ binding: "mcp", name: "docs" }, "Connect the docs server"],
+    ] as const) {
+      expect(introspectionOpenAction({ kind: "new_binding", ...target })).toBe(
+        action,
+      );
+    }
+  });
 });
 
 describe("introspection_open on a pause/resume host", () => {
@@ -357,6 +414,24 @@ describe("introspection_open in Pi's terminal", () => {
     expect(cli.calls).toEqual([["open", "--runtime", "support", "--wait"]]);
     expect(text).toBe("Answer: connected");
     expect(notes[0]).toContain("continues when you're done");
+  });
+
+  it("waits on a new binding and answers connected once it is saved", async () => {
+    const { ctx } = fakeCtx("tui");
+    const cli = fakeCli({ code: 0, stderr: "" });
+    const { text } = await run(
+      {
+        target: { kind: "new_binding", binding: "llm", provider: "fireworks" },
+        reason: "x",
+        wait: true,
+      },
+      ctx,
+      { env: {}, runCli: cli.runCli },
+    );
+    expect(cli.calls).toEqual([
+      ["open", "--binding", "llm", "--provider", "fireworks", "--wait"],
+    ]);
+    expect(text).toBe("Answer: connected");
   });
 
   it("answers failed when the CLI can't open a page", async () => {
