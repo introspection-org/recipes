@@ -8,41 +8,12 @@
 
 export const INTROSPECTION_OPEN_TOOL_NAME = "introspection_open";
 
-/** What the person is asked to open. The agent names a target, never a URL. */
-export type IntrospectionOpenTarget =
-  /** A project-level install: `github`, `slack`. */
-  | { kind: "integration"; provider: string }
-  /** An admin adds the project's connector: its OAuth client. */
-  | { kind: "connector"; provider: string }
-  /** The person's own account with a provider: `google_workspace`, `notion`. */
-  | { kind: "connection"; provider: string }
-  /** An organization admin sets up sign-in: `google`, `entra`. */
-  | { kind: "sso"; provider: string }
-  /** One of a Runtime's MCP bindings. */
-  | { kind: "binding"; runtime: string; name: string; environment?: string }
-  /** A Runtime's page. */
-  | { kind: "runtime"; runtime: string }
-  /** A task's chat. */
-  | { kind: "task"; task: string }
-  /** A training's run page, where its loss draws as it trains. */
-  | { kind: "training"; training: string }
-  /** An Introspection issue: its handle as the issues tool returned it (`introspection:I-7`) or its id. */
-  | { kind: "issue"; issue: string }
-  /** A new repository the person creates on GitHub, registered once the App reaches it. */
-  | { kind: "repository"; provider: "github"; name: string; template?: string }
-  /**
-   * A project binding the person adds from scratch in New Binding: a variable
-   * or credential by name, an LLM key on its provider, an API endpoint or MCP
-   * server by name and URL.
-   */
-  | {
-      kind: "new_binding";
-      binding: NewBindingKind;
-      /** The LLM key's provider as the console names it (`fireworks`, `openai`); required for `llm`. */
-      provider?: string;
-      name?: string;
-      url?: string;
-    };
+import type {
+  IntrospectionOpenTarget,
+  NewBindingKind,
+} from "./introspection-open/arguments.js";
+
+export type { IntrospectionOpenTarget, NewBindingKind };
 
 /** The New Binding kinds, in the console's menu order. */
 export const NEW_BINDING_KINDS = [
@@ -51,9 +22,7 @@ export const NEW_BINDING_KINDS = [
   "llm",
   "api",
   "mcp",
-] as const;
-
-export type NewBindingKind = (typeof NEW_BINDING_KINDS)[number];
+] as const satisfies readonly NewBindingKind[];
 
 export type IntrospectionOpenTargetKind = IntrospectionOpenTarget["kind"];
 

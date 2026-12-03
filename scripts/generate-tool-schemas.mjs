@@ -49,6 +49,11 @@ const SOURCES = [
     single: { SendMessageArguments: "SEND_MESSAGE_ARGUMENTS" },
   },
   {
+    source: "src/introspection-open/arguments.ts",
+    output: "src/introspection-open/arguments.generated.ts",
+    single: { IntrospectionOpenArguments: "INTROSPECTION_OPEN_ARGUMENTS" },
+  },
+  {
     source: "src/search/arguments.ts",
     output: "src/search/arguments.generated.ts",
     single: { WebSearchArguments: "WEB_SEARCH_ARGUMENTS" },

@@ -22,7 +22,7 @@ import type {
   ExtensionUIContext,
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import type { TSchema } from "typebox";
 
 import type { AskUserOutcome } from "./interaction-text.js";
 import { askUser, ASK_USER_REASON_INPUT_REQUIRED } from "./interactions.js";
@@ -33,11 +33,12 @@ import {
   introspectionOpenFailed,
   introspectionOpenIsPage,
   issueHandleProvider,
-  NEW_BINDING_KINDS,
   parseIntrospectionOpenTarget,
   type IntrospectionOpenTarget,
 } from "./open.js";
 import type { RecipeExtensionRegistrationRegistry } from "./extensions.js";
+import type { IntrospectionOpenArguments } from "./introspection-open/arguments.js";
+import { INTROSPECTION_OPEN_ARGUMENTS } from "./introspection-open/arguments.generated.js";
 
 const BUILTIN_OWNER = "<builtin:introspection_open>";
 
@@ -66,184 +67,6 @@ export interface IntrospectionOpenToolOptions {
   /** Replaces the CLI process, for tests and hosts that embed the CLI. */
   runCli?: CliRunner;
 }
-
-const target = Type.Union([
-  Type.Object(
-    {
-      kind: Type.Literal("integration"),
-      provider: Type.String({ description: "`github` or `slack`." }),
-    },
-    {
-      additionalProperties: false,
-      description: "Install a project-level integration (project admin).",
-    },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("connector"),
-      provider: Type.String({
-        description: "The catalog template, e.g. `google_workspace`.",
-      }),
-    },
-    {
-      additionalProperties: false,
-      description:
-        "An admin adds the project's connector: its OAuth client (project admin).",
-    },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("connection"),
-      provider: Type.String({
-        description:
-          "The connector's slug or provider, e.g. `google_workspace`.",
-      }),
-    },
-    {
-      additionalProperties: false,
-      description: "The person connects their own account.",
-    },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("sso"),
-      provider: Type.String({ description: "`google` or `entra`." }),
-    },
-    {
-      additionalProperties: false,
-      description:
-        "An organization admin sets up sign-in to Introspection with this provider.",
-    },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("binding"),
-      runtime: Type.String({ description: "The Runtime's slug." }),
-      name: Type.String({
-        description: "The MCP server id the Recipe declares.",
-      }),
-      environment: Type.Optional(
-        Type.String({
-          description: "`development`, `staging` or `production`.",
-        }),
-      ),
-    },
-    {
-      additionalProperties: false,
-      description: "Connect one of a Runtime's MCP servers.",
-    },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("runtime"),
-      runtime: Type.String({ description: "The Runtime's slug." }),
-    },
-    { additionalProperties: false, description: "Show a Runtime's page." },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("task"),
-      task: Type.String({ description: "The task's id." }),
-    },
-    { additionalProperties: false, description: "Show a task's chat." },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("training"),
-      training: Type.String({
-        description:
-          "The training's id, as `introspection training start` returned it.",
-      }),
-    },
-    {
-      additionalProperties: false,
-      description:
-        "Show a training's run page, where its loss draws as it trains.",
-    },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("issue"),
-      issue: Type.String({
-        description:
-          "The issue's handle as the issues tool returned it, e.g. `introspection:I-7`, or its id.",
-      }),
-    },
-    {
-      additionalProperties: false,
-      description:
-        "Show an Introspection issue. A Linear or Jira issue has its own link; share that instead.",
-    },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("repository"),
-      provider: Type.Literal("github"),
-      name: Type.String({ description: "The new repository's name." }),
-      template: Type.Optional(
-        Type.String({
-          description: "`owner/repo` of a template repository to start from.",
-        }),
-      ),
-    },
-    {
-      additionalProperties: false,
-      description:
-        "The person creates a new repository on GitHub, which is then registered with the project.",
-    },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("new_binding"),
-      binding: Type.Union(
-        NEW_BINDING_KINDS.map((kind) => Type.Literal(kind)),
-        {
-          description:
-            "The New Binding kind: `variable`, `credential`, `llm` (an LLM key), `api` (an API endpoint) or `mcp` (an MCP server).",
-        },
-      ),
-      provider: Type.Optional(
-        Type.String({
-          description:
-            "For `llm`, required: the provider as the console's LLM Key list names it, e.g. `fireworks`, `baseten`, `tinker`, `openai`, `anthropic`.",
-        }),
-      ),
-      name: Type.Optional(
-        Type.String({
-          description:
-            "The name it starts with: the variable's or credential's (e.g. `STRIPE_API_KEY`), or the API endpoint's or MCP server's.",
-        }),
-      ),
-      url: Type.Optional(
-        Type.String({
-          description: "For `api` or `mcp`: the endpoint's or server's URL.",
-        }),
-      ),
-    },
-    {
-      additionalProperties: false,
-      description:
-        "The project's Bindings page with New Binding open on this kind, prefilled, to add a project binding from scratch (a Runtime's declared MCP server is a `binding`).",
-    },
-  ),
-]);
-
-const parameters = Type.Object(
-  {
-    target,
-    reason: Type.String({
-      description:
-        'One line the person reads on the card, e.g. "So I can open pull requests on your repository".',
-    }),
-    wait: Type.Optional(
-      Type.Boolean({
-        description:
-          "Pause until the person is done and continue with what they did. Default false: open it and carry on. A runtime, task, training or issue page has nothing to finish, so it answers `returned` once it opens.",
-      }),
-    ),
-  },
-  { additionalProperties: false },
-);
 
 const description = [
   "Ask the person to open an Introspection page: install an integration (GitHub, Slack), create a GitHub repository, add a connector, connect their own account, set up sign-in, connect a Runtime's MCP server, add a new binding (a variable, a credential, an LLM provider's key, an API endpoint, an MCP server), or look at a Runtime, task, training or Introspection issue.",
@@ -420,7 +243,7 @@ export function createIntrospectionOpenTool(
   options: IntrospectionOpenToolOptions = {},
 ): ToolDefinition {
   const env = () => options.env ?? process.env;
-  const tool: ToolDefinition<typeof parameters> = {
+  const tool: ToolDefinition = {
     name: INTROSPECTION_OPEN_TOOL_NAME,
     label: "Open in Introspection",
     description,
@@ -430,11 +253,12 @@ export function createIntrospectionOpenTool(
       "When the person must connect an integration, a connector or their own account, or look at a Runtime, task, training or Introspection issue, use introspection_open with wait: true instead of writing a link.",
       "introspection_open with wait: true answers `returned` for a Runtime, task, training or issue page as soon as it opens; the person may still be looking at it.",
     ],
-    parameters,
+    parameters: INTROSPECTION_OPEN_ARGUMENTS as unknown as TSchema,
     // Interactions must not race other tools: a host pause would strand
     // half-finished parallel calls.
     executionMode: "sequential",
-    async execute(toolCallId, params, signal, _onUpdate, ctx) {
+    async execute(toolCallId, rawParams, signal, _onUpdate, ctx) {
+      const params = rawParams as IntrospectionOpenArguments;
       const parsed = parseIntrospectionOpenTarget(params.target);
       if (!parsed && params.target.kind === "issue") {
         const issue = params.target.issue.trim();
