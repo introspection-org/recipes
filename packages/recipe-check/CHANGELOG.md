@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.34.0](https://github.com/introspection-org/recipes/compare/introspection-recipe-check-v0.33.0...introspection-recipe-check-v0.34.0) (2026-12-03)
+
+
+### Features
+
+* **recipe-check:** check DPO settings and the Baseten provider in training specs ([#647](https://github.com/introspection-org/recipes/issues/647)) ([72593bb](https://github.com/introspection-org/recipes/commit/72593bb7cb81e9e542d105afb4993dc84e844d02))
+* **recipe-check:** validate training/*.yaml specs ([#635](https://github.com/introspection-org/recipes/issues/635)) ([889ae1d](https://github.com/introspection-org/recipes/commit/889ae1d5c393691a91c7b995bfbffd23720551bb))
+
 ## [0.33.0](https://github.com/introspection-org/recipes/compare/introspection-recipe-check-v0.32.0...introspection-recipe-check-v0.33.0) (2026-11-29)
 
 
