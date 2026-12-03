@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.70.0](https://github.com/introspection-org/recipes/compare/v0.69.0...v0.70.0) (2026-12-03)
+
+
+### Features
+
+* **open:** introspection_open opens New Binding on a kind ([#644](https://github.com/introspection-org/recipes/issues/644)) ([aee2a27](https://github.com/introspection-org/recipes/commit/aee2a27b79e9bfb89c14adcdbf56f6ba3fb50a81))
+
+
+### Bug Fixes
+
+* **extension:** record the system prompt the model is sent ([#645](https://github.com/introspection-org/recipes/issues/645)) ([e20e5ce](https://github.com/introspection-org/recipes/commit/e20e5ceeb5f273e3fd78957e665909c886c5fe41))
+
 ## [0.69.0](https://github.com/introspection-org/recipes/compare/v0.68.0...v0.69.0) (2026-12-03)
 
 
