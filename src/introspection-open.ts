@@ -1,7 +1,8 @@
 /**
  * `introspection_open`: the agent asks the person to open a platform page
- * (connect an integration, a connector, their own account, a binding, or look
- * at a runtime, task, training or issue) and, with `wait`, continues with what they did.
+ * (connect an integration, a connector, their own account, a binding, add a
+ * new binding, or look at a runtime, task, training or issue) and, with
+ * `wait`, continues with what they did.
  *
  * It is a Recipes interaction (docs/interactions.md), so it works on every
  * host. A pause/resume host renders its own card from `details.interrupt`
@@ -32,6 +33,7 @@ import {
   introspectionOpenFailed,
   introspectionOpenIsPage,
   issueHandleProvider,
+  NEW_BINDING_KINDS,
   parseIntrospectionOpenTarget,
   type IntrospectionOpenTarget,
 } from "./open.js";
@@ -190,6 +192,40 @@ const target = Type.Union([
         "The person creates a new repository on GitHub, which is then registered with the project.",
     },
   ),
+  Type.Object(
+    {
+      kind: Type.Literal("new_binding"),
+      binding: Type.Union(
+        NEW_BINDING_KINDS.map((kind) => Type.Literal(kind)),
+        {
+          description:
+            "The New Binding kind: `variable`, `credential`, `llm` (an LLM key), `api` (an API endpoint) or `mcp` (an MCP server).",
+        },
+      ),
+      provider: Type.Optional(
+        Type.String({
+          description:
+            "For `llm`, required: the provider as the console's LLM Key list names it, e.g. `fireworks`, `baseten`, `tinker`, `openai`, `anthropic`.",
+        }),
+      ),
+      name: Type.Optional(
+        Type.String({
+          description:
+            "The name it starts with: the variable's or credential's (e.g. `STRIPE_API_KEY`), or the API endpoint's or MCP server's.",
+        }),
+      ),
+      url: Type.Optional(
+        Type.String({
+          description: "For `api` or `mcp`: the endpoint's or server's URL.",
+        }),
+      ),
+    },
+    {
+      additionalProperties: false,
+      description:
+        "The project's Bindings page with New Binding open on this kind, prefilled, to add a project binding from scratch (a Runtime's declared MCP server is a `binding`).",
+    },
+  ),
 ]);
 
 const parameters = Type.Object(
@@ -210,10 +246,10 @@ const parameters = Type.Object(
 );
 
 const description = [
-  "Ask the person to open an Introspection page: install an integration (GitHub, Slack), create a GitHub repository, add a connector, connect their own account, set up sign-in, connect a Runtime's MCP server, or look at a Runtime, task, training or Introspection issue.",
+  "Ask the person to open an Introspection page: install an integration (GitHub, Slack), create a GitHub repository, add a connector, connect their own account, set up sign-in, connect a Runtime's MCP server, add a new binding (a variable, a credential, an LLM provider's key, an API endpoint, an MCP server), or look at a Runtime, task, training or Introspection issue.",
   "Name the target; never write a link yourself. With wait: true the conversation pauses until they finish, and the result is `Answer: connected`, `Answer: returned`, `Answer: failed: <reason>`, or a decline.",
   "A runtime, task, training or issue page has nothing to finish: with wait: true it answers `Answer: returned` as soon as the page opens, without waiting for the person to come back.",
-  "The answer is what the person did, not proof: after `connected`, read the real state with the CLI (`introspection integrations list`, `introspection connectors connections list`, `introspection bindings mcp list`) before saying it is connected.",
+  "The answer is what the person did, not proof: after `connected`, read the real state with the CLI (`introspection integrations list`, `introspection connectors connections list`, `introspection bindings mcp list`, and `introspection bindings endpoints list`, `variables list` or `credentials list` for a new binding) before saying it is connected.",
   "Call it on its own in a turn, not beside a question, so the person does one thing at a time.",
 ].join("\n");
 
@@ -248,6 +284,16 @@ export function introspectionOpenCliArgs(
         "--name",
         target.name,
         ...(target.template ? ["--template", target.template] : []),
+        ...waitFlag,
+      ];
+    case "new_binding":
+      return [
+        "open",
+        "--binding",
+        target.binding,
+        ...(target.provider ? ["--provider", target.provider] : []),
+        ...(target.name ? ["--name", target.name] : []),
+        ...(target.url ? ["--endpoint-url", target.url] : []),
         ...waitFlag,
       ];
     case "connector":

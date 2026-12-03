@@ -29,7 +29,31 @@ export type IntrospectionOpenTarget =
   /** An Introspection issue: its handle as the issues tool returned it (`introspection:I-7`) or its id. */
   | { kind: "issue"; issue: string }
   /** A new repository the person creates on GitHub, registered once the App reaches it. */
-  | { kind: "repository"; provider: "github"; name: string; template?: string };
+  | { kind: "repository"; provider: "github"; name: string; template?: string }
+  /**
+   * A project binding the person adds from scratch in New Binding: a variable
+   * or credential by name, an LLM key on its provider, an API endpoint or MCP
+   * server by name and URL.
+   */
+  | {
+      kind: "new_binding";
+      binding: NewBindingKind;
+      /** The LLM key's provider as the console names it (`fireworks`, `openai`); required for `llm`. */
+      provider?: string;
+      name?: string;
+      url?: string;
+    };
+
+/** The New Binding kinds, in the console's menu order. */
+export const NEW_BINDING_KINDS = [
+  "variable",
+  "credential",
+  "llm",
+  "api",
+  "mcp",
+] as const;
+
+export type NewBindingKind = (typeof NEW_BINDING_KINDS)[number];
 
 export type IntrospectionOpenTargetKind = IntrospectionOpenTarget["kind"];
 
@@ -45,6 +69,7 @@ export const INTROSPECTION_OPEN_TARGET_KINDS: readonly IntrospectionOpenTargetKi
     "training",
     "issue",
     "repository",
+    "new_binding",
   ];
 
 /** The answers a host resumes an `introspection_open` interrupt with, as `payload.answer`. */
@@ -174,6 +199,20 @@ export function parseIntrospectionOpenTarget(
         ...(template ? { template } : {}),
       };
     }
+    case "new_binding": {
+      const binding = NEW_BINDING_KINDS.find((kind) => kind === raw.binding);
+      const provider = text(raw.provider);
+      const name = text(raw.name);
+      const url = text(raw.url);
+      if (!binding || (binding === "llm" && !provider)) return null;
+      return {
+        kind: "new_binding",
+        binding,
+        ...(provider ? { provider } : {}),
+        ...(name ? { name } : {}),
+        ...(url ? { url } : {}),
+      };
+    }
     default:
       return null;
   }
@@ -200,6 +239,9 @@ const PROVIDER_NAMES: Record<string, string> = {
   notion: "Notion",
   entra: "Microsoft Entra",
   microsoft_365: "Microsoft 365",
+  openai: "OpenAI",
+  openrouter: "OpenRouter",
+  huggingface: "Hugging Face",
 };
 
 /** A provider id as a person reads it: `google_workspace` is "Google Workspace". */
@@ -238,5 +280,26 @@ export function introspectionOpenAction(
       return "Open the issue";
     case "repository":
       return `Create ${target.name} on GitHub`;
+    case "new_binding":
+      return newBindingAction(target);
+  }
+}
+
+function newBindingAction(
+  target: Extract<IntrospectionOpenTarget, { kind: "new_binding" }>,
+): string {
+  switch (target.binding) {
+    case "variable":
+      return target.name ? `Set ${target.name}` : "Add a variable";
+    case "credential":
+      return target.name
+        ? `Add the ${target.name} credential`
+        : "Add a credential";
+    case "llm":
+      return `Add your ${providerName(target.provider ?? "")} key`;
+    case "api":
+      return `Add the ${target.name ?? "API"} endpoint`;
+    case "mcp":
+      return `Connect the ${target.name ?? "MCP"} server`;
   }
 }
