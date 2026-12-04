@@ -410,6 +410,58 @@ describe("from: <package>/<agent>", () => {
     expect(() => resolveRecipe({ recipeDir })).toThrow("cyclic from chain");
   });
 
+  it("refuses a broken edge deep in a package chain", () => {
+    const nested = (
+      topFrom: string,
+      bottom: Partial<FakePackage> | undefined,
+      missingPeer?: string,
+    ) =>
+      recipe({
+        agents: {
+          agent:
+            'name: agent\nfrom: "@acme/top/top"\nai:\n  model: openai/gpt-5.5\n',
+        },
+        packages: [
+          {
+            name: "@acme/top",
+            agents: ["agents"],
+            files: { "agents/top.yaml": `name: top\nfrom: "${topFrom}"\n` },
+          },
+          ...(bottom
+            ? [
+                {
+                  name: "@acme/bottom",
+                  agents: ["agents"],
+                  files: { "agents/bottom.yaml": "name: bottom\n" },
+                  ...bottom,
+                },
+              ]
+            : []),
+        ],
+        missingPeer,
+      });
+    expect(messages(nested("middle", {}))).toEqual([
+      'Recipe agent "@acme/top/top" inherits from "@acme/top/middle", but @acme/top declares no agent "middle" in package.json#pi.agents',
+    ]);
+    expect(messages(nested("@acme/bottom/missing", {}))).toEqual([
+      'Recipe agent "@acme/top/top" inherits from "@acme/bottom/missing", but @acme/bottom declares no agent "missing" in package.json#pi.agents',
+    ]);
+    expect(messages(nested("@acme/bottom/bottom", { as: "none" }))).toEqual([
+      `Recipe agent "@acme/top/top" inherits from "@acme/bottom/bottom", but @acme/bottom is not in the Recipe's dependencies or peerDependencies`,
+    ]);
+    const uninstalled = nested(
+      "@acme/bottom/bottom",
+      undefined,
+      "@acme/bottom",
+    );
+    expect(messages(uninstalled)).toEqual([
+      'Recipe agent "@acme/top/top" inherits from "@acme/bottom/bottom", but @acme/bottom is not installed',
+    ]);
+    expect(() => resolveRecipe({ recipeDir: uninstalled })).toThrow(
+      "@acme/bottom is not installed",
+    );
+  });
+
   it("refuses two package agent files that declare the same name", () => {
     const recipeDir = recipe({
       agents: {

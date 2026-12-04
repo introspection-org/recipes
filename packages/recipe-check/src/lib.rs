@@ -3618,13 +3618,14 @@ fn validate_agents(
         .cloned()
         .collect();
     let skill_names = packaged_skill_names(&skill_resources, &dependency_skills.roots, ctx);
+    let mut reported_edges = HashSet::new();
     for name in unique_names {
         let AgentLookup::Found(agent) = agents.lookup(&name) else {
             continue;
         };
         let agent = *agent;
         let (chain, end) = agents.chain(&name);
-        validate_agent_inheritance(&name, &end, &agents, ctx);
+        validate_agent_inheritance(&name, &end, &agents, &mut reported_edges, ctx);
         // A base that may be a dependency's agent may provide the skills.
         if matches!(end, ChainEnd::Root) {
             validate_phase_skills(&name, &chain, &agent.path, ctx);
@@ -5721,47 +5722,63 @@ fn validate_agent_names<'a>(
     }
 }
 
-fn validate_agent_inheritance(name: &str, end: &ChainEnd, agents: &Agents, ctx: &mut CheckContext) {
+/// Report where `name`'s `from` chain ends, when it fails. A failing edge
+/// between Recipe agents is reported by the agent declaring it, as each is
+/// checked in turn; one between package agents, which are never checked on
+/// their own, is reported once, by the first Recipe agent whose chain meets it.
+fn validate_agent_inheritance(
+    name: &str,
+    end: &ChainEnd,
+    agents: &Agents,
+    reported: &mut HashSet<(String, String)>,
+    ctx: &mut CheckContext,
+) {
     let path_of = |agent: &str| match agents.lookup(agent) {
         AgentLookup::Found(found) => found.path.clone(),
         _ => "agents".to_owned(),
     };
-    match end {
-        ChainEnd::Root => {}
-        ChainEnd::TooDeep => ctx.error(
-            "agent.from_depth",
-            path_of(name),
-            format!(
+    let (child, base) = match end {
+        ChainEnd::Root => return,
+        ChainEnd::TooDeep => {
+            let message = format!(
                 "Recipe agent '{name}' exceeds the maximum from depth of {MAX_INHERITANCE_DEPTH}"
-            ),
-            Some("flatten the inheritance chain"),
-        ),
-        ChainEnd::Cycle => ctx.error(
-            "agent.from_cycle",
-            path_of(name),
-            format!("Recipe agent '{name}' has cyclic from chain"),
-            Some("remove the inheritance cycle"),
-        ),
-        // Reported once, by the agent whose `from` names it.
-        ChainEnd::Unknown { child, base } if child == name => {
-            match package_agent_reference(base) {
-                Some((package, _)) => ctx.warning(
-                    AGENT_REFERENCE_UNVERIFIED,
-                    path_of(child),
-                    format!(
-                        "Recipe agent '{child}' inherits from '{base}', which was not checked: {package} is not installed"
-                    ),
-                    Some("install dependencies before checking to verify agents from dependency packages"),
-                ),
-                None => agents.warn_unknown(
-                    path_of(child),
-                    &format!("Recipe agent '{child}' inherits from"),
-                    base,
-                    ctx,
-                ),
-            }
+            );
+            let hint = Some("flatten the inheritance chain");
+            return ctx.error("agent.from_depth", path_of(name), message, hint);
         }
-        ChainEnd::Missing { child, base } if child == name && base.contains('/') => {
+        ChainEnd::Cycle => {
+            let message = format!("Recipe agent '{name}' has cyclic from chain");
+            let hint = Some("remove the inheritance cycle");
+            return ctx.error("agent.from_cycle", path_of(name), message, hint);
+        }
+        ChainEnd::Unknown { child, base } | ChainEnd::Missing { child, base } => (child, base),
+    };
+    let package_child = package_agent_reference(child).is_some();
+    let report = if package_child {
+        reported.insert((child.clone(), base.clone()))
+    } else {
+        child == name
+    };
+    if !report {
+        return;
+    }
+    let path = path_of(name);
+    let subject = if package_child {
+        format!("Recipe agent '{name}' derives from '{child}', which inherits from")
+    } else {
+        format!("Recipe agent '{child}' inherits from")
+    };
+    match end {
+        ChainEnd::Unknown { .. } => match package_agent_reference(base) {
+            Some((package, _)) => ctx.warning(
+                AGENT_REFERENCE_UNVERIFIED,
+                path,
+                format!("{subject} '{base}', which was not checked: {package} is not installed"),
+                Some("install dependencies before checking to verify agents from dependency packages"),
+            ),
+            None => agents.warn_unknown(path, &subject, base, ctx),
+        },
+        ChainEnd::Missing { .. } if base.contains('/') => {
             let (package, agent) = package_agent_reference(base).unwrap_or_default();
             let (code, problem, help) = match agents.packages.get(package) {
                 Some(PackageAgents::Undeclared) | None => (
@@ -5787,18 +5804,17 @@ fn validate_agent_inheritance(name: &str, end: &ChainEnd, agents: &Agents, ctx: 
             };
             ctx.error(
                 code,
-                path_of(child),
-                format!("Recipe agent '{child}' inherits from '{base}', but {problem}"),
+                path,
+                format!("{subject} '{base}', but {problem}"),
                 Some(help),
             );
         }
-        ChainEnd::Missing { child, base } if child == name => ctx.error(
+        _ => ctx.error(
             "agent.from_missing",
-            path_of(child),
-            format!("Recipe agent '{child}' inherits from missing agent '{base}'"),
+            path,
+            format!("{subject} missing agent '{base}'"),
             Some("update from to reference an existing agent"),
         ),
-        ChainEnd::Unknown { .. } | ChainEnd::Missing { .. } => {}
     }
 }
 
@@ -9122,6 +9138,93 @@ mod tests {
         assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
         let report = check_recipe_files(&recipe("name: bottom\nfrom: \"@acme/a/top\"\n"));
         assert_eq!(codes(&report), [("agent.from_cycle", Severity::Error)]);
+    }
+
+    /// A Recipe whose `agent` and `other` derive from `@acme/a/top`, which
+    /// derives from `top_from`; `@acme/b` is installed with `bottom` unless
+    /// `b_installed` is false, and declared only if `b_declared`.
+    fn nested_package_recipe(top_from: &str, b_declared: bool, b_installed: bool) -> RecipeFiles {
+        let mut dependencies = json!({ "@acme/a": ">=1.0.0" });
+        if b_declared {
+            dependencies["@acme/b"] = json!(">=1.0.0");
+        }
+        let package = json!({
+            "name": "acme-coding",
+            "dependencies": dependencies,
+            "pi": { "agents": ["agents"] }
+        })
+        .to_string();
+        let top = format!("name: top\nfrom: \"{top_from}\"\n");
+        let mut files = vec![
+            ("package.json", package.as_str()),
+            ("pnpm-lock.yaml", "lockfileVersion: '9.0'\n"),
+            (
+                "agents/agent.yaml",
+                "name: agent\nfrom: \"@acme/a/top\"\nmodel:\n  name: test/provider-model\n",
+            ),
+            (
+                "agents/other.yaml",
+                "name: other\nfrom: \"@acme/a/top\"\nmodel:\n  name: test/provider-model\n",
+            ),
+            (
+                "node_modules/@acme/a/package.json",
+                r#"{"name":"@acme/a","pi":{"agents":["agents"]}}"#,
+            ),
+            ("node_modules/@acme/a/agents/top.yaml", top.as_str()),
+        ];
+        if b_installed {
+            files.extend([
+                (
+                    "node_modules/@acme/b/package.json",
+                    r#"{"name":"@acme/b","pi":{"agents":["agents"]}}"#,
+                ),
+                (
+                    "node_modules/@acme/b/agents/bottom.yaml",
+                    "name: bottom\ntools: [read]\n",
+                ),
+            ]);
+        }
+        recipe_files(&files)
+    }
+
+    #[test]
+    fn reports_a_broken_edge_deep_in_a_package_chain_once() {
+        let report = check_recipe_files(&nested_package_recipe("@acme/b/bottom", true, true));
+        assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+
+        // A same-package base the package does not declare.
+        let report = check_recipe_files(&nested_package_recipe("middle", true, true));
+        assert!(!report.valid);
+        assert_eq!(codes(&report), [("agent.from_missing", Severity::Error)]);
+        assert_eq!(report.diagnostics[0].path, "agents/agent.yaml");
+        assert_eq!(
+            report.diagnostics[0].message,
+            "Recipe agent 'agent' derives from '@acme/a/top', which inherits from '@acme/a/middle', but @acme/a declares no agent 'middle' in package.json#pi.agents"
+        );
+
+        // Another package's agent it does not declare.
+        let report = check_recipe_files(&nested_package_recipe("@acme/b/missing", true, true));
+        assert!(!report.valid);
+        assert_eq!(codes(&report), [("agent.from_missing", Severity::Error)]);
+
+        // A package the Recipe does not depend on.
+        let report = check_recipe_files(&nested_package_recipe("@acme/b/bottom", false, true));
+        assert!(!report.valid);
+        assert_eq!(
+            codes(&report),
+            [("agent.from_package_undeclared", Severity::Error)]
+        );
+
+        // A declared package that is not installed: unverified, not invalid.
+        let report = check_recipe_files(&nested_package_recipe("@acme/b/bottom", true, false));
+        assert!(report.valid, "{:?}", report.diagnostics);
+        assert_eq!(
+            codes(&report),
+            [(AGENT_REFERENCE_UNVERIFIED, Severity::Warning)]
+        );
+        assert!(report.diagnostics[0]
+            .message
+            .ends_with("which was not checked: @acme/b is not installed"));
     }
 
     /// A Recipe whose `reviewer` derives from `@acme/skills/base`, with the package's agent files.
