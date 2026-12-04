@@ -1,5 +1,13 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`an agent's ai: block > parses allowed_model_id_with_slash_and_colon 1`] = `
+{
+  "allowedModels": [
+    "openrouter/acme/model-1:free",
+  ],
+}
+`;
+
 exports[`an agent's ai: block > parses allowed_models 1`] = `
 {
   "allowedModels": [
@@ -101,6 +109,10 @@ exports[`an agent's ai: block > parses trimmed_model 1`] = `
 `;
 
 exports[`an agent's ai: block > refuses allowed_model_not_a_string 1`] = `"Agent has invalid ai.allowed_models[0]: expected string"`;
+
+exports[`an agent's ai: block > refuses allowed_model_provider_with_colon 1`] = `"Agent has invalid ai.allowed_models entry "openai:/gpt-5": expected "<provider>/<model_id>""`;
+
+exports[`an agent's ai: block > refuses allowed_model_provider_with_space 1`] = `"Agent has invalid ai.allowed_models entry "open ai/gpt-5": expected "<provider>/<model_id>""`;
 
 exports[`an agent's ai: block > refuses allowed_model_twice 1`] = `"Agent lists ai.allowed_models entry "a/b" more than once"`;
 

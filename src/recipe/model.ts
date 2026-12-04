@@ -50,6 +50,13 @@ const SNAKE_CASE_KEY = "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$";
 /** `<provider>/<model_id>`, surrounding space allowed. */
 const MODEL_SPEC = "^\\s*[^\\s/][^/]*/.*\\S\\s*$";
 
+/**
+ * `<provider>/<model_id>` as the Recipe checker reads it: a provider without
+ * whitespace or `:`, surrounding space allowed. `ai.fallbacks` keeps the
+ * looser {@link MODEL_SPEC}, so a Recipe that loads today still does.
+ */
+const STRICT_MODEL_SPEC = "^\\s*[^\\s/:]+/.*\\S\\s*$";
+
 const strict = { additionalProperties: false } as const;
 const openMap = Type.Record(Type.String(), Type.Unknown());
 
@@ -117,7 +124,9 @@ const AgentAiConfigSchema = Type.Object(
     ...AiConfigSchema.properties,
     /** Models a caller may start this agent on instead of `model`, each `<provider>/<model_id>`. */
     allowed_models: Type.Optional(
-      Type.Array(Type.String({ pattern: MODEL_SPEC }), { minItems: 1 }),
+      Type.Array(Type.String({ pattern: STRICT_MODEL_SPEC }), {
+        minItems: 1,
+      }),
     ),
   },
   strict,
@@ -317,7 +326,7 @@ function check<T extends TSchema>(
       );
     case "pattern":
       throw new RecipeModelConfigError(
-        params.pattern === MODEL_SPEC
+        params.pattern === MODEL_SPEC || params.pattern === STRICT_MODEL_SPEC
           ? `${context} has invalid ${path.replace(/\[\d+\]$/, " entry")} ${JSON.stringify(at(value, error.instancePath))}: expected "<provider>/<model_id>"`
           : `${context} has invalid ${path}: expected a non-blank string`,
       );

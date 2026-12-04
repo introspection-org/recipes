@@ -146,7 +146,8 @@ it is the `ai.model` or a fallback; that alias also applies only to subagents.
 `ai.allowed_models` MAY list other `<provider>/<model_id>` models a caller
 may start the agent on as a subagent, through the `agent` tool's `model`
 argument (see [Choosing a run's model](agent-composition.md#choosing-a-runs-model)).
-The list MUST NOT be empty or repeat an entry. The agent's `ai.model` is always
+The list MUST NOT be empty or repeat an entry, and an entry's provider MUST
+NOT contain whitespace or `:`. The agent's `ai.model` is always
 allowed and need not be listed. Allowing models never changes the default: a
 run started without `model` runs on `ai.model`. A run started on an allowed
 model keeps the agent's other `ai` settings, its `ai.fallbacks` and the

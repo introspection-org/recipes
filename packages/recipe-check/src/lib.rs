@@ -8287,12 +8287,18 @@ mod tests {
         let report =
             check("[openai/gpt-6-luna, ' google/gemini-3-pro', anthropic/claude-sonnet-5-5]");
         assert!(report.valid, "{:?}", report.diagnostics);
+        // The model id may hold `/` and `:`, as the TypeScript loader accepts.
+        let report = check("['openrouter/acme/model-1:free']");
+        assert!(report.valid, "{:?}", report.diagnostics);
 
         for (allowed, code) in [
             ("[]", "agent.ai.allowed_models_invalid"),
             ("openai/gpt-6-luna", "agent.ai.allowed_models_invalid"),
             ("[openai/gpt-6-luna, 3]", "agent.ai.allowed_models_invalid"),
             ("[gpt-6-luna]", "agent.ai.allowed_model_invalid"),
+            // The TypeScript loader refuses these too.
+            ("['open ai/gpt-5']", "agent.ai.allowed_model_invalid"),
+            ("['openai:/gpt-5']", "agent.ai.allowed_model_invalid"),
             (
                 "[openai/gpt-6-luna, ' openai/gpt-6-luna']",
                 "agent.ai.allowed_model_duplicate",

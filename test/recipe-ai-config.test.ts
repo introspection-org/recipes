@@ -30,6 +30,10 @@ const AI_VALID: Record<string, unknown> = {
     model: "anthropic/claude-sonnet-5-5",
     allowed_models: [" openai/gpt-6-luna ", "google/gemini-3"],
   },
+  // As the Recipe checker reads it: the model id may hold `/` and `:`.
+  allowed_model_id_with_slash_and_colon: {
+    allowed_models: ["openrouter/acme/model-1:free"],
+  },
   allowed_models_naming_the_model: {
     model: "anthropic/claude-sonnet-5-5",
     allowed_models: ["anthropic/claude-sonnet-5-5", "openai/gpt-6-luna"],
@@ -59,6 +63,9 @@ const AI_INVALID: Record<string, unknown> = {
   allowed_models_empty: { allowed_models: [] },
   allowed_model_without_provider: { allowed_models: ["gpt-6-luna"] },
   allowed_model_not_a_string: { allowed_models: [3] },
+  // The Recipe checker refuses these too (`agent.ai.allowed_model_invalid`).
+  allowed_model_provider_with_space: { allowed_models: ["open ai/gpt-5"] },
+  allowed_model_provider_with_colon: { allowed_models: ["openai:/gpt-5"] },
   allowed_model_twice: { allowed_models: ["a/b", " a/b "] },
   thinking_level_unknown: { thinking_level: "extreme" },
   thinking_level_not_a_string: { thinking_level: 1 },
