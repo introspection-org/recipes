@@ -70,6 +70,8 @@ export interface BatchRunDeps {
   onProgress?: (progress: BatchProgress) => Promise<void>;
   /** The folder a line's run works in, folded into its fingerprint. */
   lineFolder?: (customId: string) => string | undefined;
+  /** What the lines' runs start on when not their agent's own model, folded into each fingerprint. */
+  runModel?: string;
   /** Awaited before each line's session starts: a host holds new lines here. */
   beforeLine?: () => Promise<void>;
   /** Called with each line's result once it is recorded, in the order lines finish. */
@@ -714,6 +716,7 @@ export async function runBatchWith(
           params.agent,
           line,
           deps.lineFolder?.(line.custom_id),
+          deps.runModel,
         );
         fingerprint.set(line.custom_id, lineFingerprint);
         if (done.get(line.custom_id) === lineFingerprint) {

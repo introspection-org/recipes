@@ -10,7 +10,7 @@ import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import Type, { type Static, type TSchema } from "typebox";
 import { Value } from "typebox/value";
 
-const THINKING_LEVELS = [
+export const THINKING_LEVELS = [
   "off",
   "minimal",
   "low",
@@ -108,8 +108,23 @@ const AiConfigSchema = Type.Object(
   strict,
 );
 
+/**
+ * An agent's `ai:` block: a judge's, plus `allowed_models`, the other models
+ * a caller of the `agent` tool may start the agent on.
+ */
+const AgentAiConfigSchema = Type.Object(
+  {
+    ...AiConfigSchema.properties,
+    /** Models a caller may start this agent on instead of `model`, each `<provider>/<model_id>`. */
+    allowed_models: Type.Optional(
+      Type.Array(Type.String({ pattern: MODEL_SPEC }), { minItems: 1 }),
+    ),
+  },
+  strict,
+);
+
 /** An `ai:` block as authored. */
-type AiConfig = Static<typeof AiConfigSchema>;
+type AiConfig = Static<typeof AgentAiConfigSchema>;
 
 /**
  * The older agent `model:` block. It is read as an `ai:` block
@@ -196,6 +211,12 @@ export interface RecipeAgentModelConfig {
   name?: string;
   /** Models to move to, in order, when `name` has no credential or a request to it fails and Pi retries. */
   fallbacks?: string[];
+  /**
+   * An agent's `ai.allowed_models`: the models besides `name` a caller of the
+   * `agent` tool may start it on. They never change the default: without a
+   * `model` argument the agent runs on `name`.
+   */
+  allowedModels?: string[];
   thinkingLevel?: ThinkingLevel;
   streamOptions?: RecipeAgentModelStreamOptions;
   openrouter?: OpenRouterRouting;
@@ -304,6 +325,10 @@ function check<T extends TSchema>(
       throw new RecipeModelConfigError(
         `${context} has invalid ${path}: expected ${String(params.type)}`,
       );
+    case "minItems":
+      throw new RecipeModelConfigError(
+        `${context} has invalid ${path}: expected at least one "<provider>/<model_id>"`,
+      );
     case "minimum":
       throw new RecipeModelConfigError(
         `${context} has invalid ${path}: expected number >= ${String(params.limit)}`,
@@ -319,6 +344,7 @@ function check<T extends TSchema>(
 function toModelConfig(ai: AiConfig): RecipeAgentModelConfig {
   const name = ai.model?.trim();
   const fallbacks = ai.fallbacks?.map((spec) => spec.trim());
+  const allowedModels = ai.allowed_models?.map((spec) => spec.trim());
   const streamOptions = ai.options
     ? Object.fromEntries(
         Object.entries(ai.options).map(([key, value]) => [
@@ -333,6 +359,7 @@ function toModelConfig(ai: AiConfig): RecipeAgentModelConfig {
   return {
     ...(name ? { name } : {}),
     ...(fallbacks?.length ? { fallbacks } : {}),
+    ...(allowedModels?.length ? { allowedModels } : {}),
     ...(ai.thinking_level
       ? { thinkingLevel: ai.thinking_level as ThinkingLevel }
       : {}),
@@ -372,16 +399,31 @@ function legacyModelAsAi(model: LegacyModel): AiConfig {
 }
 
 /**
- * Parse an agent's or a judge's `ai:` block against {@link AiConfigSchema}.
- * A block outside the schema throws {@link RecipeModelConfigError} naming the
+ * Parse an agent's or a judge's `ai:` block against {@link AgentAiConfigSchema}
+ * or {@link AiConfigSchema}: only an agent may declare `allowed_models`. A
+ * block outside the schema throws {@link RecipeModelConfigError} naming the
  * field, so a typo fails loudly instead of silently changing the model.
  */
 export function parseRecipeAgentAiConfig(
   context: string,
   value: unknown,
+  owner: "agent" | "judge" = "agent",
 ): RecipeAgentModelConfig | undefined {
   if (value === undefined) return undefined;
-  return toModelConfig(check(AiConfigSchema, context, "ai", value));
+  if (owner === "judge")
+    return toModelConfig(check(AiConfigSchema, context, "ai", value));
+  const ai = check(AgentAiConfigSchema, context, "ai", value);
+  const seen = new Set<string>();
+  for (const spec of ai.allowed_models ?? []) {
+    const model = spec.trim();
+    if (seen.has(model)) {
+      throw new RecipeModelConfigError(
+        `${context} lists ai.allowed_models entry "${model}" more than once`,
+      );
+    }
+    seen.add(model);
+  }
+  return toModelConfig(ai);
 }
 
 /** Parse the older agent `model:` block, read as the `ai:` block it means. */

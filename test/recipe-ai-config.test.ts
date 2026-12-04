@@ -26,6 +26,14 @@ const AI_VALID: Record<string, unknown> = {
   trimmed_model: { model: "  openai/gpt-6-luna  " },
   empty_options: { options: {} },
   empty_fallbacks: { fallbacks: [] },
+  allowed_models: {
+    model: "anthropic/claude-sonnet-5-5",
+    allowed_models: [" openai/gpt-6-luna ", "google/gemini-3"],
+  },
+  allowed_models_naming_the_model: {
+    model: "anthropic/claude-sonnet-5-5",
+    allowed_models: ["anthropic/claude-sonnet-5-5", "openai/gpt-6-luna"],
+  },
   each_thinking_level: { thinking_level: "max" },
   empty_providers: { providers: {} },
   empty_anthropic: { providers: { anthropic: {} } },
@@ -47,6 +55,11 @@ const AI_INVALID: Record<string, unknown> = {
   fallback_trailing_slash: { fallbacks: ["provider/"] },
   fallback_blank: { fallbacks: ["  "] },
   fallback_not_a_string: { fallbacks: [3] },
+  allowed_models_not_an_array: { allowed_models: "a/b" },
+  allowed_models_empty: { allowed_models: [] },
+  allowed_model_without_provider: { allowed_models: ["gpt-6-luna"] },
+  allowed_model_not_a_string: { allowed_models: [3] },
+  allowed_model_twice: { allowed_models: ["a/b", " a/b "] },
   thinking_level_unknown: { thinking_level: "extreme" },
   thinking_level_not_a_string: { thinking_level: 1 },
   options_not_an_object: { options: [] },
@@ -103,6 +116,7 @@ const MODEL_INVALID: Record<string, unknown> = {
   null: null,
   unknown_key: { model: "a/b" },
   ai_key_fallbacks: { fallbacks: ["a/b"] },
+  ai_key_allowed_models: { allowed_models: ["a/b"] },
   name_not_a_string: { name: 3 },
   negative_temperature: { temperature: -1 },
   temperature_not_a_number: { temperature: "hot" },
@@ -141,6 +155,20 @@ describe("an agent's ai: block", () => {
   });
   it("reads an absent block as no settings", () => {
     expect(parseRecipeAgentAiConfig("Agent", undefined)).toBeUndefined();
+  });
+});
+
+describe("a judge's ai: block", () => {
+  it("refuses allowed_models: no caller starts a judge", () => {
+    expect(
+      errorOf(() =>
+        parseRecipeAgentAiConfig(
+          "Judge",
+          { model: "a/b", allowed_models: ["c/d"] },
+          "judge",
+        ),
+      ),
+    ).toBe("Judge has unsupported ai key(s): allowed_models");
   });
 });
 

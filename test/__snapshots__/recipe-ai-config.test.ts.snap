@@ -1,5 +1,25 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`an agent's ai: block > parses allowed_models 1`] = `
+{
+  "allowedModels": [
+    "openai/gpt-6-luna",
+    "google/gemini-3",
+  ],
+  "name": "anthropic/claude-sonnet-5-5",
+}
+`;
+
+exports[`an agent's ai: block > parses allowed_models_naming_the_model 1`] = `
+{
+  "allowedModels": [
+    "anthropic/claude-sonnet-5-5",
+    "openai/gpt-6-luna",
+  ],
+  "name": "anthropic/claude-sonnet-5-5",
+}
+`;
+
 exports[`an agent's ai: block > parses blank_model 1`] = `{}`;
 
 exports[`an agent's ai: block > parses each_thinking_level 1`] = `
@@ -79,6 +99,16 @@ exports[`an agent's ai: block > parses trimmed_model 1`] = `
   "name": "openai/gpt-6-luna",
 }
 `;
+
+exports[`an agent's ai: block > refuses allowed_model_not_a_string 1`] = `"Agent has invalid ai.allowed_models[0]: expected string"`;
+
+exports[`an agent's ai: block > refuses allowed_model_twice 1`] = `"Agent lists ai.allowed_models entry "a/b" more than once"`;
+
+exports[`an agent's ai: block > refuses allowed_model_without_provider 1`] = `"Agent has invalid ai.allowed_models entry "gpt-6-luna": expected "<provider>/<model_id>""`;
+
+exports[`an agent's ai: block > refuses allowed_models_empty 1`] = `"Agent has invalid ai.allowed_models: expected at least one "<provider>/<model_id>""`;
+
+exports[`an agent's ai: block > refuses allowed_models_not_an_array 1`] = `"Agent has invalid ai.allowed_models: expected array"`;
 
 exports[`an agent's ai: block > refuses an_array 1`] = `"Agent has invalid ai: expected object"`;
 
@@ -182,6 +212,8 @@ exports[`an agent's older model: block > parses fractional_temperature 1`] = `
   },
 }
 `;
+
+exports[`an agent's older model: block > refuses ai_key_allowed_models 1`] = `"Agent has unsupported model key(s): allowed_models"`;
 
 exports[`an agent's older model: block > refuses ai_key_fallbacks 1`] = `"Agent has unsupported model key(s): fallbacks"`;
 

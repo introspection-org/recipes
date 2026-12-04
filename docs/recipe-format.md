@@ -143,6 +143,18 @@ answered. A model named under `openai` also runs as the same model under
 `openai-codex` when Pi is logged in to ChatGPT and has no OpenAI key, whether
 it is the `ai.model` or a fallback; that alias also applies only to subagents.
 
+`ai.allowed_models` MAY list other `<provider>/<model_id>` models a caller
+may start the agent on as a subagent, through the `agent` tool's `model`
+argument (see [Choosing a run's model](agent-composition.md#choosing-a-runs-model)).
+The list MUST NOT be empty or repeat an entry. The agent's `ai.model` is always
+allowed and need not be listed. Allowing models never changes the default: a
+run started without `model` runs on `ai.model`. A run started on an allowed
+model keeps the agent's other `ai` settings, its `ai.fallbacks` and the
+`openai-codex` alias included, which apply after the chosen model as they do
+after `ai.model`. A derived agent inherits the list until it declares
+`ai.model`, which starts a fresh `ai` block; a list it declares replaces the
+inherited one. Only agents declare it; a judge's `ai` block refuses it.
+
 `phases` MAY list, in order, the phases the agent moves through. An entry is
 either a name, the prefix of its step skills (`build` for `build-draft`), or
 `{ name, skills }`, naming its step skills whatever they are called. A skill

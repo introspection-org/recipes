@@ -11,6 +11,7 @@ import {
 import { loadMemoryIndex } from "./memory.js";
 import { registerMemoryContext } from "./memory-context.js";
 import { DEFAULT_SUBAGENT_CONCURRENCY } from "./run-controller.js";
+import { checkedRunModel, runModelFields } from "./recipe/run-model.js";
 import {
   createAgentBatches,
   type AgentBatches,
@@ -952,16 +953,7 @@ export function createRecipesExtension(
       if (!state || !localAgentContext) {
         throw new Error("No recipe session is active");
       }
-      const run = await runChildAgent(
-        state,
-        input.name,
-        input.prompt,
-        input.label,
-        localAgentContext,
-        input.onUpdate,
-        input.cwd,
-        input.admit,
-      );
+      const run = await runChildAgent(state, localAgentContext, input);
       return controllerSummary(run);
     },
     async wait(id, signal, options) {
@@ -1819,20 +1811,18 @@ export function createRecipesExtension(
 
   async function runChildAgent(
     launchState: RecipeLaunchState,
-    agentName: string,
-    prompt: string,
-    label: string | undefined,
     ctx: ExtensionContext,
-    onUpdate?: (summary: AgentRunSummary) => void | Promise<void>,
-    requestedCwd?: string,
-    admit?: () => true | Promise<void>,
+    input: Parameters<AgentRunController["start"]>[0],
   ): Promise<ChildRun> {
+    const { name: agentName, prompt, label, onUpdate, admit } = input;
+    // Checked against its agent before anything starts.
+    const runModel = checkedRunModel(launchState.resolvedRecipe, input);
     if (label !== undefined && messages.hasName(label)) {
       throw new Error(
         `An agent named "${label}" is already running in this session; pick another label.`,
       );
     }
-    const where = runCwd(launchState.cwd, requestedCwd);
+    const where = runCwd(launchState.cwd, input.cwd);
     const id = nextChildRunId();
     const inbox = createRunnerInbox(() => run!.runner);
     // `notifyUpdate` reads it and can run before the run record exists.
@@ -1869,6 +1859,7 @@ export function createRecipesExtension(
       workspaceDir: where.cwd,
       env,
       agentName,
+      runModel,
       modelRegistry: ctx.modelRegistry,
       agentRunId: id,
       // Runs the child starts in turn arrive already attributed to it, and their usage counts as its own.
@@ -1892,6 +1883,7 @@ export function createRecipesExtension(
           agent_name: run.agent,
           invocation_name: run.agent,
           depth: 1,
+          ...runModelFields(runModel),
           event,
         });
       },
@@ -1920,6 +1912,7 @@ export function createRecipesExtension(
       toolCalls: [],
       streaming: new Map(),
       ...(where.shown ? { cwd: where.shown } : {}),
+      ...runModel,
       runner,
       promise: Promise.resolve(undefined as never),
       notifyUpdate,

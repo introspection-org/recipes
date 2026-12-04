@@ -10,9 +10,11 @@ export {
   RecipeMcpEnvironmentInUseError,
   RecipeModelError,
   RecipeModelTransportError,
+  RecipeRunModelError,
 } from "./api/session.js";
 export type {
   CreateAgentSessionOptions,
+  RecipeRunModel,
   RecipeSessionHandle,
   RecipeSessionOtelOptions,
 } from "./api/session.js";

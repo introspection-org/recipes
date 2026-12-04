@@ -4,9 +4,11 @@ export {
   RecipeMcpEnvironmentInUseError,
   RecipeModelError,
   RecipeModelTransportError,
+  RecipeRunModelError,
 } from "../session.js";
 export type {
   CreateAgentSessionOptions,
+  RecipeRunModel,
   RecipeSessionHandle,
   RecipeSessionOtelOptions,
 } from "../session.js";

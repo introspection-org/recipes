@@ -805,6 +805,7 @@ describe("npm package boundary", () => {
       "RecipeModelError",
       "RecipeModelTransportError",
       "RecipeResolutionError",
+      "RecipeRunModelError",
       "createAgentSession",
       "resolveRecipe",
     ]);

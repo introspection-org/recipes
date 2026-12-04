@@ -190,6 +190,18 @@ await delegated.run(child, prompt, (input) => child.session.prompt(input));
 `delegated.interrupt(child)` ends the loop and interrupts the child's runs;
 disposing the child shuts its controller down.
 
+A run the `agent` tool starts with `model` or `thinking_level` reaches the
+controller's `start` as `model` and `thinkingLevel`, already checked against
+the agent's `ai.model` and `ai.allowed_models`. A host's own controller passes
+them on as `runModel: { model, thinkingLevel }`, which runs the child on that
+model and thinking level, with its credential from `credentials`, and throws
+`RecipeRunModelError` for a model the agent does not allow; it records them as
+the run summary's `model` and `thinking_level`. A run whose summary does not
+record them, from a controller that ignores them, is closed at once and the
+call fails, so no run silently uses another model. The default in-process
+controller does all of this itself. See
+[Choosing a run's model](agent-composition.md#choosing-a-runs-model).
+
 `onEvent` observes the root Pi session. `onAgentRunEvent` observes each event
 from the default in-process children, at every depth, as an `AgentRunEvent`
 envelope containing the run id, parent id (`root` for the root's children, the

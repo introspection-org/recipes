@@ -196,17 +196,19 @@ export function parseInputLines(
   );
 }
 
-/** The fingerprint of what a line asks: a changed prompt, agent or folder is a different question. */
+/** The fingerprint of what a line asks: a changed prompt, agent, folder or model is a different question. */
 export function inputFingerprint(
   agent: string,
   line: BatchInputLine,
   folder?: string,
+  model?: string,
 ): string {
   const hash = createHash("sha256")
     .update(agent)
     .update("\0")
     .update(line.prompt);
   if (folder) hash.update("\0cwd\0").update(folder);
+  if (model) hash.update("\0model\0").update(model);
   // What built the prompt is part of the question: the same prompt with a newer
   // resume state answers again, so its result carries the state to record.
   if (line.built) hash.update("\0").update(JSON.stringify(line.built));

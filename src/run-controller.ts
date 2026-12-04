@@ -30,6 +30,11 @@ import type { ApiLocalConfig } from "./api-bindings.js";
 import type { RecipeClockOptions } from "./clock.js";
 import type { MemoryContextOverride, MemoryContextSource } from "./memory.js";
 import type { ResolvedRecipe } from "./recipe/resolve.js";
+import {
+  checkedRunModel,
+  runModelFields,
+  type RecipeRunModel,
+} from "./recipe/run-model.js";
 
 /** How many subagent runs of one session run at once, unless the host sets another limit. */
 export const DEFAULT_SUBAGENT_CONCURRENCY = 4;
@@ -93,6 +98,8 @@ export interface InProcessRunControllerOptions {
 interface ChildRun {
   summary: AgentRunSummary;
   cwd: string;
+  /** The model and thinking level its caller chose, checked against its agent. */
+  runModel: RecipeRunModel;
   handle: IsolatedChildSessionHandle | null;
   settled: Promise<void>;
   onUpdate?: ((summary: AgentRunSummary) => void | Promise<void>) | undefined;
@@ -238,6 +245,10 @@ export function createInProcessRunController(
           ...(opts.sessionFactory
             ? { sessionFactory: opts.sessionFactory }
             : {}),
+          ...(run.runModel.model !== undefined ||
+          run.runModel.thinkingLevel !== undefined
+            ? { runModel: run.runModel }
+            : {}),
           agentRunId: run.summary.agent_run_id,
           depth,
           ...(opts.messages && run.inbox
@@ -263,6 +274,7 @@ export function createInProcessRunController(
               agent_name: run.summary.agent_name,
               invocation_name: run.summary.invocation_name,
               depth,
+              ...runModelFields(run.runModel),
               event,
             });
             const record = event as {
@@ -351,9 +363,11 @@ export function createInProcessRunController(
         );
       }
       const where = runCwd(opts.cwd, input.cwd);
+      const runModel = checkedRunModel(opts.recipe, input);
       const id = `agent-run-${randomUUID().slice(0, 8)}`;
       const run: ChildRun = {
         cwd: where.cwd,
+        runModel,
         summary: {
           agent_run_id: id,
           invocation_name: input.name,
@@ -364,6 +378,7 @@ export function createInProcessRunController(
           started_at: Date.now(),
           last_activity_at: Date.now(),
           ...(where.shown ? { cwd: where.shown } : {}),
+          ...runModelFields(runModel),
         },
         handle: null,
         settled: Promise.resolve(),

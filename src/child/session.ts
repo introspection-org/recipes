@@ -9,6 +9,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { resolveRecipeAgentModels } from "../model-binding.js";
 import { applyRecipeAgentModelConfigToModel } from "../recipe/model.js";
+import { agentWithRunModel, type RecipeRunModel } from "../recipe/run-model.js";
 import {
   MAX_AGENT_RUN_DEPTH,
   createDelegatedRuns,
@@ -51,6 +52,8 @@ export interface CreateIsolatedChildSessionOptions {
   credentialsResolved?: boolean;
   modelOverride?: Model<Api>;
   modelFallbacks?: readonly Model<Api>[];
+  /** The model and thinking level this run's caller chose (see `runModel` on the session). */
+  runModel?: RecipeRunModel;
   otel?: RecipeSessionOtelOptions;
   onEvent?: (event: AgentSessionEvent) => void;
   /** The run this child serves; its own runs are attributed to it. */
@@ -116,7 +119,10 @@ export async function createIsolatedChildSession(
   const nestedFactory: CreateIsolatedChildSessionOptions["sessionFactory"] =
     registry
       ? async (options) => {
-          const agent = options.recipe.selectAgent(options.agentName);
+          const agent = agentWithRunModel(
+            options.recipe.selectAgent(options.agentName),
+            options.runModel,
+          );
           const env = options.env ?? process.env;
           const {
             models: [model, ...fallbacks],
@@ -163,6 +169,7 @@ export async function createIsolatedChildSession(
       ...(opts.modelFallbacks?.length
         ? { modelFallbacks: opts.modelFallbacks }
         : {}),
+      ...(opts.runModel ? { runModel: opts.runModel } : {}),
       ...(opts.otel ? { otel: opts.otel } : {}),
       ...(opts.onEvent ? { onEvent: opts.onEvent } : {}),
       mcpRuntimeDir,

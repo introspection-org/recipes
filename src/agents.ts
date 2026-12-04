@@ -22,6 +22,15 @@ import type { AgentBatchSummary, AgentBatches } from "./batch/agent-batches.js";
 import type { AgentArguments } from "./agent-tool/arguments.js";
 import { AGENT_ARGUMENTS } from "./agent-tool/arguments.generated.js";
 import { elapsed } from "./skill-progress.js";
+import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import type { RecipeAgentModelConfig } from "./recipe/model.js";
+import {
+  allowedRunModels,
+  checkRunModel,
+  notStartedOnRunModel,
+  startedOnRunModel,
+  type RecipeRunModel,
+} from "./recipe/run-model.js";
 
 /** Portable lifecycle contract for Recipe agent runs. */
 export type AgentRunStatus =
@@ -78,6 +87,10 @@ export interface AgentRunSummary {
   usage?: AgentRunUsage;
   /** The folder the run works in, when it is not its parent's working directory. */
   cwd?: string;
+  /** The `<provider>/<model_id>` the run was started on, when its caller chose one other than its agent's `ai.model`. */
+  model?: string;
+  /** The thinking level the run was started with, when its caller chose one. */
+  thinking_level?: ThinkingLevel;
 }
 
 const ACTIVITY_CHARS = 40;
@@ -189,6 +202,10 @@ export interface AgentRunEvent {
   agent_name: string;
   invocation_name: string;
   depth: number;
+  /** The `<provider>/<model_id>` the run was started on, when its caller chose one other than its agent's `ai.model`. */
+  model?: string;
+  /** The thinking level the run was started with, when its caller chose one. */
+  thinking_level?: ThinkingLevel;
   event: AgentSessionEvent;
 }
 
@@ -238,6 +255,13 @@ export interface AgentRunController {
     label?: string;
     /** The folder the run works in, relative to the parent's working directory; checked before the run starts. */
     cwd?: string;
+    /**
+     * `<provider>/<model_id>` to run on instead of the agent's `ai.model`: its
+     * `ai.model` or one of its `ai.allowed_models`, else `start` throws.
+     */
+    model?: string;
+    /** Overrides the agent's `ai.thinking_level` for this run. */
+    thinkingLevel?: ThinkingLevel;
     onUpdate?: (summary: AgentRunSummary) => void | Promise<void>;
     /**
      * Asked when the run gets its session slot: true starts it. Otherwise it gives the
@@ -270,9 +294,21 @@ function terminal(run: AgentRunSummary): boolean {
   return run.status !== "running";
 }
 
+/** ` on openai/gpt-5 (thinking high)`: what a run's caller chose for it, or nothing. */
+export function runModelText(run: {
+  model?: string;
+  thinking_level?: string;
+}): string {
+  const model = run.model ? ` on ${run.model}` : "";
+  const thinking = run.thinking_level
+    ? ` (thinking ${run.thinking_level})`
+    : "";
+  return `${model}${thinking}`;
+}
+
 /** The run id leads; the agent and label only describe it. */
 function runLine(run: AgentRunSummary): string {
-  const cwd = run.cwd ? ` in ${run.cwd}` : "";
+  const cwd = `${run.cwd ? ` in ${run.cwd}` : ""}${runModelText(run)}`;
   const state = terminal(run)
     ? runTotals(run)
     : `${run.status}${run.usage || run.blocked !== undefined ? ` · ${runProgress(run)}` : ""}`;
@@ -353,9 +389,9 @@ export function batchTotals(batch: AgentBatchSummary): string {
   ].join(" · ");
 }
 
-/** `batch batch-1a2b (explorer) [6 rows · 3 done · 2 running · 1 queued · ↑12k ↓3k · $0.120] results: <path>`, or its outcome once it ends. */
+/** `batch batch-1a2b (explorer on openai/gpt-5) [6 rows · 3 done · 2 running · 1 queued · ↑12k ↓3k · $0.120] results: <path>`, or its outcome once it ends. */
 function batchLine(batch: AgentBatchSummary): string {
-  return `batch ${batch.batch_id} (${batch.agent}) [${[`${batch.rows} rows`, ...batchState(batch), ...batchUsage(batch)].join(" · ")}] results: ${batch.results_path}`;
+  return `batch ${batch.batch_id} (${batch.agent}${runModelText(batch)}) [${[`${batch.rows} rows`, ...batchState(batch), ...batchUsage(batch)].join(" · ")}] results: ${batch.results_path}`;
 }
 
 /** What a paused batch's line ends with: how to resume it. */
@@ -440,6 +476,41 @@ function batchResult(batch: AgentBatchSummary, text: string) {
 
 const UNKNOWN_RUN = /unknown agent run|agent run not found/i;
 
+/** A role's `ai` block, when the host passed its definition. */
+function modelConfigOf(
+  agents: ReadonlyMap<string, unknown>,
+  name: string,
+): RecipeAgentModelConfig | undefined {
+  const definition = agents.get(name);
+  return definition && typeof definition === "object"
+    ? (definition as { modelConfig?: RecipeAgentModelConfig }).modelConfig
+    : undefined;
+}
+
+/** The model and thinking level a call asks a run of `name` to start on, refused unless its agent allows the model. */
+function requestedRunModel(
+  agents: ReadonlyMap<string, unknown>,
+  name: string,
+  params: AgentToolInput,
+): RecipeRunModel {
+  return checkRunModel(name, modelConfigOf(agents, name), {
+    ...(params.model !== undefined ? { model: params.model } : {}),
+    ...(params.thinking_level !== undefined
+      ? { thinkingLevel: params.thinking_level }
+      : {}),
+  });
+}
+
+/** `reviewer: anthropic/claude-x (default), openai/gpt-y`: the roles a caller may start on another model. */
+function allowedModelsText(agents: ReadonlyMap<string, unknown>): string[] {
+  return [...agents.keys()].flatMap((name) => {
+    const [first, ...others] = allowedRunModels(modelConfigOf(agents, name));
+    return others.length > 0
+      ? [`${name}: ${first} (default), ${others.join(", ")}`]
+      : [];
+  });
+}
+
 export function createAgentTool(
   controller: AgentRunController,
   agents: ReadonlyMap<string, unknown>,
@@ -463,6 +534,11 @@ export function createAgentTool(
       "Omit action to start one child with name and prompt; it returns a run id at once. Its result reaches you when it finishes: carry on or end your turn.",
       "For a short check whose answer you need now, pass wait: true to get the result in the same call, or use wait with the run id.",
       `Available agent roles: ${[...agents.keys()].join(", ")}. Pass a role as name; use label to distinguish concurrent runs.`,
+      ...(allowedModelsText(agents).length > 0
+        ? [
+            `With start or batch, model starts a role on another model it allows, and thinking_level sets its thinking level: ${allowedModelsText(agents).join("; ")}.`,
+          ]
+        : []),
       "Use status, message, interrupt, or close with the run id `start` returned.",
       "Message steers a running child at the next message boundary; on a settled child it resumes the same session.",
       ...(opts.batches
@@ -488,11 +564,13 @@ export function createAgentTool(
               controller,
             );
           }
+          const runModel = requestedRunModel(agents, params.name, params);
           const run = await controller.start({
             name: params.name,
             prompt: params.prompt,
             label: params.label,
             ...(params.cwd ? { cwd: params.cwd } : {}),
+            ...runModel,
             // A waiting call shows only its header; the agents widget shows the run's progress.
             ...(params.wait
               ? {}
@@ -505,6 +583,14 @@ export function createAgentTool(
                   },
                 }),
           });
+          // A host's controller that cannot choose the model never runs on another silently.
+          if (!startedOnRunModel(run, runModel)) {
+            await controller.close(run.agent_run_id).catch(() => {});
+            return errorResult(
+              notStartedOnRunModel(run.agent_run_id),
+              controller,
+            );
+          }
           if (params.wait) return await waitFor(run, signal);
           return result(run, `Started ${runLine(run)}`);
         }
@@ -522,9 +608,11 @@ export function createAgentTool(
               controller,
             );
           }
+          const runModel = requestedRunModel(agents, params.name, params);
           const batch = opts.batches.start({
             name: params.name,
             input: params.input,
+            ...runModel,
             ...(params.concurrency !== undefined
               ? { concurrency: params.concurrency }
               : {}),

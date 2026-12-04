@@ -96,6 +96,12 @@ export interface RunBatchOptions extends Partial<Omit<BatchParams, "agent">> {
   onProgress?: (progress: BatchProgress) => Promise<void>;
   /** The folder a line's run works in, when not the caller's: part of what a resumed line must match. */
   lineFolder?: (customId: string) => string | undefined;
+  /**
+   * What the lines' runs start on when not their agent's own model and
+   * thinking level, such as `openai/gpt-5 high`: part of what a resumed line
+   * must match. The controller starts them on it.
+   */
+  runModel?: string;
   /** Awaited before each line's session starts, so a host can hold new lines; resolve it on a stop too. */
   beforeLine?: () => Promise<void>;
   /**
@@ -229,6 +235,7 @@ export async function runBatch(
     onProgress,
     onResult,
     lineFolder,
+    runModel,
     beforeLine,
     checkOutput,
     files = nodeBatchFiles,
@@ -278,6 +285,7 @@ export async function runBatch(
     ...(cancel ? { cancel } : {}),
     ...(onProgress ? { onProgress } : {}),
     ...(lineFolder ? { lineFolder } : {}),
+    ...(runModel ? { runModel } : {}),
     ...(beforeLine ? { beforeLine } : {}),
     ...(onResult ? { onResult } : {}),
     ...(checkOutput ? { checkOutput } : {}),

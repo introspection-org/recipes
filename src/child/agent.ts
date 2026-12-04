@@ -12,6 +12,7 @@ import {
 } from "./session.js";
 import { resolveRecipeAgentModels } from "../model-binding.js";
 import { applyRecipeAgentModelConfigToModel } from "../recipe/model.js";
+import { agentWithRunModel, type RecipeRunModel } from "../recipe/run-model.js";
 import { type ResolvedRecipe } from "../recipe/resolve.js";
 
 export interface CreateRecipeChildAgentRunnerOptions {
@@ -19,6 +20,8 @@ export interface CreateRecipeChildAgentRunnerOptions {
   recipe: ResolvedRecipe;
   workspaceDir: string;
   agentName: string;
+  /** The model and thinking level this run's caller chose, one its agent allows. */
+  runModel?: RecipeRunModel;
   env?: NodeJS.ProcessEnv;
   credentials?: CredentialStore;
   modelRegistry?: ModelRegistry;
@@ -228,7 +231,11 @@ class RecipeChildAgentSessionRunner implements RecipeChildAgentRunner {
   async start(): Promise<void> {
     if (this.session) return;
 
-    const resolved = this.opts.recipe.selectAgent(this.opts.agentName);
+    // The caller's model leads, and the agent's `ai.fallbacks` still follow it.
+    const resolved = agentWithRunModel(
+      this.opts.recipe.selectAgent(this.opts.agentName),
+      this.opts.runModel,
+    );
     const {
       models: [first, ...fallbacks],
       credentials,
@@ -254,6 +261,7 @@ class RecipeChildAgentSessionRunner implements RecipeChildAgentRunner {
       credentialsResolved: true,
       modelOverride: model,
       ...(fallbacks.length > 0 ? { modelFallbacks: fallbacks } : {}),
+      ...(this.opts.runModel ? { runModel: this.opts.runModel } : {}),
       onEvent: (event) => this.handleSessionEvent(event),
       ...(this.opts.agentRunId ? { agentRunId: this.opts.agentRunId } : {}),
       ...(this.opts.modelRegistry

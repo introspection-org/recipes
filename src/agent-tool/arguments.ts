@@ -21,6 +21,11 @@ export interface AgentArguments {
   message?: string;
   /** With start or batch: the folder the run works in, absolute or relative to your working directory. Default: your working directory. */
   cwd?: string;
+  /** With start or batch: the `<provider>/<model_id>` the run, or every row, starts on: the role's default model or another it allows. Default: its default. */
+  model?: string;
+  /** With start or batch: the thinking level the run, or every row, uses instead of the role's own. */
+  thinking_level?:
+    "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
   /** With start or batch: return the child's result, or the batch's outcome, in this call. */
   wait?: boolean;
   /** With batch: the rows ({ custom_id, prompt, metadata?, cwd? }), or a .jsonl file of them; a row's cwd overrides the call's. */

@@ -2,9 +2,16 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
+import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { AgentRunController, AgentRunSummary } from "../agents.js";
 import { combinedUsage } from "../child/agent-completions.js";
 import { resolveRunCwd } from "../agent-tool/run-cwd.js";
+import {
+  notStartedOnRunModel,
+  runModelFields,
+  startedOnRunModel,
+  type RecipeRunModel,
+} from "../recipe/run-model.js";
 import type { BatchOutcome, RunBatchOptions } from "./index.js";
 import {
   parseInputLine,
@@ -21,6 +28,10 @@ interface AgentBatchRequest {
   directory?: string;
   /** The folder every row's run works in, relative to the session's working directory. */
   cwd?: string;
+  /** The model every row's run starts on, one its agent allows (`AgentRunController.start`'s `model`). */
+  model?: string;
+  /** The thinking level every row's run uses instead of its agent's. */
+  thinkingLevel?: ThinkingLevel;
   /** Rows in a row that fail fast before the batch pauses; 0 never pauses. Default 3. */
   pause_after_failures?: number;
   /** How soon after its start a failed row counts as failing fast. Default 60. */
@@ -31,6 +42,10 @@ interface AgentBatchRequest {
 export interface AgentBatchSummary {
   batch_id: string;
   agent: string;
+  /** The model its rows were started on, when the call chose one. */
+  model?: string;
+  /** The thinking level its rows were started with, when the call chose one. */
+  thinking_level?: ThinkingLevel;
   rows: number;
   running: number;
   queued: number;
@@ -173,8 +188,20 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
         runCwd || rowCwds.size > 0
           ? `\u0000${JSON.stringify([runCwd ?? null, [...rowCwds].sort()])}`
           : "";
+      // So is the model: the same rows on another model are another batch, never resumed from these results.
+      const asked: RecipeRunModel = {
+        ...(request.model !== undefined ? { model: request.model } : {}),
+        ...(request.thinkingLevel !== undefined
+          ? { thinkingLevel: request.thinkingLevel }
+          : {}),
+      };
+      const runModel =
+        Object.keys(asked).length > 0
+          ? JSON.stringify([asked.model ?? null, asked.thinkingLevel ?? null])
+          : undefined;
+      const model = runModel ? `\u0000${runModel}` : "";
       const batchId = `batch-${createHash("sha256")
-        .update(`${request.name}\u0000${key}${folders}`)
+        .update(`${request.name}\u0000${key}${folders}${model}`)
         .digest("hex")
         .slice(0, 12)}`;
       const existing = batches.get(batchId);
@@ -232,6 +259,7 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
             const run = await deps.controller.start({
               ...input,
               ...(at ? { cwd: at } : {}),
+              ...asked,
               // Checked when the row gets its session slot, so a row queued for one holds too.
               admit() {
                 if (anyBlocked() || summary.paused !== undefined)
@@ -249,6 +277,11 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
               },
             });
             runIds.add(run.agent_run_id);
+            // A host's controller that cannot choose the model fails the row, never runs it on another.
+            if (!startedOnRunModel(run, asked)) {
+              await deps.controller.close(run.agent_run_id).catch(() => {});
+              throw new Error(notStartedOnRunModel(run.agent_run_id));
+            }
             return run;
           } catch (error) {
             release?.();
@@ -285,6 +318,7 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
       const summary: AgentBatchSummary = {
         batch_id: batchId,
         agent: request.name,
+        ...runModelFields(asked),
         rows: rows.length,
         running: 0,
         queued: 0,
@@ -317,6 +351,7 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
             controller,
             directory,
             lineFolder,
+            ...(runModel ? { runModel } : {}),
             beforeLine: async () => {
               while (anyBlocked() && !stop.signal.aborted) await changed();
             },

@@ -146,6 +146,11 @@ import {
   type ResolvedRecipeAgent,
   type ResolvedRecipe,
 } from "./recipe/resolve.js";
+import {
+  agentWithRunModel,
+  RecipeRunModelError,
+  type RecipeRunModel,
+} from "./recipe/run-model.js";
 import { registerMemoryContext } from "./memory-context.js";
 import {
   loadMemoryIndex,
@@ -233,6 +238,16 @@ export interface CreateAgentSessionOptions {
    * Pi retries it, each with its credential in `credentials`.
    */
   modelFallbacks?: readonly Model<Api>[];
+  /**
+   * The model and thinking level this one session runs on instead of its
+   * agent's `ai.model` and `ai.thinking_level`, as the `agent` tool's `model`
+   * and `thinking_level` ask for a run. The model must be the agent's
+   * `ai.model` or one of its `ai.allowed_models`, or construction throws
+   * `RecipeRunModelError`; its credential comes from `credentials` as the
+   * agent's own model's would. A host whose own `runController` constructs
+   * children passes a run's `model` and `thinkingLevel` here.
+   */
+  runModel?: RecipeRunModel;
   /**
    * Retries a failing model gets before the session moves to the next of
    * `modelFallbacks`. Default 0: the first retry moves on. Pi's own
@@ -448,7 +463,13 @@ export interface RecipeSessionHandle {
   dispose(): Promise<void>;
 }
 
-export { RecipeCredentialError, RecipeModelError, RecipeModelTransportError };
+export {
+  RecipeCredentialError,
+  RecipeModelError,
+  RecipeModelTransportError,
+  RecipeRunModelError,
+};
+export type { RecipeRunModel };
 
 type MutableAgentSession = {
   agent?: { state?: { tools?: Array<{ parameters?: unknown }> } };
@@ -1529,17 +1550,20 @@ async function createSessionForAgent(
 export async function createAgentSession(
   opts: CreateAgentSessionOptions,
 ): Promise<RecipeSessionHandle> {
-  return createSessionForAgent(opts.recipe.selectAgent(opts.agentName), {
-    ...opts,
-    sessionRole: "root",
-  });
+  return createSessionForAgent(
+    agentWithRunModel(opts.recipe.selectAgent(opts.agentName), opts.runModel),
+    { ...opts, sessionRole: "root" },
+  );
 }
 
 /** @internal Construct a child with Recipes-owned lifecycle state. */
 export async function createAgentSessionInternal(
   opts: CreateAgentSessionInternalOptions,
 ): Promise<RecipeSessionHandle> {
-  return createSessionForAgent(opts.recipe.selectAgent(opts.agentName), opts);
+  return createSessionForAgent(
+    agentWithRunModel(opts.recipe.selectAgent(opts.agentName), opts.runModel),
+    opts,
+  );
 }
 
 function sessionMcpToolOrigin(

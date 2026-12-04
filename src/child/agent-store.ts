@@ -52,6 +52,10 @@ export interface ChildRunSnapshot {
   pricing?: UsagePricing;
   /** The folder the run works in, when it is not its parent's working directory. */
   cwd?: string;
+  /** The `<provider>/<model_id>` its caller started it on, when not its agent's `ai.model`. */
+  model?: string;
+  /** The thinking level its caller started it with. */
+  thinkingLevel?: string;
 }
 
 /** A copy of a run's persisted fields, without the live ones a run carries. */
@@ -70,6 +74,8 @@ export function snapshotOf(run: ChildRunSnapshot): ChildRunSnapshot {
     ...(run.usage ? { usage: { ...run.usage } } : {}),
     ...(run.pricing ? { pricing: { ...run.pricing } } : {}),
     ...(run.cwd ? { cwd: run.cwd } : {}),
+    ...(run.model ? { model: run.model } : {}),
+    ...(run.thinkingLevel ? { thinkingLevel: run.thinkingLevel } : {}),
   };
 }
 

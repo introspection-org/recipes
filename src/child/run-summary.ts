@@ -1,4 +1,5 @@
 /** A child run's summary, as the `agent` tool and the agents widget read it. */
+import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { toolActivity, type AgentRunSummary } from "../agents.js";
 import type { ChildRunSnapshot } from "./agent-store.js";
 import type { AgentStatusNote } from "./messages.js";
@@ -81,5 +82,9 @@ export function controllerSummary(
         }
       : {}),
     ...(run.cwd ? { cwd: run.cwd } : {}),
+    ...(run.model ? { model: run.model } : {}),
+    ...(run.thinkingLevel
+      ? { thinking_level: run.thinkingLevel as ThinkingLevel }
+      : {}),
   };
 }

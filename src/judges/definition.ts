@@ -145,6 +145,7 @@ function toDefinition(
   const ai = parseRecipeAgentAiConfig(
     `judge "${definition.name}"`,
     definition.ai,
+    "judge",
   );
   if (!ai?.name) {
     throw new JudgeDefinitionError(`${path}: a judge must declare ai.model`);

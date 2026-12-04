@@ -267,6 +267,63 @@ tool's `message`. Messaging works in the Pi extension's sessions; a host that
 embeds a root session through `createAgentSession` runs its subagents
 without it.
 
+## Choosing a Run's Model
+
+An agent runs on its `ai.model`. To let the person, or the lead agent, pick
+the model of one run, such as a second opinion from another model family,
+the agent lists the other models it may run on under `ai.allowed_models`:
+
+```yaml
+# agents/reviewer.yaml
+name: reviewer
+description: Independently review a change and report what is wrong with it.
+ai:
+  model: anthropic/claude-sonnet-4-5
+  thinking_level: medium
+  allowed_models:
+    - openai/gpt-5
+    - google/gemini-2.5-pro
+tools: [read, bash]
+```
+
+The lead starts it on one of them with `model`, and may set `thinking_level`
+for that run too:
+
+```json
+{
+  "name": "reviewer",
+  "prompt": "Review the diff on this branch against main.",
+  "model": "openai/gpt-5",
+  "thinking_level": "high"
+}
+```
+
+`model` is the agent's `ai.model` or one of its `ai.allowed_models`;
+anything else is refused before the run starts, with an error naming the
+models the agent allows, and an agent that lists none runs only on its
+`ai.model`. `thinking_level` is any level `ai.thinking_level` accepts and
+overrides it for that run. Without them the run is what it always was. The
+`agent` tool's description lists each role's allowed models, so the lead
+knows what it may pick.
+
+The run keeps the agent's other `ai` settings. In a local Pi its
+`ai.fallbacks` still follow the chosen model, and a chosen `openai/` model
+runs as `openai-codex/` on a ChatGPT login, as for `ai.model`. A host that
+passes its own credentials, such as a hosted runtime, runs the chosen model
+with its credential for that provider and no fallbacks; when it has none, or
+does not serve the model, the run fails with that error and never runs on
+another model. A host whose own `runController` constructs children receives
+`model` and `thinkingLevel` in `start` and passes them to `createAgentSession`
+as `runModel`, which checks them against the agent again; a run its summary
+does not show on the chosen model is closed and the call fails.
+
+The run's line names what was chosen (`run <id> (reviewer: <label>) on
+openai/gpt-5 (thinking high) [completed · …]`), as do its summary's `model`
+and `thinking_level` and every event recorded for it (`AgentRunEvent`). With
+`batch`, `model` and `thinking_level` apply to every row, and the same rows
+on another model are another batch, never resumed from the first one's
+results; to compare models, run one batch per model.
+
 ## Root Agents and Subagents
 
 An agent selected with `--agent` is a root agent. If its effective `subagents`

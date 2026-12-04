@@ -44,6 +44,15 @@ starts every row in that folder, as it does a single run, and a row's own
 before any row starts. `input` and `directory` still resolve from the
 session's working directory.
 
+`model` and `thinking_level` start every row on a model the role allows and
+at that thinking level, as they do a single run (see
+[Choosing a run's model](agent-composition.md#choosing-a-runs-model)); the
+batch's line names them (`batch <id> (reviewer on openai/gpt-5) [...]`).
+They apply to the whole batch, not per row: a batch is one role on one
+configuration, and the same rows on another model are another batch, with
+its own id and results, never resumed from the first. To compare models, run
+one batch per model.
+
 ## Waiting and results
 
 `wait: true` on the `batch` call starts the batch and waits in the same call;

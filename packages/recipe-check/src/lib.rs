@@ -4013,6 +4013,11 @@ impl AiOwner {
         format!("{}.{suffix}", self.code)
     }
 
+    /// Whether its `ai:` block may declare `allowed_models`: an agent's may, a judge's may not.
+    fn allows_run_models(&self) -> bool {
+        self.code == "agent"
+    }
+
     fn providers_code(&self, suffix: &str) -> String {
         format!("{}.{}{suffix}", self.code, self.providers)
     }
@@ -4071,12 +4076,26 @@ pub(crate) fn validate_ai_block(
         "options",
         "providers",
     ];
-    for key in ai.keys().filter(|key| !AI_KEYS.contains(&key.as_str())) {
+    // Only an agent is started by a caller who may pick its model.
+    const AGENT_AI_KEYS: &[&str] = &[
+        "model",
+        "fallbacks",
+        "allowed_models",
+        "thinking_level",
+        "options",
+        "providers",
+    ];
+    let keys = if owner.allows_run_models() {
+        AGENT_AI_KEYS
+    } else {
+        AI_KEYS
+    };
+    for key in ai.keys().filter(|key| !keys.contains(&key.as_str())) {
         ctx.error(
             owner.code("ai_key_unknown"),
             path,
             format!("{label} ai contains unknown field '{key}'"),
-            Some(format!("supported fields: {}", AI_KEYS.join(", "))),
+            Some(format!("supported fields: {}", keys.join(", "))),
         );
     }
     let model_name = obj_string(ai, "model");
@@ -4102,6 +4121,12 @@ pub(crate) fn validate_ai_block(
     }
     if let Some(value) = ai.get("fallbacks") {
         validate_ai_fallbacks(value, path, owner, ctx);
+    }
+    if let Some(value) = ai
+        .get("allowed_models")
+        .filter(|_| owner.allows_run_models())
+    {
+        validate_ai_allowed_models(value, path, owner, ctx);
     }
     if let Some(value) = ai.get("thinking_level") {
         if !value.as_str().is_some_and(|level| {
@@ -4201,6 +4226,59 @@ fn validate_ai_fallbacks(value: &JsonValue, path: &str, owner: &AiOwner, ctx: &m
             ),
             None => ctx.error(
                 owner.code("ai.fallbacks_invalid"),
+                path,
+                not_a_list.clone(),
+                None::<String>,
+            ),
+        }
+    }
+}
+
+/// An agent's `ai.allowed_models`: the models besides `ai.model` a caller may
+/// start it on. A non-empty list of distinct `<provider>/<model_id>` strings.
+fn validate_ai_allowed_models(
+    value: &JsonValue,
+    path: &str,
+    owner: &AiOwner,
+    ctx: &mut CheckContext,
+) {
+    let not_a_list = format!(
+        "{} ai.allowed_models must be a non-empty list of '<provider>/<model_id>' strings",
+        owner.label
+    );
+    let Some(models) = value.as_array().filter(|models| !models.is_empty()) else {
+        ctx.error(
+            owner.code("ai.allowed_models_invalid"),
+            path,
+            not_a_list,
+            Some("list the models a caller may start this agent on, or omit ai.allowed_models"),
+        );
+        return;
+    };
+    let mut seen = HashSet::new();
+    for model in models {
+        match model.as_str().map(str::trim) {
+            Some(spec) if !valid_model_spec(spec) => ctx.error(
+                owner.code("ai.allowed_model_invalid"),
+                path,
+                format!(
+                    "{} has invalid ai.allowed_models entry '{spec}' - expected '<provider>/<model_id>'",
+                    owner.subject
+                ),
+                Some("use an available provider and model identifier"),
+            ),
+            Some(spec) if !seen.insert(spec.to_owned()) => ctx.error(
+                owner.code("ai.allowed_model_duplicate"),
+                path,
+                format!(
+                    "{} lists ai.allowed_models entry '{spec}' more than once",
+                    owner.subject
+                ),
+                None::<String>,
+            ),
+            Some(_) => {}
+            None => ctx.error(
+                owner.code("ai.allowed_models_invalid"),
                 path,
                 not_a_list.clone(),
                 None::<String>,
@@ -8191,6 +8269,58 @@ mod tests {
                 report.diagnostics
             );
         }
+    }
+
+    #[test]
+    fn checks_agent_ai_allowed_models() {
+        let manifest = r#"{"name":"acme","pi":{}}"#;
+        let check = |allowed: &str| {
+            let agent = format!(
+                "name: reviewer\nai:\n  model: anthropic/claude-sonnet-5-5\n  allowed_models: {allowed}\n"
+            );
+            check_recipe_files(&recipe_files(&[
+                ("package.json", manifest),
+                ("agents/reviewer.yaml", &agent),
+            ]))
+        };
+
+        let report =
+            check("[openai/gpt-6-luna, ' google/gemini-3-pro', anthropic/claude-sonnet-5-5]");
+        assert!(report.valid, "{:?}", report.diagnostics);
+
+        for (allowed, code) in [
+            ("[]", "agent.ai.allowed_models_invalid"),
+            ("openai/gpt-6-luna", "agent.ai.allowed_models_invalid"),
+            ("[openai/gpt-6-luna, 3]", "agent.ai.allowed_models_invalid"),
+            ("[gpt-6-luna]", "agent.ai.allowed_model_invalid"),
+            (
+                "[openai/gpt-6-luna, ' openai/gpt-6-luna']",
+                "agent.ai.allowed_model_duplicate",
+            ),
+        ] {
+            let report = check(allowed);
+            assert!(!report.valid, "{allowed}");
+            assert!(
+                report
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.code == code),
+                "{allowed}: {:?}",
+                report.diagnostics
+            );
+        }
+
+        // A judge is never started by a caller, so its ai block has no allowed_models.
+        let errors = judge_ai_errors(&serde_json::json!({
+            "model": "openai/gpt-6-luna",
+            "allowed_models": ["anthropic/claude-sonnet-5-5"],
+        }));
+        assert!(
+            errors
+                .iter()
+                .any(|message| message.contains("unknown field 'allowed_models'")),
+            "{errors:?}"
+        );
     }
 
     fn session_codes(agent_tail: &str) -> Vec<(String, Severity)> {
