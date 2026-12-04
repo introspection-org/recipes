@@ -2151,33 +2151,85 @@ export function recipeDependencySkillResources(
     "dependencies",
     "peerDependencies",
   ])) {
-    const raw = readJsonFile(join(packageDir, "package.json"));
-    const pi = piPackageManifestBlock(raw);
-    if (!pi || pi.skills === undefined) continue;
-    const owner = `Dependency ${name}`;
-    if (
-      !Array.isArray(pi.skills) ||
-      pi.skills.some((item) => typeof item !== "string" || !item.trim())
-    ) {
-      throw new RecipePackageError(
-        `${owner} package.json#pi.skills must be an array of non-empty strings`,
-      );
-    }
-    const pkg: RecipePackageManifest = {
-      name,
-      version: stringValue(raw.version) ?? "0.0.0",
-      path: packageDir,
-      resources: {
-        ...emptyResources(),
-        skills: stringArray(pi.skills).map(normalizeResourcePath),
-      },
-      channels: [],
-      documents: [],
-      mcp: { manifests: [], servers: [] },
-    };
-    for (const path of resolvePiPackageResourcePaths(pkg, "skills", owner)) {
+    const paths = dependencyResourcePaths(name, packageDir, "skills");
+    for (const path of paths ?? []) {
       resources.push({ path, packageDir, dependency: name });
     }
   }
   return resources;
+}
+
+/**
+ * The paths an installed dependency's explicit `pi.<key>` resolves to inside
+ * the package, or undefined when it declares none (its folders are not
+ * discovered by convention). A malformed, unmatched or escaping declaration
+ * throws an error naming the dependency.
+ */
+function dependencyResourcePaths(
+  name: string,
+  packageDir: string,
+  key: "skills" | "agents",
+): string[] | undefined {
+  const raw = readJsonFile(join(packageDir, "package.json"));
+  const pi = piPackageManifestBlock(raw);
+  if (!pi || pi[key] === undefined) return undefined;
+  const owner = `Dependency ${name}`;
+  const declared = pi[key];
+  if (
+    !Array.isArray(declared) ||
+    declared.some((item) => typeof item !== "string" || !item.trim())
+  ) {
+    throw new RecipePackageError(
+      `${owner} package.json#pi.${key} must be an array of non-empty strings`,
+    );
+  }
+  const pkg: RecipePackageManifest = {
+    name,
+    version: stringValue(raw.version) ?? "0.0.0",
+    path: packageDir,
+    resources: {
+      ...emptyResources(),
+      [key]: stringArray(declared).map(normalizeResourcePath),
+    },
+    channels: [],
+    documents: [],
+    mcp: { manifests: [], servers: [] },
+  };
+  return resolvePiPackageResourcePaths(pkg, key, owner);
+}
+
+/** Where a package a `from:` names keeps its agents, or why it has none to give. */
+export type RecipeDependencyAgents =
+  /** Not in the Recipe's `dependencies` or `peerDependencies`. */
+  | { status: "undeclared" }
+  /** Declared, but Node does not resolve it from the Recipe directory. */
+  | { status: "uninstalled" }
+  /** Installed, with no `pi.agents`. */
+  | { status: "none"; packageDir: string }
+  | { status: "found"; packageDir: string; paths: string[] };
+
+/**
+ * The agent resources the Recipe's direct `dependencies` or
+ * `peerDependencies` entry `name` declares with an explicit `pi.agents`,
+ * resolved inside that package as `pi.skills` is. A Recipe reads them only as
+ * `from:` bases, never as agents of its own.
+ */
+export function recipeDependencyAgentResources(
+  recipeDir: string,
+  name: string,
+): RecipeDependencyAgents {
+  const root = resolve(recipeDir);
+  const packagePath = packageJsonPath(root);
+  const raw = packagePath ? readJsonFile(packagePath) : {};
+  if (
+    !Object.hasOwn(asRecord(raw.dependencies), name) &&
+    !Object.hasOwn(asRecord(raw.peerDependencies), name)
+  )
+    return { status: "undeclared" };
+  const packageDir = resolveDependencyDir(root, name);
+  if (!packageDir) return { status: "uninstalled" };
+  const paths = dependencyResourcePaths(name, packageDir, "agents");
+  return paths
+    ? { status: "found", packageDir, paths }
+    : { status: "none", packageDir };
 }

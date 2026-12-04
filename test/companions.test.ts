@@ -402,6 +402,7 @@ describe("Recipes' optionalDependencies", () => {
     "packages/search",
     "packages/issues",
     "packages/signature",
+    "packages/code-review",
   ];
   const workspacePackages = companionDirs.map(
     (dir) =>
@@ -457,9 +458,11 @@ describe("Recipes' optionalDependencies", () => {
           "@introspection-ai/recipes",
         );
       }
-      for (const file of readdirSync(join(dir, "src")).filter((entry) =>
-        entry.endsWith(".ts"),
-      )) {
+      // A companion of agents and skills has no source.
+      const sources = existsSync(join(dir, "src"))
+        ? readdirSync(join(dir, "src"))
+        : [];
+      for (const file of sources.filter((entry) => entry.endsWith(".ts"))) {
         for (const match of readFileSync(
           join(dir, "src", file),
           "utf8",
