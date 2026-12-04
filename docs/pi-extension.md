@@ -99,6 +99,23 @@ Any other of the agent's skills is a helper: reading it never changes the phase,
 ⧈ Introspection build ✓ brainstorm ▸ draft · eval run ○ review ○ deploy · 12:04
 ```
 
+A phase can name its steps instead of matching them by prefix, so a skill that shares the steps' prefix but is not a step, such as a reference the agent reads along the way, stays a helper:
+
+```yaml
+skills: [ar-connect, ar-scan, ar-review, ar-fix, ar-standards]
+phases:
+  - name: check
+    skills: [ar-connect, ar-scan, ar-review, ar-fix]
+```
+
+Its steps show without the prefix they all share, and `ar-standards` shows as a helper while it is read:
+
+```text
+⧈ Introspection check ✓ connect ▸ scan · ar standards ○ review ○ fix · 04:12
+```
+
+Both forms can be mixed in one list; a phase that lists its skills takes only those.
+
 A helper read counts the same way a step read does: a glance at its top (fewer than 100 lines, or `head`) doesn't. While the clock is paused the step shows ⏸ as before, and a resumed session restores phase, step and helper from its earlier reads. Without `phases`, the footer works as described above.
 
 A host that draws its own line (the platform's task chat) passes `onRecipeStep` to `createAgentSession`, with or without a UI. It receives the same step as data, `{ skill, phase?, steps: [{ name, state: "done" | "current" | "todo" }], paused, worked_ms, agents? }`, whenever the step changes, the clock starts or stops, or a subagent run starts or ends, not every second; `agents` counts the session's subagent runs running now and is absent when none is; the host runs the clock on from `worked_ms` while `paused` is false. A skill outside a phase has no `steps` and shows by `skill`.

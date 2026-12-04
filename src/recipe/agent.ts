@@ -203,10 +203,13 @@ export interface RecipeAgentDefinition {
   skills: string[];
   /**
    * The phases the agent moves through, in order (`[build, improve]`): each
-   * is the prefix of its step skills (`build-draft`). Pi's footer shows the
-   * phase of the step last read; the agent's other skills are helpers.
+   * is the prefix of its step skills (`build-draft`), unless `phaseSkills`
+   * lists them. Pi's footer shows the phase of the step last read; the agent's
+   * other skills are helpers.
    */
   phases?: string[];
+  /** The step skills of each phase declared as `{ name, skills }`, by phase name. */
+  phaseSkills?: Record<string, string[]>;
   subagents: string[];
   systemInstructions?: RecipeSystemInstructions;
   /** The builder a batch turns a line's raw `input` into this agent's prompt with. */
@@ -294,6 +297,60 @@ function stringArray(value: unknown): string[] {
     : [];
 }
 
+/** A `phases` entry: a phase matched by prefix, or one that names its step skills. */
+function phaseEntry(
+  value: unknown,
+): { name: string; skills?: string[] } | undefined {
+  if (typeof value === "string")
+    return value.trim() ? { name: value.trim() } : undefined;
+  const entry = asRecord(value);
+  if (
+    Object.keys(entry).some((key) => key !== "name" && key !== "skills") ||
+    typeof entry.name !== "string" ||
+    !entry.name.trim() ||
+    !isNonEmptyStringArray(entry.skills) ||
+    entry.skills.length === 0
+  )
+    return undefined;
+  return { name: entry.name.trim(), skills: stringArray(entry.skills) };
+}
+
+function invalidPhases(value: unknown): string | undefined {
+  if (!Array.isArray(value))
+    return "phases must be an array of phase names or { name, skills } entries";
+  const entries = value.map(phaseEntry);
+  if (entries.some((entry) => !entry))
+    return "phases must be an array of phase names or { name, skills } entries";
+  const names = entries.map((entry) => entry!.name);
+  if (new Set(names).size !== names.length)
+    return "phases must not contain duplicate entries";
+  const listed = entries.flatMap((entry) => entry!.skills ?? []);
+  if (new Set(listed).size !== listed.length)
+    return "phases must not list a skill in more than one phase";
+  return undefined;
+}
+
+/** `phases`' names, and the step skills of each phase that lists them. */
+function parsePhases(value: unknown): {
+  phases: string[];
+  phaseSkills?: Record<string, string[]>;
+} {
+  const entries = (Array.isArray(value) ? value : [])
+    .map(phaseEntry)
+    .filter((entry) => entry !== undefined);
+  const listed = entries.filter((entry) => entry.skills);
+  return {
+    phases: entries.map((entry) => entry.name),
+    ...(listed.length
+      ? {
+          phaseSkills: Object.fromEntries(
+            listed.map((entry) => [entry.name, entry.skills!]),
+          ),
+        }
+      : {}),
+  };
+}
+
 function isNonEmptyStringArray(value: unknown): value is string[] {
   return (
     Array.isArray(value) &&
@@ -354,7 +411,11 @@ function invalidAgentField(data: Record<string, unknown>): string | undefined {
   ) {
     return "description must be a string";
   }
-  for (const key of ["tools", "skills", "phases", "subagents"] as const) {
+  if (Object.hasOwn(data, "phases")) {
+    const invalid = invalidPhases(data.phases);
+    if (invalid) return invalid;
+  }
+  for (const key of ["tools", "skills", "subagents"] as const) {
     // A `tools` mapping is checked with the selectors it shares with `mcp`.
     if (
       key === "tools" &&
@@ -802,9 +863,9 @@ function readRecipeAgentSources(
         skills: Object.hasOwn(data, "skills")
           ? stringArray(data.skills)
           : undefined,
-        phases: Object.hasOwn(data, "phases")
-          ? stringArray(data.phases)
-          : undefined,
+        ...(Object.hasOwn(data, "phases")
+          ? parsePhases(data.phases)
+          : { phases: undefined }),
         subagents: Object.hasOwn(data, "subagents")
           ? stringArray(data.subagents)
           : undefined,
@@ -930,6 +991,10 @@ function definitionsFromSources(
       skills: raw.skills ?? base?.skills ?? [],
       ...((raw.phases ?? base?.phases)
         ? { phases: raw.phases ?? base?.phases }
+        : {}),
+      // A child's `phases` replaces its parent's, the skills they list included.
+      ...((raw.phases ? raw.phaseSkills : base?.phaseSkills)
+        ? { phaseSkills: raw.phases ? raw.phaseSkills : base?.phaseSkills }
         : {}),
       subagents: raw.subagents ?? base?.subagents ?? [],
       systemInstructions: mergeSystemInstructions(

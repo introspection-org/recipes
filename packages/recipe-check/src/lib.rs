@@ -132,6 +132,8 @@ struct RawAgent {
     from: Option<String>,
     fields: HashSet<AgentField>,
     skills: Option<Vec<String>>,
+    /// The skills this file's `phases` list, when it declares `phases`.
+    phase_skills: Option<Vec<String>>,
     subagents: Option<Vec<String>>,
     tools: Option<McpToolSelectors>,
     mcp: Option<AgentMcpConfig>,
@@ -3426,6 +3428,10 @@ fn validate_agents(
         let agent = *agent;
         let (chain, end) = agents.chain(&name);
         validate_agent_inheritance(&name, &end, &agents, ctx);
+        // A base that may be a dependency's agent may provide the skills.
+        if matches!(end, ChainEnd::Root) {
+            validate_phase_skills(&name, &chain, &agent.path, ctx);
+        }
         for field in AgentField::REQUIRED {
             // A base that may be a dependency's agent may provide it.
             let provided = chain.iter().any(|base| base.fields.contains(&field))
@@ -3619,7 +3625,7 @@ fn read_agent(path: &str, ctx: &mut CheckContext) -> Option<RawAgent> {
     }
     let mcp = validate_agent_mcp(map, path, ctx);
     let skills = validate_agent_string_array(map, "skills", path, ctx);
-    validate_agent_string_array(map, "phases", path, ctx);
+    let phase_skills = validate_agent_phases(map, path, ctx);
     let subagents = validate_agent_string_array(map, "subagents", path, ctx);
     validate_agent_system_instructions(map, path, ctx);
     validate_agent_preprocess(map, path, ctx);
@@ -3631,6 +3637,7 @@ fn read_agent(path: &str, ctx: &mut CheckContext) -> Option<RawAgent> {
         from,
         fields,
         skills,
+        phase_skills,
         subagents,
         tools,
         mcp,
@@ -4847,6 +4854,106 @@ fn validate_agent_string_array(
             );
             None
         }
+    }
+}
+
+/// `phases`: each entry a phase name matched by prefix, or `{ name, skills }`
+/// naming its step skills, each in at most one phase. Returns the listed
+/// skills, which `validate_phase_skills` checks against the resolved agent.
+fn validate_agent_phases(map: &JsonMap, path: &str, ctx: &mut CheckContext) -> Option<Vec<String>> {
+    let value = map.get("phases")?;
+    let invalid = |ctx: &mut CheckContext| {
+        ctx.error(
+            "agent.phases_invalid",
+            path,
+            "Agent phases must be a list of phase names or { name, skills } entries".to_owned(),
+            Some("list each phase as a name, or as name plus a non-empty skills list"),
+        );
+    };
+    let Some(entries) = value.as_array() else {
+        invalid(ctx);
+        return None;
+    };
+    let mut names = Vec::new();
+    let mut listed = Vec::new();
+    for entry in entries {
+        if let Some(name) = entry.as_str() {
+            if name.trim().is_empty() {
+                invalid(ctx);
+                return None;
+            }
+            names.push(name.trim().to_owned());
+            continue;
+        }
+        let Some(phase) = entry.as_object() else {
+            invalid(ctx);
+            return None;
+        };
+        let name = phase.get("name").and_then(JsonValue::as_str).map(str::trim);
+        let phase_skills = phase.get("skills");
+        let well_formed = phase.keys().all(|key| key == "name" || key == "skills")
+            && name.is_some_and(|name| !name.is_empty())
+            && phase_skills.is_some_and(|value| {
+                string_array(value).is_ok() && value.as_array().is_some_and(|list| !list.is_empty())
+            });
+        if !well_formed {
+            invalid(ctx);
+            return None;
+        }
+        names.push(name.unwrap_or_default().to_owned());
+        listed.extend(
+            phase_skills
+                .and_then(JsonValue::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(JsonValue::as_str)
+                .map(|skill| skill.trim().to_owned()),
+        );
+    }
+    if names.iter().collect::<BTreeSet<_>>().len() != names.len() {
+        ctx.error(
+            "agent.phases_duplicate",
+            path,
+            "Agent phases must not contain duplicate entries".to_owned(),
+            Some("remove duplicate entries"),
+        );
+    }
+    if listed.iter().collect::<BTreeSet<_>>().len() != listed.len() {
+        ctx.error(
+            "agent.phases_skill_duplicate",
+            path,
+            "Agent phases must not list a skill in more than one phase".to_owned(),
+            Some("list each skill under one phase"),
+        );
+    }
+    Some(listed)
+}
+
+/// Every skill the agent's phases list is one of the skills it resolves to:
+/// each through `from`, a child's `phases` or `skills` replacing its base's.
+fn validate_phase_skills(name: &str, chain: &[&RawAgent], path: &str, ctx: &mut CheckContext) {
+    let Some(listed) = chain.iter().find_map(|agent| agent.phase_skills.as_deref()) else {
+        return;
+    };
+    let skills = chain
+        .iter()
+        .find_map(|agent| agent.skills.as_deref())
+        .unwrap_or_default();
+    let unknown: Vec<&str> = listed
+        .iter()
+        .map(String::as_str)
+        .filter(|skill| !skills.iter().any(|known| known == skill))
+        .collect();
+    if !unknown.is_empty() {
+        ctx.error(
+            "agent.phases_skill_unknown",
+            path,
+            format!(
+                "Recipe agent '{name}' phases list skills the agent does not select: {}",
+                unknown.join(", ")
+            ),
+            Some("add the skill to the agent's skills, or remove it from the phase"),
+        );
     }
 }
 
@@ -8257,7 +8364,7 @@ mod tests {
     }
 
     #[test]
-    fn checks_agent_phases_as_a_list_of_names() {
+    fn checks_agent_phases_as_names_or_listed_skills() {
         let package = json!({ "name": "phased", "pi": {} });
         let manifest = serde_json::to_string_pretty(&package).expect("serialize package");
         let agent = |phases: &str| {
@@ -8266,19 +8373,40 @@ mod tests {
                 (
                     "agents/agent.yaml",
                     &format!(
-                        "name: agent\nmodel:\n  name: test/provider-model\nphases: {phases}\n"
+                        "name: agent\nmodel:\n  name: test/provider-model\nskills: [ar-connect, ar-scan, a, x]\nphases: {phases}\n"
                     ),
                 ),
             ])
         };
 
+        let no_phase_findings = |report: &Report| {
+            !report
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code.starts_with("agent.phases"))
+        };
         let report = check_recipe_files(&agent("[build, improve]"));
-        assert!(report.valid, "{:?}", report.diagnostics);
+        assert!(no_phase_findings(&report), "{:?}", report.diagnostics);
+        let report = check_recipe_files(&agent(
+            "[{name: check, skills: [ar-connect, ar-scan]}, improve]",
+        ));
+        assert!(no_phase_findings(&report), "{:?}", report.diagnostics);
 
         for (phases, code) in [
             ("build", "agent.phases_invalid"),
             ("[build, \"\"]", "agent.phases_invalid"),
             ("[build, build]", "agent.phases_duplicate"),
+            ("[{name: check}]", "agent.phases_invalid"),
+            ("[{name: check, skills: []}]", "agent.phases_invalid"),
+            (
+                "[{name: check, skills: [a], extra: 1}]",
+                "agent.phases_invalid",
+            ),
+            (
+                "[{name: a, skills: [x]}, {name: b, skills: [x]}]",
+                "agent.phases_skill_duplicate",
+            ),
+            ("[{name: a, skills: [x]}, a]", "agent.phases_duplicate"),
         ] {
             let report = check_recipe_files(&agent(phases));
             assert!(
@@ -8290,6 +8418,57 @@ mod tests {
                 report.diagnostics
             );
         }
+
+        let unknown = recipe_files(&[
+            ("package.json", &manifest),
+            (
+                "agents/agent.yaml",
+                "name: agent\nmodel:\n  name: test/provider-model\nskills: [ar-connect]\nphases:\n  - name: check\n    skills: [ar-connect, ar-scan]\n",
+            ),
+        ]);
+        let report = check_recipe_files(&unknown);
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "agent.phases_skill_unknown"
+                    && diagnostic.message.contains("ar-scan")),
+            "{:?}",
+            report.diagnostics
+        );
+
+        // Through from: a child's phases list against the skills it inherits,
+        // and a child's own skills against the phases it inherits.
+        let inherited = |base: &str, child: &str| {
+            recipe_files(&[
+                ("package.json", &manifest),
+                (
+                    "agents/base.yaml",
+                    &format!("name: base\nmodel:\n  name: test/provider-model\n{base}"),
+                ),
+                (
+                    "agents/child.yaml",
+                    &format!("name: child\nfrom: base\n{child}"),
+                ),
+            ])
+        };
+        let unknown_in = |report: &Report, agent: &str| {
+            report.diagnostics.iter().any(|diagnostic| {
+                diagnostic.code == "agent.phases_skill_unknown"
+                    && diagnostic.message.contains(&format!("'{agent}'"))
+            })
+        };
+        let report = check_recipe_files(&inherited(
+            "skills: [ar-connect]\n",
+            "phases:\n  - name: check\n    skills: [ar-connect, ar-scan]\n",
+        ));
+        assert!(unknown_in(&report, "child"), "{:?}", report.diagnostics);
+        let report = check_recipe_files(&inherited(
+            "skills: [ar-connect, ar-scan]\nphases:\n  - name: check\n    skills: [ar-connect, ar-scan]\n",
+            "skills: [ar-connect]\n",
+        ));
+        assert!(unknown_in(&report, "child"), "{:?}", report.diagnostics);
+        assert!(!unknown_in(&report, "base"), "{:?}", report.diagnostics);
     }
 
     #[test]

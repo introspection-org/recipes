@@ -143,10 +143,12 @@ answered. A model named under `openai` also runs as the same model under
 `openai-codex` when Pi is logged in to ChatGPT and has no OpenAI key, whether
 it is the `ai.model` or a fallback; that alias also applies only to subagents.
 
-`phases` MAY list, in order, the phases the agent moves through, each the
-prefix of its step skills (`build` for `build-draft`). It changes only what
-Pi's footer shows: the phase of the step skill last read, with the agent's
-other skills shown as helpers. See
+`phases` MAY list, in order, the phases the agent moves through. An entry is
+either a name, the prefix of its step skills (`build` for `build-draft`), or
+`{ name, skills }`, naming its step skills whatever they are called. A skill
+MUST NOT be listed under two phases, and a listed skill MUST be one of the
+agent's `skills`. It changes only what Pi's footer shows: the phase of the
+step skill last read, with the agent's other skills shown as helpers. See
 [Where the agent is](pi-extension.md#where-the-agent-is).
 
 Recipe-authored configuration uses `snake_case`. `ai.options` is normalized at

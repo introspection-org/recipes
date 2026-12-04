@@ -2345,6 +2345,7 @@ export function createRecipesExtension(
             names: resolved.definition.skills,
             folders: skillFolders(resolved.skillPaths, resolved.recipeDir),
             phases: resolved.definition.phases,
+            phaseSkills: resolved.definition.phaseSkills,
           };
           skillsByRecipe.set(resolved, skills);
         }
