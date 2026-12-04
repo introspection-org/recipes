@@ -17,6 +17,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { REVIEW_SKILL } from "../src/agent-tool/reviewer.js";
 import { createRecipeClock, currentDateContext } from "../src/clock.js";
+import { PROGRESS_UPDATES } from "../src/progress-updates.js";
 import { createRecipesExtension } from "../src/pi-extension.js";
 import { createMockExtensionAPI } from "./helpers/mock-extension.js";
 import {
@@ -29,7 +30,8 @@ const CLOCK = {
   locale: "en-US",
   now: () => new Date("2026-11-09T12:00:00Z"),
 };
-const DATE_BLOCK = `\n\n<current_date>\n${currentDateContext(createRecipeClock(CLOCK), false)}\n</current_date>`;
+// Every root prompt ends with the host rules: progress updates, then the date.
+const HOST_BLOCKS = `\n\n<progress_updates>\n${PROGRESS_UPDATES}\n</progress_updates>\n\n<current_date>\n${currentDateContext(createRecipeClock(CLOCK), false)}\n</current_date>`;
 
 beforeEach(() => {});
 
@@ -560,7 +562,7 @@ describe("Recipes extension for Pi", () => {
       );
       expect(promptResults).toEqual([
         {
-          systemPrompt: `Base recipe prompt\n\nAgent-specific prompt${DATE_BLOCK}`,
+          systemPrompt: `Base recipe prompt\n\nAgent-specific prompt${HOST_BLOCKS}`,
         },
       ]);
 
@@ -1424,7 +1426,7 @@ describe("Recipes extension for Pi", () => {
       );
       expect(promptResults).toEqual([
         {
-          systemPrompt: `Agent replacement prompt${DATE_BLOCK}`,
+          systemPrompt: `Agent replacement prompt${HOST_BLOCKS}`,
         },
       ]);
     } finally {
@@ -1476,7 +1478,7 @@ describe("Recipes extension for Pi", () => {
       const skillsSection = `<skills>\n${formatSkillsForPrompt([...skills, reviewSkill(skills[0]!)], "read").trim()}\n</skills>`;
       expect(promptResults).toEqual([
         {
-          systemPrompt: `Base recipe prompt\n\nAgent-specific prompt\n\n${skillsSection}${DATE_BLOCK}`,
+          systemPrompt: `Base recipe prompt\n\nAgent-specific prompt\n\n${skillsSection}${HOST_BLOCKS}`,
         },
       ]);
     } finally {
@@ -1528,7 +1530,7 @@ describe("Recipes extension for Pi", () => {
 
       expect(promptResults).toEqual([
         {
-          systemPrompt: `${forwarded}\n\nAgent-specific prompt${DATE_BLOCK}`,
+          systemPrompt: `${forwarded}\n\nAgent-specific prompt${HOST_BLOCKS}`,
         },
       ]);
     } finally {
