@@ -4,8 +4,15 @@ import { vi } from "vitest";
 import { createRecipesExtension } from "../../src/pi-extension.js";
 import { createMockExtensionAPI } from "./mock-extension.js";
 
-/** A Recipe with a `main` agent that may start an `explorer` subagent; `extra` lines end each agent. */
-export function writeAgentRecipe(root: string, extra: string[] = []): string {
+/**
+ * A Recipe with a `main` agent that may start an `explorer` subagent; each
+ * agent has `tools`, and `extra` lines end each agent.
+ */
+export function writeAgentRecipe(
+  root: string,
+  extra: string[] = [],
+  tools: string[] = [],
+): string {
   const recipeDir = join(root, "recipe");
   mkdirSync(join(recipeDir, "defs"), { recursive: true });
   writeFileSync(
@@ -22,7 +29,7 @@ export function writeAgentRecipe(root: string, extra: string[] = []): string {
       `name: ${name}`,
       "model:",
       "  name: openai/gpt-4.1",
-      "tools: []",
+      `tools: [${tools.join(", ")}]`,
       "skills: []",
       `subagents: [${subagents.join(", ")}]`,
       ...extra,
@@ -42,14 +49,15 @@ export function writeAgentRecipe(root: string, extra: string[] = []): string {
 /**
  * A Pi session on that Recipe, started in `projectDir`, whose child runners
  * record where each run works and answer once `answer`, given the runner's
- * options and its prompt, resolves.
+ * options and its prompt, resolves. Its agents have `tools`.
  */
 export async function agentPiSession(
   root: string,
   projectDir: string,
   answer: (opts: any, prompt: string) => Promise<unknown> = async () => {},
+  tools: string[] = [],
 ) {
-  const recipeDir = writeAgentRecipe(root);
+  const recipeDir = writeAgentRecipe(root, [], tools);
   const workspaces: string[] = [];
   const createChildAgentRunner = vi.fn((opts: any) => {
     workspaces.push(opts.workspaceDir);
@@ -86,5 +94,5 @@ export async function agentPiSession(
     signal?: AbortSignal,
     onUpdate?: (update: any) => void,
   ) => pi.tools.get("agent")!.execute("call", params, signal, onUpdate, ctx);
-  return { workspaces, createChildAgentRunner, agent };
+  return { pi, workspaces, createChildAgentRunner, agent };
 }

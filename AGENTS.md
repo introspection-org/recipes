@@ -43,7 +43,8 @@
 
 - **A Recipe run sees only the Recipe's skills.** That means its own, its
   dependency and peer packages' `pi.skills`, the `documents` tool's core
-  skill and profile, and the productivity tools' core skill, never a skill Pi discovered elsewhere (an installed Pi
+  skill and profile, the productivity tools' core skill, and the `agent` tool's
+  `review` skill, never a skill Pi discovered elsewhere (an installed Pi
   package, user or project skills, `--skill`). Pi still fills its resource
   loader, and an extension cannot replace that, so `src/pi-extension.ts`
   rebuilds the prompt's skills (`before_agent_start`) and `/skill:` commands

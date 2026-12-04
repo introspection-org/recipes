@@ -38,6 +38,13 @@ process.stdin.on("end", async () => {
     process.exitCode = 1;
   }
 
+  const unshippedRuntime = unshippedRuntimeFiles(files);
+  if (unshippedRuntime.length > 0) {
+    console.error("npm package does not ship files the host reads at run time:");
+    for (const path of unshippedRuntime) console.error(`- ${path}`);
+    process.exitCode = 1;
+  }
+
   const unshippedPython = unshippedPythonRuntime(files);
   if (unshippedPython.length > 0) {
     console.error(
@@ -45,15 +52,6 @@ process.stdin.on("end", async () => {
     );
     for (const path of unshippedPython) console.error(`- ${path}`);
     process.exitCode = 1;
-  }
-
-  for (const key of ["skills", "agents"]) {
-    const unshipped = unshippedPiResources(files, key);
-    if (unshipped.length > 0) {
-      console.error(`npm package declares pi.${key} it does not ship:`);
-      for (const path of unshipped) console.error(`- ${path}`);
-      process.exitCode = 1;
-    }
   }
 
   const brokenImports = await missingRelativeImports(files);
@@ -115,6 +113,19 @@ async function missingRelativeImports(files) {
   return missing;
 }
 
+// Files the host reads from its own package at run time, by package name: the
+// `agent` tool offers the review skill, and the reviewer's prompt inlines it.
+const RUNTIME_FILES = {
+  "@introspection-ai/recipes": ["skills/review/SKILL.md"],
+};
+
+function unshippedRuntimeFiles(files) {
+  if (!existsSync("package.json")) return [];
+  const name = JSON.parse(readFileSync("package.json", "utf8"))?.name;
+  const packed = new Set(files);
+  return (RUNTIME_FILES[name] ?? []).filter((path) => !packed.has(path));
+}
+
 // A package declaring pi.runtime.python gets its own environment, synced from
 // the pyproject.toml and uv.lock the host finds in node_modules, so both must
 // be in the tarball.
@@ -127,26 +138,4 @@ function unshippedPythonRuntime(files) {
   return [`${strip(python.project)}/pyproject.toml`, strip(python.lockfile)].filter(
     (path) => !packed.has(path)
   );
-}
-
-// A Recipe that lists this package as a dependency or peer reads the skills
-// and agents its pi.skills and pi.agents name from node_modules, so each path
-// (a SKILL.md or an agent YAML file, or a folder holding them) must reach the
-// tarball. Globs are left to the resolver.
-function unshippedPiResources(files, key) {
-  if (!existsSync("package.json")) return [];
-  const paths = JSON.parse(readFileSync("package.json", "utf8"))?.pi?.[key];
-  if (!Array.isArray(paths)) return [];
-  const strip = (path) => String(path ?? "").replace(/^\.\//, "").replace(/\/+$/, "");
-  const shipped = files.filter((file) =>
-    key === "skills"
-      ? file.split("/").pop() === "SKILL.md"
-      : /\.ya?ml$/i.test(file)
-  );
-  return paths
-    .map(strip)
-    .filter((path) => !path.includes("*"))
-    .filter(
-      (path) => !shipped.some((file) => file === path || file.startsWith(`${path}/`))
-    );
 }

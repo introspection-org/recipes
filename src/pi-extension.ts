@@ -84,6 +84,7 @@ import {
   expandHint,
 } from "./agents.js";
 import { runCwd } from "./agent-tool/run-cwd.js";
+import * as reviewer from "./agent-tool/reviewer.js";
 import { controllerSummary } from "./child/run-summary.js";
 import {
   applyStreamingEvent,
@@ -253,6 +254,8 @@ function managedFetchMissingWarning(
     "installed; load proxy-preload.js through NODE_OPTIONS before starting pi"
   );
 }
+
+type RunStart = Parameters<AgentRunController["start"]>[0];
 
 interface ChildRun extends ChildRunSnapshot {
   /** Each streaming message's usage so far, by the run that streams it: this one or one it started. */
@@ -959,8 +962,7 @@ export function createRecipesExtension(
         input.label,
         localAgentContext,
         input.onUpdate,
-        input.cwd,
-        input.admit,
+        input,
       );
       return controllerSummary(run);
     },
@@ -1824,8 +1826,7 @@ export function createRecipesExtension(
     label: string | undefined,
     ctx: ExtensionContext,
     onUpdate?: (summary: AgentRunSummary) => void | Promise<void>,
-    requestedCwd?: string,
-    admit?: () => true | Promise<void>,
+    { cwd: requestedCwd, admit, review }: Partial<RunStart> = {},
   ): Promise<ChildRun> {
     if (label !== undefined && messages.hasName(label)) {
       throw new Error(
@@ -1865,7 +1866,8 @@ export function createRecipesExtension(
     };
     const runner = createChildAgentRunner({
       messages: { bus: messages, id, inbox },
-      recipe: launchState.resolvedRecipe,
+      recipe: reviewer.reviewerRecipe(launchState.resolvedRecipe, review),
+      ...(review ? { apiBindings: reviewer.REVIEWER_API_BINDINGS } : {}),
       workspaceDir: where.cwd,
       env,
       agentName,
@@ -2253,6 +2255,8 @@ export function createRecipesExtension(
         acknowledgeCompletions: (ids) => completions.acknowledge(ids),
         inbox: rootInbox,
         batches: agentBatches,
+        callerTools: () =>
+          reviewer.builtinTools(pi.getAllTools(), pi.getActiveTools()),
       },
     );
     agentTool.label = "Agent";
@@ -2493,6 +2497,7 @@ export function createRecipesExtension(
       loadRecipeSkills(launchState.resolved.recipeDir, launchState.cwd, [
         ...launchState.resolved.skillPaths,
         ...launchState.documentSkillPaths,
+        ...reviewer.agentToolSkills(launchState.resolved.subagents.size > 0),
       ]);
 
     pi.on("input", (event, ctx) => {

@@ -336,6 +336,11 @@ pub fn check_recipe_files(input: &RecipeFiles) -> Report {
         validate_api_local_config(&mut ctx);
         validate_mcp_local_example(&mut ctx);
 
+        let mcp_tool_policy = package
+            .pi
+            .as_ref()
+            .and_then(JsonValue::as_object)
+            .and_then(|pi| mcp_tool_policy(pi.get("mcp")));
         let dependency_skills = resolve_dependency_skills(&package, &mut ctx);
         let agent_paths = resolve_agents(&resources, &ctx);
         resource_counts.insert("agents".to_owned(), agent_paths.len());
@@ -349,21 +354,20 @@ pub fn check_recipe_files(input: &RecipeFiles) -> Report {
             let agent_names = AgentSet {
                 by_name: declared_agent_names(&agent_paths, &ctx),
                 uninstalled: uninstalled.clone(),
-                packages: BTreeMap::new(),
             };
             prompts::validate_prompt_templates(paths, &agent_names, &mut ctx);
         }
         training_agents = Some(AgentSet {
             by_name: declared_agent_names(&agent_paths, &ctx),
             uninstalled: uninstalled.clone(),
-            packages: BTreeMap::new(),
         });
         validate_agents(
-            &package,
             &agent_paths,
             &resources,
             &dependency_skills,
             uninstalled,
+            mcp_tool_policy.as_ref(),
+            &agent_tool_catalog(&package),
             &mut ctx,
         );
     }
@@ -1074,13 +1078,11 @@ fn validate_pi_config(
 }
 
 /// The companion packages: the first-party channel, document format,
-/// productivity provider and search provider packages Recipes installs alongside itself, so a Recipe may omit them,
-/// and the code-review package of agents and skills, which a Recipe selects from as a peer. They are the
+/// productivity provider and search provider packages Recipes installs alongside itself, so a Recipe may omit them. They are the
 /// keys of `optionalDependencies` in the `@introspection-ai/recipes`
 /// package.json; a test keeps the two in step.
-const COMPANION_PACKAGES: [&str; 10] = [
+const COMPANION_PACKAGES: [&str; 9] = [
     "@introspection-ai/recipe-channel-slack",
-    "@introspection-ai/recipe-code-review",
     "@introspection-ai/recipe-documents-docx",
     "@introspection-ai/recipe-documents-html",
     "@introspection-ai/recipe-documents-pdf",
@@ -3146,24 +3148,6 @@ fn uninstalled_agent_dependencies(package: &Package, ctx: &CheckContext) -> BTre
 pub(crate) struct AgentSet<V> {
     pub(crate) by_name: HashMap<String, V>,
     pub(crate) uninstalled: BTreeSet<String>,
-    /// What each package a `from: <package>/<agent>` names gives, by package
-    /// name. Its agents are in `by_name` as `<package>/<agent>`, as bases only.
-    pub(crate) packages: BTreeMap<String, PackageAgents>,
-}
-
-/// Whether a package a `from:` names gives agents, and if not, why.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PackageAgents {
-    /// Installed, with a valid `pi.agents`.
-    Found,
-    /// Not in the Recipe's `dependencies` or `peerDependencies`.
-    Undeclared,
-    /// Declared, but its `package.json` is not in the snapshot.
-    Uninstalled,
-    /// Installed, with no `pi.agents`.
-    None,
-    /// Installed, with a `pi.agents` already reported as invalid.
-    Invalid,
 }
 
 pub(crate) enum AgentLookup<'a, V> {
@@ -3223,14 +3207,6 @@ enum ChainEnd {
     TooDeep,
 }
 
-impl ChainEnd {
-    /// Whether a base on the chain may be an agent this check cannot read, so
-    /// a field the chain lacks may still be provided.
-    fn base_unknown(&self) -> bool {
-        matches!(self, Self::Unknown { .. })
-    }
-}
-
 impl Agents<'_> {
     /// The agents `name` resolves through, itself first, and where the chain ends.
     fn chain(&self, name: &str) -> (Vec<&RawAgent>, ChainEnd) {
@@ -3240,18 +3216,7 @@ impl Agents<'_> {
             if chain.len() >= MAX_INHERITANCE_DEPTH {
                 return (chain, ChainEnd::TooDeep);
             }
-            let lookup = match package_agent_reference(&current) {
-                // A package agent is known exactly: its package is installed or not.
-                Some((package, _)) => match self.by_name.get(&current) {
-                    Some(agent) => AgentLookup::Found(agent),
-                    None if self.packages.get(package) == Some(&PackageAgents::Uninstalled) => {
-                        AgentLookup::Unknown
-                    }
-                    None => AgentLookup::Missing,
-                },
-                None => self.lookup(&current),
-            };
-            let agent = match lookup {
+            let agent = match self.lookup(&current) {
                 AgentLookup::Found(agent) => *agent,
                 AgentLookup::Unknown => {
                     let child = chain
@@ -3414,168 +3379,15 @@ fn declared_agent_names(agent_paths: &[String], ctx: &CheckContext) -> HashMap<S
         .collect()
 }
 
-/// Read the agents of each package a `from: <package>/<agent>` names,
-/// following package agents' own `from:` to further packages. Only the
-/// Recipe's direct `dependencies` and `peerDependencies` are read, from their
-/// explicit `pi.agents` in the snapshot's `node_modules`; a package no `from:`
-/// names is never read. Each agent is named `<package>/<agent>`, and its own
-/// `from: <agent>` means an agent of the same package.
-fn read_package_agents(
-    package: &Package,
-    sources: &[RawAgent],
-    ctx: &mut CheckContext,
-) -> (Vec<RawAgent>, BTreeMap<String, PackageAgents>) {
-    let mut agents: Vec<RawAgent> = Vec::new();
-    let mut packages = BTreeMap::new();
-    let referenced = |agents: &[RawAgent]| -> Vec<String> {
-        agents
-            .iter()
-            .filter_map(|agent| agent.from.as_deref())
-            .filter_map(package_agent_reference)
-            .map(|(package, _)| package.to_owned())
-            .collect()
-    };
-    let mut queue = referenced(sources);
-    while let Some(name) = queue.pop() {
-        if packages.contains_key(&name) {
-            continue;
-        }
-        let declared =
-            package.dependency_keys.contains(&name) || package.peer_dependency_keys.contains(&name);
-        let root = format!("node_modules/{name}");
-        let manifest_path = format!("{root}/package.json");
-        let status = if !declared {
-            PackageAgents::Undeclared
-        } else if let Some(content) = ctx.content(&manifest_path).map(str::to_owned) {
-            let pi_agents = serde_json::from_str::<JsonValue>(&content)
-                .ok()
-                .and_then(|manifest| manifest.get("pi")?.get("agents").cloned());
-            match pi_agents {
-                None => PackageAgents::None,
-                Some(pi_agents) => {
-                    match read_dependency_agent_files(&name, &root, &manifest_path, &pi_agents, ctx)
-                    {
-                        Some(paths) => {
-                            let found = read_package_agent_files(&name, &paths, ctx);
-                            queue.extend(referenced(&found));
-                            agents.extend(found);
-                            PackageAgents::Found
-                        }
-                        None => PackageAgents::Invalid,
-                    }
-                }
-            }
-        } else {
-            PackageAgents::Uninstalled
-        };
-        packages.insert(name, status);
-    }
-    (agents, packages)
-}
-
-/// Read a package's agent files, each named `<package>/<agent>`, a bare
-/// `from:` naming an agent of the same package.
-fn read_package_agent_files(name: &str, paths: &[String], ctx: &mut CheckContext) -> Vec<RawAgent> {
-    let qualify = |agent: &str| {
-        if agent.contains('/') {
-            agent.to_owned()
-        } else {
-            format!("{name}/{agent}")
-        }
-    };
-    paths
-        .iter()
-        .filter_map(|path| read_agent(path, ctx))
-        .map(|agent| RawAgent {
-            name: qualify(&agent.name),
-            from: agent.from.as_deref().map(qualify),
-            ..agent
-        })
-        .collect()
-}
-
-const DEPENDENCY_AGENTS_INVALID: &str = "dependency.agents_invalid";
-
-/// The agent files a dependency's `pi.agents` resolves to inside the package,
-/// or `None` after reporting why it is invalid.
-fn read_dependency_agent_files(
-    name: &str,
-    root: &str,
-    manifest_path: &str,
-    pi_agents: &JsonValue,
-    ctx: &mut CheckContext,
-) -> Option<Vec<String>> {
-    let Some(patterns) = pi_agents.as_array().and_then(|items| {
-        items
-            .iter()
-            .map(|item| string_value(Some(item)))
-            .collect::<Option<Vec<_>>>()
-    }) else {
-        ctx.error(
-            DEPENDENCY_AGENTS_INVALID,
-            manifest_path,
-            format!(
-                "dependency '{name}' package.json#pi.agents must be an array of non-empty strings"
-            ),
-            Some("fix the dependency's package.json or remove it from dependencies"),
-        );
-        return None;
-    };
-    let mut files = BTreeSet::new();
-    for pattern in patterns {
-        if let Err(message) = validate_relative_pattern(&pattern) {
-            ctx.error(
-                DEPENDENCY_AGENTS_INVALID,
-                manifest_path,
-                format!("dependency '{name}' package.json#pi.agents: {message}"),
-                Some("agent paths must stay inside the dependency package"),
-            );
-            return None;
-        }
-        let pattern = pattern.trim().trim_start_matches("./");
-        let matches = match_paths(ctx, &format!("{root}/{pattern}"));
-        if matches.is_empty() {
-            ctx.error(
-                DEPENDENCY_AGENTS_INVALID,
-                manifest_path,
-                format!("dependency '{name}' package.json#pi.agents pattern '{pattern}' matched no files"),
-                Some("every explicit pi.agents path must match; fix or upgrade the dependency"),
-            );
-            return None;
-        }
-        for path in matches {
-            if ctx.has_file(&path) {
-                if is_yaml_path(&path) {
-                    files.insert(path);
-                }
-            } else {
-                files.extend(
-                    ctx.child_files(&path)
-                        .into_iter()
-                        .filter(|child| is_yaml_path(child))
-                        .map(str::to_owned),
-                );
-            }
-        }
-    }
-    Some(files.into_iter().collect())
-}
-
 fn validate_agents(
-    package: &Package,
     agent_paths: &[String],
     resources: &HashMap<&'static str, Vec<String>>,
     dependency_skills: &DependencySkills,
     uninstalled: BTreeSet<String>,
+    mcp_tool_policy: Option<&McpToolPolicy>,
+    tool_catalog: &[String],
     ctx: &mut CheckContext,
 ) {
-    let mcp_tool_policy = package
-        .pi
-        .as_ref()
-        .and_then(JsonValue::as_object)
-        .and_then(|pi| mcp_tool_policy(pi.get("mcp")));
-    let mcp_tool_policy = mcp_tool_policy.as_ref();
-    let tool_catalog = &agent_tool_catalog(package);
     let mut sources = Vec::new();
     for path in agent_paths {
         if let Some(agent) = read_agent(path, ctx) {
@@ -3586,30 +3398,21 @@ fn validate_agents(
         return;
     }
 
-    // Package agents are bases only: checked through the agents deriving
-    // from them, never selectable or delegable themselves. They are read
-    // before any per-agent check, so every check sees them too.
-    let (package_agents, packages) = read_package_agents(package, &sources, ctx);
-    validate_agent_names(sources.iter().chain(&package_agents), ctx);
-    for source in sources.iter().chain(&package_agents) {
-        if let Some(tools) = &source.tools {
-            validate_agent_tool_activation(tools, &source.path, "Agent", tool_catalog, ctx);
-        }
+    validate_agent_names(&sources, ctx);
+    for source in &sources {
+        validate_agent_tool_activation(source, tool_catalog, ctx);
     }
 
     let agents = AgentSet {
         by_name: sources
             .iter()
-            .chain(&package_agents)
             .map(|source| (source.name.clone(), source))
             .collect(),
         uninstalled,
-        packages,
     };
 
-    let mut unique_names: Vec<String> = sources.iter().map(|source| source.name.clone()).collect();
+    let mut unique_names: Vec<String> = agents.by_name.keys().cloned().collect();
     unique_names.sort();
-    unique_names.dedup();
     let skill_resources: Vec<String> = resources
         .get("skills")
         .into_iter()
@@ -3618,89 +3421,40 @@ fn validate_agents(
         .cloned()
         .collect();
     let skill_names = packaged_skill_names(&skill_resources, &dependency_skills.roots, ctx);
-    let mut reported_edges = HashSet::new();
     for name in unique_names {
         let AgentLookup::Found(agent) = agents.lookup(&name) else {
             continue;
         };
         let agent = *agent;
         let (chain, end) = agents.chain(&name);
-        validate_agent_inheritance(&name, &end, &agents, &mut reported_edges, ctx);
+        validate_agent_inheritance(&name, &end, &agents, ctx);
         // A base that may be a dependency's agent may provide the skills.
         if matches!(end, ChainEnd::Root) {
             validate_phase_skills(&name, &chain, &agent.path, ctx);
         }
-        let package_base = chain.iter().find(|base| base.name.contains('/'));
         for field in AgentField::REQUIRED {
             // A base that may be a dependency's agent may provide it.
-            let provided =
-                chain.iter().any(|base| base.fields.contains(&field)) || end.base_unknown();
+            let provided = chain.iter().any(|base| base.fields.contains(&field))
+                || matches!(end, ChainEnd::Unknown { .. });
             if !provided {
-                let message = match package_base {
-                    Some(base) => format!(
-                        "Recipe agent '{name}' must set ai.model: its base '{}' leaves the model to the agent that derives from it",
-                        base.name
-                    ),
-                    None => format!(
-                        "Recipe agent '{name}' must declare {} directly or inherit it with from",
-                        field.label()
-                    ),
-                };
                 ctx.error(
                     format!("agent.{}_missing", field.label()),
                     agent.path.clone(),
-                    message,
+                    format!(
+                        "Recipe agent '{name}' must declare {} directly or inherit it with from",
+                        field.label()
+                    ),
                     field.help(),
                 );
             }
         }
         validate_declared_agent_references(
             agent,
-            agent.skills.as_deref(),
-            agent.subagents.as_deref(),
             &agents,
             &skill_names,
             &dependency_skills.uninstalled,
             ctx,
         );
-        // What a package base selects resolves in this Recipe, as if this
-        // agent had declared it, so it is checked here.
-        let inherited_from_package = |field: fn(&RawAgent) -> Option<&Vec<String>>| {
-            chain
-                .iter()
-                .find_map(|base| field(base).map(|value| (base, value)))
-                .filter(|(base, _)| base.name.contains('/'))
-                .map(|(_, value)| value.as_slice())
-        };
-        let inherited_skills = inherited_from_package(|base| base.skills.as_ref());
-        let inherited_subagents = inherited_from_package(|base| base.subagents.as_ref());
-        if inherited_skills.is_some() || inherited_subagents.is_some() {
-            validate_declared_agent_references(
-                agent,
-                inherited_skills,
-                inherited_subagents,
-                &agents,
-                &skill_names,
-                &dependency_skills.uninstalled,
-                ctx,
-            );
-        }
-        // A deriving agent runs its package base's tools block as its own.
-        if let Some(base) = chain
-            .iter()
-            .find(|base| base.tools.is_some())
-            .filter(|base| base.name.contains('/'))
-        {
-            if let Some(tools) = &base.tools {
-                validate_agent_tool_activation(
-                    tools,
-                    &agent.path,
-                    &format!("Recipe agent '{name}' inherits from '{}':", base.name),
-                    tool_catalog,
-                    ctx,
-                );
-            }
-        }
         validate_resolved_agent_mcp(
             agent,
             &chain,
@@ -3815,25 +3569,13 @@ fn read_agent(path: &str, ctx: &mut CheckContext) -> Option<RawAgent> {
     let from = match map.get("from") {
         Some(JsonValue::String(value)) if !value.trim().is_empty() => {
             let value = value.to_owned();
-            match package_agent_reference(&value) {
-                Some((package, agent))
-                    if !(npm_package_name(package) && portable_agent_name(agent)) =>
-                {
-                    ctx.error(
-                        "agent.from_invalid",
-                        path,
-                        "Agent from must name a package agent as <package name>/<agent name>, the agent's name in lowercase kebab-case",
-                        Some("reference a package agent as @scope/package/agent-name"),
-                    );
-                }
-                Some(_) => {}
-                None if !portable_agent_name(&value) => ctx.error(
+            if !portable_agent_name(&value) {
+                ctx.error(
                     "agent.from_invalid",
                     path,
                     "Agent from must use lowercase kebab-case",
                     Some("reference an agent by its portable name"),
-                ),
-                None => {}
+                );
             }
             Some(value)
         }
@@ -4086,14 +3828,10 @@ fn validate_agent_tools(
 }
 
 /// `tools.defer` and `tools.eager` name only tools the same block selects.
-/// `subject` names whose block it is, as the message's first words.
-fn validate_agent_tool_activation(
-    tools: &McpToolSelectors,
-    path: &str,
-    subject: &str,
-    catalog: &[String],
-    ctx: &mut CheckContext,
-) {
+fn validate_agent_tool_activation(agent: &RawAgent, catalog: &[String], ctx: &mut CheckContext) {
+    let Some(tools) = &agent.tools else {
+        return;
+    };
     let selected = selected_tools(tools, catalog);
     for (key, names) in [("defer", &tools.defer), ("eager", &tools.eager)] {
         let unselected: Vec<&str> = names
@@ -4105,9 +3843,9 @@ fn validate_agent_tool_activation(
         if !unselected.is_empty() {
             ctx.error(
                 "agent.tools_invalid",
-                path,
+                agent.path.clone(),
                 format!(
-                    "{subject} tools.{key} names tool(s) the agent does not select: {}",
+                    "Agent tools.{key} names tool(s) the agent does not select: {}",
                     unselected.join(", ")
                 ),
                 Some("select the tool with include, or remove it"),
@@ -5699,13 +5437,7 @@ fn validate_agent_system_instructions(map: &JsonMap, path: &str, ctx: &mut Check
     }
 }
 
-/// Every agent name is unique across the Recipe's agents and the package
-/// agents its `from:` chains read, each package's qualified `<package>/<agent>`,
-/// as the runtime refuses any name declared twice.
-fn validate_agent_names<'a>(
-    sources: impl IntoIterator<Item = &'a RawAgent>,
-    ctx: &mut CheckContext,
-) {
+fn validate_agent_names(sources: &[RawAgent], ctx: &mut CheckContext) {
     let mut name_counts: HashMap<&str, usize> = HashMap::new();
     for source in sources {
         *name_counts.entry(source.name.as_str()).or_default() += 1;
@@ -5722,99 +5454,41 @@ fn validate_agent_names<'a>(
     }
 }
 
-/// Report where `name`'s `from` chain ends, when it fails. A failing edge
-/// between Recipe agents is reported by the agent declaring it, as each is
-/// checked in turn; one between package agents, which are never checked on
-/// their own, is reported once, by the first Recipe agent whose chain meets it.
-fn validate_agent_inheritance(
-    name: &str,
-    end: &ChainEnd,
-    agents: &Agents,
-    reported: &mut HashSet<(String, String)>,
-    ctx: &mut CheckContext,
-) {
+fn validate_agent_inheritance(name: &str, end: &ChainEnd, agents: &Agents, ctx: &mut CheckContext) {
     let path_of = |agent: &str| match agents.lookup(agent) {
         AgentLookup::Found(found) => found.path.clone(),
         _ => "agents".to_owned(),
     };
-    let (child, base) = match end {
-        ChainEnd::Root => return,
-        ChainEnd::TooDeep => {
-            let message = format!(
-                "Recipe agent '{name}' exceeds the maximum from depth of {MAX_INHERITANCE_DEPTH}"
-            );
-            let hint = Some("flatten the inheritance chain");
-            return ctx.error("agent.from_depth", path_of(name), message, hint);
-        }
-        ChainEnd::Cycle => {
-            let message = format!("Recipe agent '{name}' has cyclic from chain");
-            let hint = Some("remove the inheritance cycle");
-            return ctx.error("agent.from_cycle", path_of(name), message, hint);
-        }
-        ChainEnd::Unknown { child, base } | ChainEnd::Missing { child, base } => (child, base),
-    };
-    let package_child = package_agent_reference(child).is_some();
-    let report = if package_child {
-        reported.insert((child.clone(), base.clone()))
-    } else {
-        child == name
-    };
-    if !report {
-        return;
-    }
-    let path = path_of(name);
-    let subject = if package_child {
-        format!("Recipe agent '{name}' derives from '{child}', which inherits from")
-    } else {
-        format!("Recipe agent '{child}' inherits from")
-    };
     match end {
-        ChainEnd::Unknown { .. } => match package_agent_reference(base) {
-            Some((package, _)) => ctx.warning(
-                AGENT_REFERENCE_UNVERIFIED,
-                path,
-                format!("{subject} '{base}', which was not checked: {package} is not installed"),
-                Some("install dependencies before checking to verify agents from dependency packages"),
+        ChainEnd::Root => {}
+        ChainEnd::TooDeep => ctx.error(
+            "agent.from_depth",
+            path_of(name),
+            format!(
+                "Recipe agent '{name}' exceeds the maximum from depth of {MAX_INHERITANCE_DEPTH}"
             ),
-            None => agents.warn_unknown(path, &subject, base, ctx),
-        },
-        ChainEnd::Missing { .. } if base.contains('/') => {
-            let (package, agent) = package_agent_reference(base).unwrap_or_default();
-            let (code, problem, help) = match agents.packages.get(package) {
-                Some(PackageAgents::Undeclared) | None => (
-                    "agent.from_package_undeclared",
-                    format!("{package} is not in the Recipe's dependencies or peerDependencies"),
-                    "list the package in peerDependencies (a companion the platform provides) or dependencies",
-                ),
-                Some(PackageAgents::None) => (
-                    "agent.from_missing",
-                    format!("{package} declares no package.json#pi.agents"),
-                    "derive only from an agent a package declares in pi.agents",
-                ),
-                Some(PackageAgents::Invalid) => (
-                    "agent.from_missing",
-                    format!("{package}'s package.json#pi.agents is invalid"),
-                    "fix or upgrade the dependency",
-                ),
-                Some(PackageAgents::Found | PackageAgents::Uninstalled) => (
-                    "agent.from_missing",
-                    format!("{package} declares no agent '{agent}' in package.json#pi.agents"),
-                    "derive only from an agent a package declares in pi.agents",
-                ),
-            };
-            ctx.error(
-                code,
-                path,
-                format!("{subject} '{base}', but {problem}"),
-                Some(help),
-            );
-        }
-        _ => ctx.error(
+            Some("flatten the inheritance chain"),
+        ),
+        ChainEnd::Cycle => ctx.error(
+            "agent.from_cycle",
+            path_of(name),
+            format!("Recipe agent '{name}' has cyclic from chain"),
+            Some("remove the inheritance cycle"),
+        ),
+        // Reported once, by the agent whose `from` names it.
+        ChainEnd::Unknown { child, base } if child == name => agents.warn_unknown(
+            path_of(child),
+            &format!("Recipe agent '{child}' inherits from"),
+            base,
+            ctx,
+        ),
+        ChainEnd::Missing { child, base } if child == name => ctx.error(
             "agent.from_missing",
-            path,
-            format!("{subject} missing agent '{base}'"),
+            path_of(child),
+            format!("Recipe agent '{child}' inherits from missing agent '{base}'"),
             Some("update from to reference an existing agent"),
         ),
+        ChainEnd::Unknown { .. } | ChainEnd::Missing { .. } => {}
     }
 }
 
@@ -5889,8 +5563,6 @@ fn skill_frontmatter_name(path: &str, ctx: &CheckContext) -> Option<String> {
 
 fn validate_declared_agent_references(
     agent: &RawAgent,
-    skills: Option<&[String]>,
-    subagents: Option<&[String]>,
     agents: &Agents,
     skill_names: &BTreeMap<String, Vec<String>>,
     uninstalled_dependencies: &[String],
@@ -5898,7 +5570,7 @@ fn validate_declared_agent_references(
 ) {
     let name = &agent.name;
     let path = &agent.path;
-    for skill in skills.unwrap_or_default() {
+    for skill in agent.skills.as_deref().unwrap_or_default() {
         let matches = skill_names
             .get(skill)
             .map(Vec::as_slice)
@@ -5933,14 +5605,8 @@ fn validate_declared_agent_references(
             ),
         }
     }
-    for subagent in subagents.unwrap_or_default() {
-        // A package agent is a `from:` base only, never delegable.
-        let lookup = if subagent.contains('/') {
-            AgentLookup::Missing
-        } else {
-            agents.lookup(subagent)
-        };
-        match lookup {
+    for subagent in agent.subagents.as_deref().unwrap_or_default() {
+        match agents.lookup(subagent) {
             AgentLookup::Found(_) => {}
             AgentLookup::Missing => ctx.error(
                 "agent.subagent_missing",
@@ -6011,32 +5677,6 @@ fn portable_agent_name(value: &str) -> bool {
                 .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
     };
     parts.all(valid_part)
-}
-
-/// The package and agent a `from` names as `<package name>/<agent name>`
-/// (`@introspection-ai/recipe-code-review/code-reviewer`), or `None` for an
-/// agent of the same Recipe or package. An agent name never holds a `/`, so
-/// the last one separates the two.
-fn package_agent_reference(from: &str) -> Option<(&str, &str)> {
-    from.rsplit_once('/')
-}
-
-/// An npm package name, scoped or not, in lowercase.
-fn npm_package_name(value: &str) -> bool {
-    let segment = |part: &str| {
-        part.bytes()
-            .next()
-            .is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-            && part.bytes().all(|byte| {
-                byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-._~".contains(&byte)
-            })
-    };
-    match value.strip_prefix('@') {
-        Some(scoped) => scoped
-            .split_once('/')
-            .is_some_and(|(scope, name)| segment(scope) && segment(name)),
-        None => segment(value),
-    }
 }
 
 /// The tools an agent resolves to: its own, else the nearest base's. `None`
@@ -8934,452 +8574,6 @@ mod tests {
             serde_json::from_str(package.content.as_deref().expect("content")).expect("json");
         manifest["peerDependencies"][name] = json!(">=1.0.0");
         package.content = Some(manifest.to_string());
-    }
-
-    const CODE_REVIEW: &str = "@introspection-ai/recipe-code-review";
-    const REVIEWER_BASE: &str = "@introspection-ai/recipe-code-review/code-reviewer";
-
-    /// A Recipe with the code-review companion as shipped in this repository,
-    /// installed in the snapshot's node_modules and declared as `as`.
-    fn code_review_recipe(as_key: Option<&str>, agents: &[(&str, &str)]) -> RecipeFiles {
-        let mut package = json!({
-            "name": "acme-coding",
-            "version": "0.1.0",
-            "pi": { "agents": ["agents"] }
-        });
-        if let Some(key) = as_key {
-            package[key] = json!({ CODE_REVIEW: ">=0.1.0" });
-        }
-        let package = serde_json::to_string_pretty(&package).expect("serialize package");
-        let root = format!("node_modules/{CODE_REVIEW}");
-        let shipped = [
-            (
-                format!("{root}/package.json"),
-                include_str!("../../code-review/package.json"),
-            ),
-            (
-                format!("{root}/agents/code-reviewer.yaml"),
-                include_str!("../../code-review/agents/code-reviewer.yaml"),
-            ),
-            (
-                format!("{root}/skills/code-review/SKILL.md"),
-                include_str!("../../code-review/skills/code-review/SKILL.md"),
-            ),
-            (
-                format!("{root}/skills/code-review-lead/SKILL.md"),
-                include_str!("../../code-review/skills/code-review-lead/SKILL.md"),
-            ),
-        ];
-        let mut files: Vec<(&str, &str)> = vec![
-            ("package.json", package.as_str()),
-            ("pnpm-lock.yaml", "lockfileVersion: '9.0'\n"),
-        ];
-        files.extend(shipped.iter().map(|(path, body)| (path.as_str(), *body)));
-        files.extend_from_slice(agents);
-        recipe_files(&files)
-    }
-
-    const LEAD: &str = "name: agent\nai:\n  model: test/provider-model\nskills: [code-review-lead]\nsubagents: [reviewer]\n";
-    const REVIEWER: &str = "name: reviewer\nfrom: \"@introspection-ai/recipe-code-review/code-reviewer\"\nai:\n  model: other/provider-model\n  thinking_level: high\nsystem_instructions:\n  mode: append\n  content: Also run acme's scanner.\n";
-
-    #[test]
-    fn derives_a_reviewer_from_the_code_review_companion_as_a_peer_or_dependency() {
-        for key in ["peerDependencies", "dependencies"] {
-            let report = check_recipe_files(&code_review_recipe(
-                Some(key),
-                &[
-                    ("agents/agent.yaml", LEAD),
-                    ("agents/reviewer.yaml", REVIEWER),
-                ],
-            ));
-            assert!(report.valid, "{key}: {:?}", report.diagnostics);
-            assert!(
-                report.diagnostics.is_empty(),
-                "{key}: {:?}",
-                report.diagnostics
-            );
-        }
-    }
-
-    #[test]
-    fn refuses_a_reviewer_derived_from_the_code_reviewer_without_a_model() {
-        let reviewer = format!("name: reviewer\nfrom: \"{REVIEWER_BASE}\"\n");
-        let report = check_recipe_files(&code_review_recipe(
-            Some("peerDependencies"),
-            &[("agents/reviewer.yaml", reviewer.as_str())],
-        ));
-        assert_eq!(
-            codes(&report),
-            [("agent.model.name_missing", Severity::Error)]
-        );
-        assert_eq!(
-            report.diagnostics[0].message,
-            format!("Recipe agent 'reviewer' must set ai.model: its base '{REVIEWER_BASE}' leaves the model to the agent that derives from it")
-        );
-    }
-
-    #[test]
-    fn refuses_a_package_agent_the_package_does_not_declare() {
-        let reviewer = REVIEWER.replace("code-reviewer", "security-reviewer");
-        let report = check_recipe_files(&code_review_recipe(
-            Some("peerDependencies"),
-            &[("agents/reviewer.yaml", reviewer.as_str())],
-        ));
-        assert_eq!(codes(&report), [("agent.from_missing", Severity::Error)]);
-        assert!(
-            report.diagnostics[0].message.ends_with(&format!(
-                "but {CODE_REVIEW} declares no agent 'security-reviewer' in package.json#pi.agents"
-            )),
-            "{:?}",
-            report.diagnostics
-        );
-    }
-
-    #[test]
-    fn refuses_a_package_that_is_not_a_dependency_or_peer_even_when_installed() {
-        let report = check_recipe_files(&code_review_recipe(
-            None,
-            &[("agents/reviewer.yaml", REVIEWER)],
-        ));
-        assert_eq!(
-            codes(&report),
-            [("agent.from_package_undeclared", Severity::Error)]
-        );
-        let report = check_recipe_files(&code_review_recipe(
-            Some("devDependencies"),
-            &[("agents/reviewer.yaml", REVIEWER)],
-        ));
-        assert_eq!(
-            codes(&report),
-            [("agent.from_package_undeclared", Severity::Error)]
-        );
-    }
-
-    #[test]
-    fn warns_a_package_agent_was_not_checked_when_its_package_is_not_installed() {
-        let mut input = dependency_skills_recipe("", &[]);
-        input.files.retain(|file| file.path != "agents/agent.yaml");
-        input.files.push(RecipeFile::new(
-            "agents/reviewer.yaml",
-            "name: reviewer\nfrom: \"@acme/skills/base\"\n",
-        ));
-        let report = check_recipe_files(&input);
-        assert_eq!(
-            codes(&report),
-            [(AGENT_REFERENCE_UNVERIFIED, Severity::Warning)]
-        );
-        assert!(report.valid, "{:?}", report.diagnostics);
-    }
-
-    #[test]
-    fn reads_only_an_explicit_pi_agents_and_refuses_one_outside_the_package() {
-        let base = ("node_modules/@acme/skills/agents/base.yaml", "name: base\n");
-        let reviewer = (
-            "agents/reviewer.yaml",
-            "name: reviewer\nfrom: \"@acme/skills/base\"\nmodel:\n  name: test/provider-model\n",
-        );
-        let mut input = dependency_skills_recipe("", &[ACME_SKILLS, ACME_REVIEW, base, reviewer]);
-        input.files.retain(|file| file.path != "agents/agent.yaml");
-        let report = check_recipe_files(&input);
-        assert_eq!(codes(&report), [("agent.from_missing", Severity::Error)]);
-        assert!(report.diagnostics[0]
-            .message
-            .ends_with("declares no package.json#pi.agents"));
-
-        let escaping = (
-            "node_modules/@acme/skills/package.json",
-            r#"{"name":"@acme/skills","pi":{"agents":["../../agents"]}}"#,
-        );
-        let mut input = dependency_skills_recipe("", &[escaping, base, reviewer]);
-        input.files.retain(|file| file.path != "agents/agent.yaml");
-        let report = check_recipe_files(&input);
-        assert_eq!(
-            codes(&report),
-            [
-                (DEPENDENCY_AGENTS_INVALID, Severity::Error),
-                ("agent.from_missing", Severity::Error)
-            ]
-        );
-    }
-
-    #[test]
-    fn follows_package_agents_across_packages_and_refuses_a_cycle() {
-        let package = |name: &str| format!(r#"{{"name":"{name}","pi":{{"agents":["agents"]}}}}"#);
-        let (a, b) = (package("@acme/a"), package("@acme/b"));
-        let agent = (
-            "agents/agent.yaml",
-            "name: agent\nfrom: \"@acme/a/top\"\nmodel:\n  name: test/provider-model\n",
-        );
-        let recipe = |b_base: &str| {
-            let package = json!({
-                "name": "acme-coding",
-                "dependencies": { "@acme/a": ">=1.0.0", "@acme/b": ">=1.0.0" },
-                "pi": { "agents": ["agents"] }
-            })
-            .to_string();
-            recipe_files(&[
-                ("package.json", package.as_str()),
-                ("pnpm-lock.yaml", "lockfileVersion: '9.0'\n"),
-                agent,
-                ("node_modules/@acme/a/package.json", a.as_str()),
-                (
-                    "node_modules/@acme/a/agents/top.yaml",
-                    "name: top\nfrom: middle\n",
-                ),
-                (
-                    "node_modules/@acme/a/agents/middle.yaml",
-                    "name: middle\nfrom: \"@acme/b/bottom\"\n",
-                ),
-                ("node_modules/@acme/b/package.json", b.as_str()),
-                ("node_modules/@acme/b/agents/bottom.yaml", b_base),
-            ])
-        };
-        let report = check_recipe_files(&recipe("name: bottom\ntools: [read]\n"));
-        assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-        let report = check_recipe_files(&recipe("name: bottom\nfrom: \"@acme/a/top\"\n"));
-        assert_eq!(codes(&report), [("agent.from_cycle", Severity::Error)]);
-    }
-
-    /// A Recipe whose `agent` and `other` derive from `@acme/a/top`, which
-    /// derives from `top_from`; `@acme/b` is installed with `bottom` unless
-    /// `b_installed` is false, and declared only if `b_declared`.
-    fn nested_package_recipe(top_from: &str, b_declared: bool, b_installed: bool) -> RecipeFiles {
-        let mut dependencies = json!({ "@acme/a": ">=1.0.0" });
-        if b_declared {
-            dependencies["@acme/b"] = json!(">=1.0.0");
-        }
-        let package = json!({
-            "name": "acme-coding",
-            "dependencies": dependencies,
-            "pi": { "agents": ["agents"] }
-        })
-        .to_string();
-        let top = format!("name: top\nfrom: \"{top_from}\"\n");
-        let mut files = vec![
-            ("package.json", package.as_str()),
-            ("pnpm-lock.yaml", "lockfileVersion: '9.0'\n"),
-            (
-                "agents/agent.yaml",
-                "name: agent\nfrom: \"@acme/a/top\"\nmodel:\n  name: test/provider-model\n",
-            ),
-            (
-                "agents/other.yaml",
-                "name: other\nfrom: \"@acme/a/top\"\nmodel:\n  name: test/provider-model\n",
-            ),
-            (
-                "node_modules/@acme/a/package.json",
-                r#"{"name":"@acme/a","pi":{"agents":["agents"]}}"#,
-            ),
-            ("node_modules/@acme/a/agents/top.yaml", top.as_str()),
-        ];
-        if b_installed {
-            files.extend([
-                (
-                    "node_modules/@acme/b/package.json",
-                    r#"{"name":"@acme/b","pi":{"agents":["agents"]}}"#,
-                ),
-                (
-                    "node_modules/@acme/b/agents/bottom.yaml",
-                    "name: bottom\ntools: [read]\n",
-                ),
-            ]);
-        }
-        recipe_files(&files)
-    }
-
-    #[test]
-    fn reports_a_broken_edge_deep_in_a_package_chain_once() {
-        let report = check_recipe_files(&nested_package_recipe("@acme/b/bottom", true, true));
-        assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
-
-        // A same-package base the package does not declare.
-        let report = check_recipe_files(&nested_package_recipe("middle", true, true));
-        assert!(!report.valid);
-        assert_eq!(codes(&report), [("agent.from_missing", Severity::Error)]);
-        assert_eq!(report.diagnostics[0].path, "agents/agent.yaml");
-        assert_eq!(
-            report.diagnostics[0].message,
-            "Recipe agent 'agent' derives from '@acme/a/top', which inherits from '@acme/a/middle', but @acme/a declares no agent 'middle' in package.json#pi.agents"
-        );
-
-        // Another package's agent it does not declare.
-        let report = check_recipe_files(&nested_package_recipe("@acme/b/missing", true, true));
-        assert!(!report.valid);
-        assert_eq!(codes(&report), [("agent.from_missing", Severity::Error)]);
-
-        // A package the Recipe does not depend on.
-        let report = check_recipe_files(&nested_package_recipe("@acme/b/bottom", false, true));
-        assert!(!report.valid);
-        assert_eq!(
-            codes(&report),
-            [("agent.from_package_undeclared", Severity::Error)]
-        );
-
-        // A declared package that is not installed: unverified, not invalid.
-        let report = check_recipe_files(&nested_package_recipe("@acme/b/bottom", true, false));
-        assert!(report.valid, "{:?}", report.diagnostics);
-        assert_eq!(
-            codes(&report),
-            [(AGENT_REFERENCE_UNVERIFIED, Severity::Warning)]
-        );
-        assert!(report.diagnostics[0]
-            .message
-            .ends_with("which was not checked: @acme/b is not installed"));
-    }
-
-    /// A Recipe whose `reviewer` derives from `@acme/skills/base`, with the package's agent files.
-    fn package_base_recipe(package_agents: &[(&str, &str)]) -> RecipeFiles {
-        let manifest = (
-            "node_modules/@acme/skills/package.json",
-            r#"{"name":"@acme/skills","pi":{"agents":["agents"]}}"#,
-        );
-        let reviewer = (
-            "agents/reviewer.yaml",
-            "name: reviewer\nfrom: \"@acme/skills/base\"\nmodel:\n  name: test/provider-model\n",
-        );
-        let mut files = vec![manifest, reviewer];
-        files.extend_from_slice(package_agents);
-        let mut input = dependency_skills_recipe("", &files);
-        input.files.retain(|file| file.path != "agents/agent.yaml");
-        input
-    }
-
-    #[test]
-    fn refuses_two_package_agent_files_that_declare_the_same_name() {
-        let report = check_recipe_files(&package_base_recipe(&[
-            ("node_modules/@acme/skills/agents/base.yaml", "name: base\n"),
-            (
-                "node_modules/@acme/skills/agents/copy.yaml",
-                "name: base\ntools: [read]\n",
-            ),
-        ]));
-        assert!(!report.valid, "{:?}", report.diagnostics);
-        assert_eq!(codes(&report), [("agent.name_duplicate", Severity::Error)]);
-        assert_eq!(
-            report.diagnostics[0].message,
-            "Recipe agent name '@acme/skills/base' is declared by multiple files"
-        );
-    }
-
-    #[test]
-    fn checks_a_package_base_tools_activation_on_the_base_and_on_the_agent_deriving_from_it() {
-        const BASE: &str = "node_modules/@acme/skills/agents/base.yaml";
-        for key in ["eager", "defer"] {
-            let base =
-                format!("name: base\ntools:\n  mode: tools\n  include: [read]\n  {key}: [mail]\n");
-            let report = check_recipe_files(&package_base_recipe(&[(BASE, base.as_str())]));
-            assert!(!report.valid, "{key}: {:?}", report.diagnostics);
-            let found: Vec<(&str, &str)> = report
-                .diagnostics
-                .iter()
-                .map(|d| (d.path.as_str(), d.message.as_str()))
-                .collect();
-            assert_eq!(
-                found,
-                [
-                    (
-                        BASE,
-                        format!("Agent tools.{key} names tool(s) the agent does not select: mail").as_str()
-                    ),
-                    (
-                        "agents/reviewer.yaml",
-                        format!("Recipe agent 'reviewer' inherits from '@acme/skills/base': tools.{key} names tool(s) the agent does not select: mail").as_str()
-                    ),
-                ],
-                "{key}"
-            );
-
-            // A deriving agent that declares its own tools runs those instead.
-            let mut input = package_base_recipe(&[(BASE, base.as_str())]);
-            for file in &mut input.files {
-                if file.path == "agents/reviewer.yaml" {
-                    if let Some(content) = &mut file.content {
-                        content.push_str("tools: [read]\n");
-                    }
-                }
-            }
-            let report = check_recipe_files(&input);
-            assert_eq!(
-                codes(&report),
-                [("agent.tools_invalid", Severity::Error)],
-                "{key}: {:?}",
-                report.diagnostics
-            );
-            assert_eq!(report.diagnostics[0].path, BASE, "{key}");
-
-            let selected = format!(
-                "name: base\ntools:\n  mode: tools\n  include: [read, mail]\n  {key}: [mail]\n"
-            );
-            let report = check_recipe_files(&package_base_recipe(&[(BASE, selected.as_str())]));
-            assert!(
-                report.diagnostics.is_empty(),
-                "{key}: {:?}",
-                report.diagnostics
-            );
-        }
-    }
-
-    #[test]
-    fn never_delegates_to_a_package_agent() {
-        for subagent in ["code-reviewer", REVIEWER_BASE] {
-            let lead = LEAD.replace(
-                "subagents: [reviewer]",
-                &format!("subagents: [\"{subagent}\"]"),
-            );
-            let report = check_recipe_files(&code_review_recipe(
-                Some("peerDependencies"),
-                &[
-                    ("agents/agent.yaml", lead.as_str()),
-                    ("agents/reviewer.yaml", REVIEWER),
-                ],
-            ));
-            assert_eq!(
-                codes(&report),
-                [("agent.subagent_missing", Severity::Error)],
-                "{subagent}"
-            );
-        }
-    }
-
-    #[test]
-    fn checks_the_skills_a_package_base_selects_in_the_deriving_recipe() {
-        let package = json!({
-            "name": "acme-coding",
-            "peerDependencies": { CODE_REVIEW: ">=0.1.0" },
-            "pi": { "agents": ["agents"] }
-        })
-        .to_string();
-        // The companion's agents are installed, but not the skill it selects.
-        let report = check_recipe_files(&recipe_files(&[
-            ("package.json", package.as_str()),
-            ("pnpm-lock.yaml", "lockfileVersion: '9.0'\n"),
-            ("agents/reviewer.yaml", REVIEWER),
-            (
-                "node_modules/@introspection-ai/recipe-code-review/package.json",
-                r#"{"name":"@introspection-ai/recipe-code-review","pi":{"agents":["agents"]}}"#,
-            ),
-            (
-                "node_modules/@introspection-ai/recipe-code-review/agents/code-reviewer.yaml",
-                include_str!("../../code-review/agents/code-reviewer.yaml"),
-            ),
-        ]));
-        assert_eq!(codes(&report), [("agent.skill_missing", Severity::Error)]);
-    }
-
-    #[test]
-    fn refuses_a_malformed_package_agent_reference() {
-        for from in ["@acme/Agents/base", "acme/Base", "@acme/agents/"] {
-            let reviewer = format!("name: reviewer\nfrom: \"{from}\"\n{MODEL}");
-            let report = check_recipe_files(&code_review_recipe(
-                Some("peerDependencies"),
-                &[("agents/reviewer.yaml", reviewer.as_str())],
-            ));
-            assert!(
-                codes(&report).contains(&("agent.from_invalid", Severity::Error)),
-                "{from}: {:?}",
-                report.diagnostics
-            );
-        }
     }
 
     fn dependency_skills_recipe(agent_skills: &str, extra: &[(&str, &str)]) -> RecipeFiles {

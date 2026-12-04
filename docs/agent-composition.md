@@ -37,11 +37,9 @@ appended text is Pi's `formatSkillsForPrompt` output, wrapped in `<skills>`.
 
 ## Derive Agents With `from:`
 
-Use `from:` to derive a named agent from another agent in the same recipe, or
-from an agent a package ships (see
-[Agents from a package](#agents-from-a-package)). This is useful for model
-variants, constrained roles, and subagents that share most of a base
-configuration.
+Use `from:` to derive a named agent from another agent in the same recipe. This
+is useful for model variants, constrained roles, and subagents that share most
+of a base configuration.
 
 ```yaml
 # agents/agent.yaml
@@ -75,51 +73,14 @@ The derived agent inherits the base model name and selected skill, overrides
 the thinking level and tool allowlist, clears its visible subagents, and uses
 its own specialized instructions. Both agents still receive `SYSTEM.md`.
 
-`from:` chains may contain multiple levels. A plain name must resolve to
-another agent in the same recipe; `<package name>/<agent name>` names a package
-agent. Missing bases and cycles, across packages too, are validation errors.
-References resolve only against explicit agent `name` values; filenames never
-become agent identities or aliases.
+`from:` chains may contain multiple levels. The referenced name must resolve to
+another agent in the same recipe. Missing bases and cycles are validation
+errors. References resolve only against explicit agent `name` values; filenames
+never become agent identities or aliases.
 
 Inheritance and delegation are separate. `from: reviewer-base` inherits a
 definition; it does not expose the derived agent for delegation. A root agent
 must still name that agent in its `subagents` list.
-
-### Agents from a package
-
-A package lists agent files in its `package.json` `pi.agents`, the key a
-Recipe uses, and a Recipe that lists the package in `dependencies` or
-`peerDependencies` derives from one by its package name and agent name:
-
-```yaml
-name: reviewer
-from: "@introspection-ai/recipe-code-review/code-reviewer"
-ai: { model: openai/<model>, thinking_level: medium }
-```
-
-The package name is everything before the last `/`, since an agent name never
-holds one; quote the value, as YAML reads a leading `@` as reserved. Only
-`from:` reads a package agent. It is never an agent of the Recipe: no session
-selects it and no `subagents` list delegates to it, so a Recipe that derives
-from none is unchanged. Hosts read `pi.agents` as they read `pi.skills`: from
-each direct dependency and peer Node resolves from the Recipe directory, only
-when the package declares `pi.agents` (its `agents/` folder is not discovered),
-with every path inside the package. A dev or transitive dependency is never
-read.
-
-The inheritance rules below apply unchanged. What the derived agent inherits
-resolves in the Recipe, as if it had declared it: the `skills` a base selects
-come from the Recipe and its dependency and peer `pi.skills`, and its
-`subagents` name the Recipe's agents. A package agent's own `from: <name>`
-names an agent of the same package, and `from: <package>/<agent>` another of
-the Recipe's dependencies. A package agent need not name a model: the agent
-deriving from it must then set `ai.model`, and the checker says so.
-
-`recipes check` and the host refuse a `from:` naming a package that is not in
-`dependencies` or `peerDependencies`, a package with no `pi.agents`, or an
-agent the package does not declare. A declared package that is not installed
-fails at run time; the checker warns, because a check without `node_modules`
-cannot read it.
 
 ## Inheritance Rules
 
@@ -344,58 +305,54 @@ running. Its output is the final assistant message after that. Interrupting
 or closing a child interrupts or closes every run it started, and children at
 every depth auto-resolve interactions rather than asking the user.
 
-## A reviewer subagent
+## Reviewing a Change
 
-`@introspection-ai/recipe-code-review`, a companion of Recipes, ships a
-`code-reviewer` agent and two skills for a coding agent that has its changes
-reviewed: `code-review`, the reviewer's method, and `code-review-lead`, how
-the agent that wrote the change briefs the reviewer and treats its reply. A
-Recipe lists the package in `peerDependencies`, which the platform provides
-beside Recipes, derives its reviewer from the agent, and selects the lead's
-skill by name.
+An agent with the `agent` tool can have a change it made reviewed by the
+built-in reviewer, with the `review` action. The reviewer is not one of the
+Recipe's agents: no agent file declares it, `subagents` doesn't list it, and
+`introspection check` doesn't see it.
+
+```json
+{ "action": "review", "prompt": "<the brief>" }
+```
 
 ```json
 {
-  "peerDependencies": {
-    "@introspection-ai/recipe-code-review": ">=0.1.0"
-  }
+  "action": "review",
+  "prompt": "<the brief>",
+  "model": "anthropic/claude-sonnet-4-5",
+  "thinking_level": "high"
 }
 ```
 
-```yaml
-# agents/agent.yaml (the lead, which writes the change)
-name: agent
-ai:
-  model: anthropic/<model>
-tools: [read, bash, edit, write, grep, find, ls]
-skills: [code-review-lead]
-subagents: [reviewer]
-```
+`model` is `<provider>/<model_id>`, resolved and credentialed as a
+subagent's `ai.model` is. Without it the reviewer runs on
+`DEFAULT_REVIEW_MODEL` (`openai/gpt-6.2-astra`); `thinking_level` defaults to
+`medium`. A model the session can't serve fails the run with an error naming
+it; the reviewer never falls back to another model. `label`, `cwd` and `wait`
+work as they do with `start`, and the run is a subagent run like any other:
+it counts toward the session's limit, shows in run lines and events as
+`reviewer`, and takes `wait`, `message` and `close`.
 
-```yaml
-# agents/reviewer.yaml
-name: reviewer
-from: "@introspection-ai/recipe-code-review/code-reviewer"
-ai: { model: openai/<model>, thinking_level: medium } # a different model family from the lead
-skills: [code-review, acme-standards] # optional: add domain skills (replaces the base list, so keep code-review)
-system_instructions: { mode: append, content: "Also run acme's scanner…" }
-```
+The reviewer changes nothing and never runs commands: it has no `bash`,
+`write`, `edit` or `agent` tool, and none of the Recipe's skills, extensions
+or MCP servers. Its tools are `send_message` and those of `read`, `grep`,
+`find` and `ls` the caller has as Pi's built-ins, never more. A tool a host or
+an extension registers in place of a built-in (through `customTools`,
+`extensionFactories` or a Pi extension) isn't passed on, and a host that
+creates the `agent` tool without `callerTools` gives it only `send_message`.
+So the lead puts the diff and the output of the checks it ran in the brief,
+and the reviewer reads files only to verify them, or reviews the brief alone.
 
-`code-reviewer` sets `thinking_level: medium`, the tools
-`[read, bash, grep, find, ls]`, `skills: [code-review]`, `subagents: []` and
-short instructions to review as the skill says. It sets no model: the reviewer
-should run on a model family other than the lead's, which only the Recipe
-knows, so the deriving agent must set `ai.model`. Declaring `ai.model` starts a
-fresh AI configuration, so restate `thinking_level` with it. Without the
-optional lines the reviewer keeps the base's `code-review` skill and
-instructions; an `append` adds domain checks after them.
+There is one skill, `review`, offered to an agent with the `agent` tool. Its
+"Asking for a review" section tells the lead what a brief holds and what to
+do with the reply. Its "Doing a review" section is what the reviewer follows:
+the reviewer has no skills, and its prompt inlines this one. It replies with
+JSON: a `verdict` of `pass` or `fail`, the `checks` it weighed, the `problems`
+it found and, under `not_verified`, what it could not check.
 
-The reviewer has no `edit` or `write` tool, and the skill tells it to change
-nothing: it checks the commit out in its own worktree, runs only the checks
-that cover the changed paths, and replies with JSON (a `pass` or `fail`
-verdict, the checks it ran, and each problem with its place and severity). A
-model from another family reviews independently of the one that wrote the
-change.
+Run the reviewer on a model from a different family than the lead's, so the
+review doesn't share its blind spots.
 
 ## Recommended Structure
 

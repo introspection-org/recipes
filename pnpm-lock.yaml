@@ -109,9 +109,6 @@ importers:
       '@introspection-ai/recipe-channel-slack':
         specifier: workspace:>=0.6.0
         version: link:packages/channels/slack
-      '@introspection-ai/recipe-code-review':
-        specifier: workspace:>=0.1.0
-        version: link:packages/code-review
       '@introspection-ai/recipe-documents-docx':
         specifier: workspace:>=0.3.0
         version: link:packages/documents/docx
@@ -194,8 +191,6 @@ importers:
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
-
-  packages/code-review: {}
 
   packages/documents/docx:
     devDependencies:

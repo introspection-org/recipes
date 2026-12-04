@@ -112,11 +112,9 @@ system_instructions:
   content: Verify every material claim.
 ```
 
-An agent MAY inherit from another named agent with `from`, or from a package
-agent named `<package name>/<agent name>` (see
-[Shipping agents in a package](#shipping-agents-in-a-package)). Inheritance
-MUST be acyclic. Child fields override inherited scalar fields; documented
-collection fields use the merge or replacement behavior in
+An agent MAY inherit from another named agent with `from`. Inheritance MUST be
+acyclic. Child fields override inherited scalar fields; documented collection
+fields use the merge or replacement behavior in
 [Agent composition](agent-composition.md).
 
 Every agent YAML MUST declare a package-unique lowercase kebab-case `name`.
@@ -288,13 +286,8 @@ image, npm) they are there too.
   running it provides that package, in which case it is a peer. `recipes check`
   warns about a peer a standard platform does not provide.
 
-A package can also ship skills a Recipe uses, and agents a Recipe derives
-from; see [Shipping skills in a package](#shipping-skills-in-a-package) and
-[Shipping agents in a package](#shipping-agents-in-a-package).
-`@introspection-ai/recipe-code-review` is a companion of that kind: it ships no
-tool, only a reviewer agent and skills, which a Recipe reads from it only when
-it lists the package, so a Recipe using it lists it as a peer rather than
-omitting it.
+A package can also ship skills a Recipe uses; see
+[Shipping skills in a package](#shipping-skills-in-a-package).
 [Channel tools](channels/README.md) and [Document tools](documents/README.md) show full
 examples, and how a loaded package is checked against the running Recipes.
 
@@ -417,7 +410,8 @@ directory; a root-level unnamed `SKILL.md` uses the portable fallback name
 In recipe mode the agent sees only the Recipe's skills: the ones its agent
 selects from the Recipe and its dependency and peer packages, plus the
 `documents` tool's core skill and profile, wherever the format package comes
-from (a dependency, a peer, or the copy beside Recipes). These arrive through
+from (a dependency, a peer, or the copy beside Recipes), and, with the `agent`
+tool, its `review` skill. These arrive through
 Recipes' own resolution, so Pi's `--no-skills` does not remove them. Skills
 Pi discovers anywhere else (an installed Pi package, the user or project
 skills folder, `--skill <path>`) never reach the prompt or a `/skill:`
@@ -577,12 +571,6 @@ The rules:
   Recipe and its dependencies. Two with the same name are an error naming
   both. Give each skill a unique frontmatter `name`.
 
-The companion `@introspection-ai/recipe-code-review` is such a package. Its
-`pi.skills` names `skills/code-review` and `skills/code-review-lead`, so a
-Recipe that lists it in `peerDependencies` can select `code-review` for a
-reviewer subagent and `code-review-lead` for the agent that starts it (see
-[A reviewer subagent](agent-composition.md#a-reviewer-subagent)).
-
 These skills arrive with the install: the build installs the Recipe's
 dependencies from its lockfile, and nothing is fetched at run time. A check
 run without `node_modules` cannot see dependency skills, so a skill an agent
@@ -593,58 +581,6 @@ selects a profile in `pi.documents`, from a pinned docx package or the host
 default (see [First-party packages](#first-party-packages)); the `documents`
 tool delivers the core `documents` skill and that profile itself, for agents
 that list the tool.
-
-## Shipping agents in a package
-
-A package ships agents a Recipe derives from by declaring their YAML files in
-its own `package.json`, with the same `pi.agents` key a Recipe uses:
-
-```json
-{
-  "name": "@introspection-ai/recipe-code-review",
-  "files": ["agents", "skills"],
-  "pi": {
-    "agents": ["./agents/code-reviewer.yaml"],
-    "skills": ["./skills/code-review", "./skills/code-review-lead"]
-  }
-}
-```
-
-A Recipe that lists the package in `dependencies` or `peerDependencies`
-derives an agent of its own from one with
-`from: "<package name>/<agent name>"`:
-
-```yaml
-name: reviewer
-from: "@introspection-ai/recipe-code-review/code-reviewer"
-ai: { model: openai/<model>, thinking_level: medium }
-```
-
-The rules:
-
-- A package agent is only a `from:` base. It is never one of the Recipe's
-  agents: no session selects it and no `subagents` list delegates to it, so a
-  Recipe that derives from none is unchanged.
-- Hosts find the package as they find a skills package: a direct
-  `dependencies` or `peerDependencies` entry, by Node's package resolution
-  from the Recipe directory. `devDependencies` and transitive dependencies are
-  not read.
-- Only an explicit `pi.agents` counts; a dependency's `agents/` folder is not
-  discovered. Paths are relative to the package, MUST NOT resolve outside it,
-  and every explicit path MUST match.
-- The package name is everything before the last `/` of the `from:` value. A
-  package agent's own `from: <name>` names an agent of the same package.
-  Inheritance across packages MUST be acyclic.
-- The [inheritance rules](agent-composition.md#inheritance-rules) apply
-  unchanged, and what the derived agent inherits resolves in the Recipe: the
-  `skills` a base selects come from the Recipe and its dependency and peer
-  `pi.skills`.
-- A package agent MAY leave `ai.model` unset; the agent deriving from it then
-  MUST set it.
-- A `from:` naming a package not in `dependencies` or `peerDependencies`, a
-  package with no `pi.agents`, or an agent the package does not declare is an
-  error. A check run without `node_modules` cannot read a declared package's
-  agents, so it warns there instead.
 
 ## Tools, subagents, and capabilities
 

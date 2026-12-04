@@ -15,6 +15,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { REVIEW_SKILL } from "../src/agent-tool/reviewer.js";
 import { createRecipeClock, currentDateContext } from "../src/clock.js";
 import { createRecipesExtension } from "../src/pi-extension.js";
 import { createMockExtensionAPI } from "./helpers/mock-extension.js";
@@ -204,6 +205,13 @@ async function startWithFallbacks(keys: boolean[]) {
     process.exitCode = previousExitCode;
     rmSync(root, { recursive: true, force: true });
   }
+}
+
+/** The `agent` tool's review skill, as Pi lists it, shaped like `like`. */
+function reviewSkill(like: Skill): Skill {
+  const text = readFileSync(REVIEW_SKILL, "utf8");
+  const description = /^description: (.*)$/m.exec(text)![1]!;
+  return { ...like, name: "review", description, filePath: REVIEW_SKILL };
 }
 
 describe("Recipes extension for Pi", () => {
@@ -1464,7 +1472,8 @@ describe("Recipes extension for Pi", () => {
         extensionContext(projectDir),
       );
 
-      const skillsSection = `<skills>\n${formatSkillsForPrompt(skills, "read").trim()}\n</skills>`;
+      // `main` has subagents, so the `agent` tool's review skill comes too.
+      const skillsSection = `<skills>\n${formatSkillsForPrompt([...skills, reviewSkill(skills[0]!)], "read").trim()}\n</skills>`;
       expect(promptResults).toEqual([
         {
           systemPrompt: `Base recipe prompt\n\nAgent-specific prompt\n\n${skillsSection}${DATE_BLOCK}`,
