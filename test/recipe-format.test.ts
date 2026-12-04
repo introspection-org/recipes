@@ -992,7 +992,6 @@ describe("release train isolation", () => {
       "packages/search",
       "packages/issues",
       "packages/signature",
-      "packages/code-review",
     ];
     expect(adapters).toEqual(
       expect.arrayContaining([

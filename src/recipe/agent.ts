@@ -20,7 +20,6 @@ import {
   packageResourcePaths,
   parseRecipeMcpToolSelection,
   readPiPackageManifest,
-  recipeDependencyAgentResources,
   RecipePackageError,
   type PiPackageManifest,
   type RecipeMcpToolSelection,
@@ -282,26 +281,6 @@ interface RecipeAgentResources {
 }
 
 const PORTABLE_AGENT_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-/** An npm package name, scoped or not. */
-const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
-
-/**
- * The package and agent a `from:` names as `<package name>/<agent name>`
- * (`@introspection-ai/recipe-code-review/code-reviewer`), or undefined for a
- * `from:` naming an agent of the same Recipe or package. An agent name never
- * holds a `/`, so the last one separates the two.
- */
-function packageAgentReference(
-  from: string,
-): { packageName: string; agentName: string } | undefined {
-  const slash = from.lastIndexOf("/");
-  if (slash < 0) return undefined;
-  return {
-    packageName: from.slice(0, slash),
-    agentName: from.slice(slash + 1),
-  };
-}
-
 const MAX_INHERITANCE_DEPTH = 128;
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -418,19 +397,11 @@ function invalidAgentField(data: Record<string, unknown>): string | undefined {
     ) {
       return `${key} must be a non-empty string`;
     }
-    if (!Object.hasOwn(data, key) || typeof data[key] !== "string") continue;
-    const reference =
-      key === "from" ? packageAgentReference(data[key]) : undefined;
     if (
-      reference &&
-      !(
-        PACKAGE_NAME.test(reference.packageName) &&
-        PORTABLE_AGENT_NAME.test(reference.agentName)
-      )
+      Object.hasOwn(data, key) &&
+      typeof data[key] === "string" &&
+      !PORTABLE_AGENT_NAME.test(data[key])
     ) {
-      return "from must name a package agent as <package name>/<agent name>, the agent's name in lowercase kebab-case";
-    }
-    if (!reference && !PORTABLE_AGENT_NAME.test(data[key])) {
       return `${key} must use lowercase kebab-case`;
     }
   }
@@ -816,12 +787,12 @@ function recipeAgentFiles(recipeDir: string): string[] {
   return yamlFilesFromPaths([join(recipeDir, "agents")]);
 }
 
-function readAgentSources(
-  files: readonly string[],
+function readRecipeAgentSources(
+  recipeDir: string,
   opts: { onInvalidFile?: (path: string, error: Error) => void } = {},
 ): RecipeAgentSource[] {
   const sources: RecipeAgentSource[] = [];
-  for (const path of files) {
+  for (const path of recipeAgentFiles(recipeDir)) {
     const data = readYaml(path);
 
     const unknownKeys = Object.keys(data).filter(
@@ -1054,8 +1025,6 @@ function validateResolvedRecipeAgentSource(
   opts: {
     recipeDir: string;
     agentName: string;
-    /** Why each package a `from:` names gives no agents, by package name. */
-    packageProblems: ReadonlyMap<string, string>;
   },
   sources: RecipeAgentSource[],
 ): RecipeAgentValidationFinding[] {
@@ -1098,17 +1067,10 @@ function validateResolvedRecipeAgentSource(
       };
     }
     if (!rawDefinitions.has(resolvedFrom)) {
-      const reference = packageAgentReference(resolvedFrom);
-      const problem =
-        reference && opts.packageProblems.get(reference.packageName);
       return {
         agentName: name,
         field: "from",
-        message: !reference
-          ? `Recipe agent "${name}" inherits from missing agent "${definition.from}"`
-          : problem
-            ? `Recipe agent "${name}" inherits from "${resolvedFrom}", but ${problem}`
-            : `Recipe agent "${name}" inherits from "${resolvedFrom}", but ${reference.packageName} declares no agent "${reference.agentName}" in package.json#pi.agents`,
+        message: `Recipe agent "${name}" inherits from missing agent "${definition.from}"`,
       };
     }
     return inheritanceFinding(definition.from, [...stack, name]);
@@ -1123,20 +1085,6 @@ function validateResolvedRecipeAgentSource(
     return definition.from
       ? resolvedModelProvided(definition.from, [...stack, name])
       : false;
-  }
-
-  /** The first package agent on `name`'s `from:` chain, if any. */
-  function packageBaseOf(
-    name: string,
-    stack: string[] = [],
-  ): string | undefined {
-    if (stack.includes(name) || stack.length >= MAX_INHERITANCE_DEPTH)
-      return undefined;
-    const from = rawDefinitions.get(name)?.from;
-    if (!from) return undefined;
-    return packageAgentReference(from)
-      ? from
-      : packageBaseOf(from, [...stack, name]);
   }
 
   function resolvedMcp(
@@ -1205,13 +1153,10 @@ function validateResolvedRecipeAgentSource(
   if (inheritance) findings.push(inheritance);
 
   if (!resolvedModelProvided(agentName)) {
-    const packageBase = packageBaseOf(agentName);
     findings.push({
       agentName,
       field: "model.name",
-      message: packageBase
-        ? `Recipe agent "${agentName}" must set ai.model: its base "${packageBase}" leaves the model to the agent that derives from it`
-        : `Recipe agent "${agentName}" must declare ai.model (or legacy model.name) directly or inherit it with from`,
+      message: `Recipe agent "${agentName}" must declare ai.model (or legacy model.name) directly or inherit it with from`,
     });
   }
 
@@ -1344,15 +1289,11 @@ function validateRecipeAgentNames(
 
 function validateRecipeAgentSources(
   recipeDir: string,
-  recipeSources: RecipeAgentSource[],
-  packageAgents: PackageAgentBases,
+  sources: RecipeAgentSource[],
   invalidFileFindings: RecipeAgentValidationFinding[],
 ): RecipeAgentValidationFinding[] {
-  const sources = [...recipeSources, ...packageAgents.sources];
-  // A package agent is checked as a base, through the Recipe agents that
-  // derive from it: on its own it need not name a model.
   const agentNames = [
-    ...new Set(recipeSources.map((source) => source.definition.name)),
+    ...new Set(sources.map((source) => source.definition.name)),
   ].sort();
   return [
     ...invalidFileFindings,
@@ -1363,87 +1304,11 @@ function validateRecipeAgentSources(
         {
           recipeDir,
           agentName,
-          packageProblems: packageAgents.problems,
         },
         sources,
       ),
     ),
   ];
-}
-
-/** The package agents a Recipe's `from:` chains reach, and why a named package gives none. */
-interface PackageAgentBases {
-  /** Each named `<package name>/<agent name>`, its own `from:` qualified the same way. */
-  sources: RecipeAgentSource[];
-  problems: Map<string, string>;
-}
-
-/**
- * Read the agents of each package a `from:` names, following package agents'
- * own `from:` to further packages. Only the Recipe's direct `dependencies`
- * and `peerDependencies` are read, from their explicit `pi.agents`; a package
- * no `from:` names is never read. A package agent's `from: <name>` means an
- * agent of the same package.
- */
-function readPackageAgentBases(
-  recipeDir: string,
-  recipeSources: readonly RecipeAgentSource[],
-  onInvalidFile: (path: string, error: Error) => void,
-): PackageAgentBases {
-  const bases: PackageAgentBases = { sources: [], problems: new Map() };
-  const read = new Set<string>();
-  const pending = (sources: readonly RecipeAgentSource[]) =>
-    sources
-      .map((source) => source.definition.from)
-      .flatMap((from) => {
-        const reference = from ? packageAgentReference(from) : undefined;
-        return reference && !read.has(reference.packageName)
-          ? [reference.packageName]
-          : [];
-      });
-  const queue = pending(recipeSources);
-  while (queue.length > 0) {
-    const packageName = queue.shift()!;
-    if (read.has(packageName)) continue;
-    read.add(packageName);
-    let resources: ReturnType<typeof recipeDependencyAgentResources>;
-    try {
-      resources = recipeDependencyAgentResources(recipeDir, packageName);
-    } catch (err) {
-      if (!(err instanceof RecipePackageError)) throw err;
-      bases.problems.set(packageName, err.message);
-      continue;
-    }
-    if (resources.status !== "found") {
-      bases.problems.set(
-        packageName,
-        resources.status === "undeclared"
-          ? `${packageName} is not in the Recipe's dependencies or peerDependencies`
-          : resources.status === "uninstalled"
-            ? `${packageName} is not installed`
-            : `${packageName} declares no package.json#pi.agents`,
-      );
-      continue;
-    }
-    const sources = readAgentSources(yamlFilesFromPaths(resources.paths), {
-      onInvalidFile,
-    }).map(({ definition }) => ({
-      definition: {
-        ...definition,
-        name: `${packageName}/${definition.name}`,
-        ...(definition.from
-          ? {
-              from: packageAgentReference(definition.from)
-                ? definition.from
-                : `${packageName}/${definition.from}`,
-            }
-          : {}),
-      },
-    }));
-    bases.sources.push(...sources);
-    queue.push(...pending(sources));
-  }
-  return bases;
 }
 
 export interface ValidatedRecipeAgentDefinitions {
@@ -1459,37 +1324,21 @@ export function loadValidatedRecipeAgentDefinitions(
   recipeDir: string,
 ): ValidatedRecipeAgentDefinitions {
   const invalidFileFindings: RecipeAgentValidationFinding[] = [];
-  const onInvalidFile = (path: string, error: Error) => {
-    invalidFileFindings.push({
-      agentName: basename(path).replace(/\.ya?ml$/i, ""),
-      field: "file",
-      message: error.message,
-    });
-  };
-  const sources = readAgentSources(recipeAgentFiles(recipeDir), {
-    onInvalidFile,
+  const sources = readRecipeAgentSources(recipeDir, {
+    onInvalidFile: (path, error) => {
+      invalidFileFindings.push({
+        agentName: basename(path).replace(/\.ya?ml$/i, ""),
+        field: "file",
+        message: error.message,
+      });
+    },
   });
-  const packageAgents = readPackageAgentBases(
-    recipeDir,
-    sources,
-    onInvalidFile,
-  );
-  // Package agents are bases only: never selectable or delegable themselves.
-  const resolved = definitionsFromSources([
-    ...sources,
-    ...packageAgents.sources,
-  ]);
-  const definitions = new Map(
-    sources.flatMap(({ definition: { name } }) =>
-      resolved.has(name) ? [[name, resolved.get(name)!] as const] : [],
-    ),
-  );
+  const definitions = definitionsFromSources(sources);
   return {
     definitions,
     findings: validateRecipeAgentSources(
       recipeDir,
       sources,
-      packageAgents,
       invalidFileFindings,
     ),
   };

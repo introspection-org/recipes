@@ -125,7 +125,6 @@ describe("release plan", () => {
       ["packages/documents/html", "html"],
       ["packages/issues", "issues"],
       ["packages/signature", "signature"],
-      ["packages/code-review", "code_review"],
     ]) {
       expect(keys.includes(key)).toBe(manifest[path] !== undefined);
     }

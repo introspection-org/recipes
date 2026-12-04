@@ -8,7 +8,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -451,68 +450,5 @@ describe("skills from dependency packages", () => {
       });
       expect(() => resolveRecipe({ recipeDir: fixture.dir })).toThrow(message);
     }
-  });
-});
-
-describe("the code-review companion's skills", () => {
-  /** The companion in this checkout, which a Recipe lists as a peer. */
-  const companionDir = realpathSync(
-    fileURLToPath(new URL("../packages/code-review", import.meta.url)),
-  );
-
-  /** A Recipe whose platform provides the companion as a peer, above it. */
-  function withCodeReviewPeer(agents: Record<string, string[]>): string {
-    const root = mkdtempSync(join(tmpdir(), "recipe-code-review-skills-"));
-    scratchDirs.push(root);
-    const recipeDir = join(root, "opt", "recipe");
-    const link = join(
-      root,
-      "opt",
-      "node_modules",
-      "@introspection-ai",
-      "recipe-code-review",
-    );
-    mkdirSync(dirname(link), { recursive: true });
-    symlinkSync(companionDir, link, "dir");
-    write(
-      join(recipeDir, "package.json"),
-      JSON.stringify({
-        name: "acme-coding",
-        version: "0.1.0",
-        peerDependencies: { "@introspection-ai/recipe-code-review": ">=0.1.0" },
-        pi: {},
-      }),
-    );
-    for (const [name, skills] of Object.entries(agents)) {
-      write(
-        join(recipeDir, "agents", `${name}.yaml`),
-        `name: ${name}\nmodel:\n  name: anthropic/claude-sonnet-4-6\nskills: [${skills.join(", ")}]\n`,
-      );
-    }
-    return recipeDir;
-  }
-
-  const shipped = (name: string) =>
-    join(companionDir, "skills", name, "SKILL.md");
-
-  it("offers code-review and code-review-lead to the agents that select them, and to no other", () => {
-    const recipeDir = withCodeReviewPeer({
-      agent: ["code-review-lead"],
-      reviewer: ["code-review"],
-      writer: [],
-    });
-    const recipe = resolveRecipe({ recipeDir });
-
-    expect(recipe.selectAgent("reviewer").skillPaths).toEqual([
-      shipped("code-review"),
-    ]);
-    expect(recipe.selectAgent("agent").skillPaths).toEqual([
-      shipped("code-review-lead"),
-    ]);
-    expect(recipe.selectAgent("writer").skillPaths).toEqual([]);
-    expect(recipe.resources.skills).toEqual([
-      join(companionDir, "skills", "code-review"),
-      join(companionDir, "skills", "code-review-lead"),
-    ]);
   });
 });
