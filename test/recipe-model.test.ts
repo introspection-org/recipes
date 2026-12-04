@@ -677,6 +677,71 @@ describe("recipe agent model config loading", () => {
     ]);
   });
 
+  it("reads phases that list their skills beside phases matched by prefix", () => {
+    writeFileSync(
+      join(recipeDir, "agents", "agent.yaml"),
+      [
+        "name: agent",
+        "model:",
+        "  name: openai/gpt-5.5",
+        "phases:",
+        "  - name: check",
+        "    skills: [ar-connect, ar-scan]",
+        "  - improve",
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(
+      join(recipeDir, "agents", "child.yaml"),
+      "name: child\nfrom: agent\n",
+    );
+    expect(validateRecipeAgentDefinitions(recipeDir)).toEqual([]);
+    const definitions =
+      loadValidatedRecipeAgentDefinitions(recipeDir).definitions;
+    expect(definitions.get("agent")?.phases).toEqual(["check", "improve"]);
+    expect(definitions.get("agent")?.phaseSkills).toEqual({
+      check: ["ar-connect", "ar-scan"],
+    });
+    expect(definitions.get("child")?.phaseSkills).toEqual({
+      check: ["ar-connect", "ar-scan"],
+    });
+
+    // A child's phases replace its parent's, the skills they list included.
+    writeFileSync(
+      join(recipeDir, "agents", "child.yaml"),
+      "name: child\nfrom: agent\nphases: [build]\n",
+    );
+    const replaced =
+      loadValidatedRecipeAgentDefinitions(recipeDir).definitions.get("child");
+    expect(replaced?.phases).toEqual(["build"]);
+    expect(replaced?.phaseSkills).toBeUndefined();
+
+    for (const [phases, message] of [
+      ["[{name: check}]", "phases must be an array of phase names"],
+      ["[{name: check, skills: []}]", "phases must be an array of phase names"],
+      [
+        "[{name: check, skills: [a], extra: 1}]",
+        "phases must be an array of phase names",
+      ],
+      [
+        "[{name: a, skills: [x]}, {name: b, skills: [x]}]",
+        "more than one phase",
+      ],
+      ["[{name: a, skills: [x]}, a]", "duplicate entries"],
+    ] as const) {
+      writeFileSync(
+        join(recipeDir, "agents", "child.yaml"),
+        `name: child\nfrom: agent\nphases: ${phases}\n`,
+      );
+      expect(
+        validateRecipeAgentDefinitions(recipeDir).map(
+          (finding) => finding.message,
+        ),
+        phases,
+      ).toEqual([expect.stringContaining(message)]);
+    }
+  });
+
   it("accepts the minimal explicitly named agent", () => {
     writeFileSync(
       join(recipeDir, "agents", "agent.yaml"),

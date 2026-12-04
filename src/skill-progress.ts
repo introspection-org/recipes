@@ -84,18 +84,30 @@ export type RecipeSkills = {
   names: readonly string[];
   folders?: ReadonlyMap<string, string>;
   phases?: readonly string[];
+  /** The skills a phase names as its steps, for a phase that lists them rather than matching by prefix. */
+  phaseSkills?: PhaseSkills;
 };
+
+/** Each declared phase that lists its steps, by name: `{ check: [ar-connect, ar-scan] }`. */
+export type PhaseSkills = Readonly<Record<string, readonly string[]>>;
 
 /** Where the agent is: the step it last read and, with declared phases, the helper it read since. */
 export type Position = { step?: string; helper?: string };
 
-/** The declared phase a skill is a step of (`improve` for `improve-classify`), if any; the longest prefix wins. */
+/**
+ * The declared phase a skill is a step of, if any: the phase that lists it,
+ * else by prefix (`improve` for `improve-classify`) among the phases that list
+ * none, the longest prefix winning.
+ */
 function declaredPhase(
   skill: string,
   phases: readonly string[],
+  phaseSkills?: PhaseSkills,
 ): string | undefined {
+  const listed = phases.find((phase) => phaseSkills?.[phase]?.includes(skill));
+  if (listed) return listed;
   return phases
-    .filter((phase) => skill.startsWith(`${phase}-`))
+    .filter((phase) => !phaseSkills?.[phase] && skill.startsWith(`${phase}-`))
     .sort((a, b) => b.length - a.length)[0];
 }
 
@@ -106,7 +118,7 @@ export function advance(
   skills: RecipeSkills,
 ): Position {
   if (!skills.phases?.length) return { step: skill };
-  return declaredPhase(skill, skills.phases)
+  return declaredPhase(skill, skills.phases, skills.phaseSkills)
     ? { step: skill }
     : { ...at, helper: skill };
 }
@@ -175,22 +187,45 @@ function phaseOf(
   skill: string,
   skills: readonly string[],
   phases?: readonly string[],
+  phaseSkills?: PhaseSkills,
 ): { phase: string; steps: string[]; at: number } | undefined {
-  const declared = phases?.length ? declaredPhase(skill, phases) : undefined;
-  const dash = declared ? declared.length : skill.indexOf("-");
-  if (dash <= 0) return undefined;
-  const phase = skill.slice(0, dash);
-  const steps = skills
-    .filter((name) =>
-      phases?.length
-        ? declaredPhase(name, phases) === phase
-        : name.startsWith(`${phase}-`),
-    )
-    .map((name) => name.slice(phase.length + 1));
-  const at = steps.indexOf(skill.slice(dash + 1));
-  return at < 0 || (steps.length < 2 && !declared)
+  const declared = phases?.length
+    ? declaredPhase(skill, phases, phaseSkills)
+    : undefined;
+  const dash = skill.indexOf("-");
+  if (!declared && dash <= 0) return undefined;
+  const phase = declared ?? skill.slice(0, dash);
+  const members = skills.filter((name) =>
+    phases?.length
+      ? declaredPhase(name, phases, phaseSkills) === phase
+      : name.startsWith(`${phase}-`),
+  );
+  const at = members.indexOf(skill);
+  return at < 0 || (members.length < 2 && !declared)
     ? undefined
-    : { phase, steps, at };
+    : {
+        phase,
+        steps: members.map((name) => stepLabel(name, phase, members)),
+        at,
+      };
+}
+
+/**
+ * A step as the footer names it: without its phase's prefix (`draft` for
+ * `build-draft`), or, for a skill a phase lists, without the prefix every
+ * listed skill shares (`connect` for `ar-connect`), else whole.
+ */
+function stepLabel(
+  name: string,
+  phase: string,
+  members: readonly string[],
+): string {
+  if (name.startsWith(`${phase}-`)) return name.slice(phase.length + 1);
+  const dash = members[0]!.indexOf("-");
+  const shared = dash > 0 ? members[0]!.slice(0, dash + 1) : "";
+  return shared && members.every((member) => member.startsWith(shared))
+    ? name.slice(shared.length)
+    : name;
 }
 
 /**
@@ -206,9 +241,17 @@ export function stepLine(
   skills: readonly string[],
   clock: string,
   paused = false,
-  { phases, helper }: { phases?: readonly string[]; helper?: string } = {},
+  {
+    phases,
+    phaseSkills,
+    helper,
+  }: {
+    phases?: readonly string[];
+    phaseSkills?: PhaseSkills;
+    helper?: string;
+  } = {},
 ): string {
-  const found = phaseOf(skill, skills, phases);
+  const found = phaseOf(skill, skills, phases, phaseSkills);
   const mark = paused ? PAUSED_MARK : "▸";
   const aside = helper ? ` · ${helperLabel(helper)}` : "";
   if (!found) return `${mark} ${skill}${aside} · ${clock}`;
@@ -282,7 +325,12 @@ export function stepState(
 ): Pick<RecipeStep, "skill" | "phase" | "steps" | "helper"> {
   const helper = at.helper ? { helper: helperLabel(at.helper) } : {};
   if (!at.step) return { steps: [], ...helper };
-  const found = phaseOf(at.step, skills.names, skills.phases);
+  const found = phaseOf(
+    at.step,
+    skills.names,
+    skills.phases,
+    skills.phaseSkills,
+  );
   if (!found) return { skill: at.step, steps: [], ...helper };
   return {
     skill: at.step,
@@ -331,6 +379,7 @@ export function positionLine(
   if (!at.step) return `${mark} ${helperLabel(at.helper ?? "")} · ${clock}`;
   return stepLine(at.step, skills.names, clock, paused, {
     phases: skills.phases,
+    phaseSkills: skills.phaseSkills,
     helper: at.helper,
   });
 }
@@ -544,6 +593,7 @@ export function recipeStepExtensions(
     readonly definition: {
       readonly skills: readonly string[];
       readonly phases?: readonly string[];
+      readonly phaseSkills?: PhaseSkills;
     };
     readonly skillPaths: readonly string[];
     readonly recipeDir: string;
@@ -558,6 +608,9 @@ export function recipeStepExtensions(
     folders: skillFolders(agent.skillPaths, agent.recipeDir),
     ...(agent.definition.phases?.length
       ? { phases: agent.definition.phases }
+      : {}),
+    ...(agent.definition.phaseSkills
+      ? { phaseSkills: agent.definition.phaseSkills }
       : {}),
   };
   return [

@@ -319,6 +319,61 @@ describe("where the agent is", () => {
     expect(statuses.at(-1)).toBeUndefined();
   });
 
+  describe("with phases that list their skills", () => {
+    const listed: RecipeSkills = {
+      names: ["ar-connect", "ar-scan", "ar-review", "ar-fix", "ar-standards"],
+      phases: ["check"],
+      phaseSkills: { check: ["ar-connect", "ar-scan", "ar-review", "ar-fix"] },
+    };
+    const working = (...reads: string[]) => {
+      const f = harness(listed);
+      const ctx = f.ctx();
+      f.progress.resume(ctx as any);
+      f.handlers.get("agent_start")!({}, ctx);
+      const read = (name: string) =>
+        f.handlers.get("tool_result")!(
+          { toolName: "read", input: { path: `/x/skills/${name}/SKILL.md` } },
+          ctx,
+        );
+      reads.forEach(read);
+      return { ...f, read };
+    };
+
+    it("shows only the listed skills as steps, named without their shared prefix", () => {
+      const f = working("ar-connect", "ar-scan");
+      expect(f.statuses.at(-1)).toBe(
+        "⧈ Introspection check ✓ connect ▸ scan ○ review ○ fix · 00:00",
+      );
+    });
+
+    it("shows a skill no phase lists as a helper, even when it shares the prefix", () => {
+      const f = working("ar-connect", "ar-scan", "ar-standards");
+      expect(f.statuses.at(-1)).toBe(
+        "⧈ Introspection check ✓ connect ▸ scan · ar standards ○ review ○ fix · 00:00",
+      );
+      f.read("ar-review");
+      expect(f.statuses.at(-1)).toBe(
+        "⧈ Introspection check ✓ connect ✓ scan ▸ review ○ fix · 00:00",
+      );
+    });
+
+    it("matches the other phases by prefix", () => {
+      const mixed: RecipeSkills = {
+        names: ["ar-connect", "ar-scan", "improve-collect", "improve-propose"],
+        phases: ["check", "improve"],
+        phaseSkills: { check: ["ar-connect", "ar-scan"] },
+      };
+      expect(stepState({ step: "improve-propose" }, mixed)).toEqual({
+        skill: "improve-propose",
+        phase: "improve",
+        steps: [
+          { name: "collect", state: "done" },
+          { name: "propose", state: "current" },
+        ],
+      });
+    });
+  });
+
   describe("with declared phases", () => {
     const phased = {
       names: [
