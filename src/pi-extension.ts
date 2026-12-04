@@ -2254,6 +2254,7 @@ export function createRecipesExtension(
         acknowledgeCompletions: (ids) => completions.acknowledge(ids),
         inbox: rootInbox,
         batches: agentBatches,
+        callerTools: () => state?.resolved.tools ?? [],
       },
     );
     agentTool.label = "Agent";

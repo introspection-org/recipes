@@ -1384,7 +1384,12 @@ async function createSessionForAgent(
       ...(opts.customTools ?? []).map((tool) => withExposure(tool, exposure)),
       ...messaging,
       ...(wantsSubagents
-        ? [createAgentTool(agentRuns, recipe.subagents, opts.agentToolOptions)]
+        ? [
+            createAgentTool(agentRuns, recipe.subagents, {
+              ...opts.agentToolOptions,
+              callerTools: () => recipe.tools,
+            }),
+          ]
         : []),
       ...(mcp.tools ?? []),
       ...toolSearchTools,

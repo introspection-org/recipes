@@ -68,6 +68,7 @@ function inProcess(
     options: CreateAgentSessionInternalOptions,
   ) => Promise<RecipeSessionHandle>,
   extra: { credentials?: InMemoryCredentialStore } = {},
+  callerTools: readonly string[] = ["read"],
 ) {
   const { recipeDir, workspaceDir, cleanup } = writeFixtureRecipe({
     subagents: ["helper"],
@@ -100,6 +101,7 @@ function inProcess(
   const tool = createAgentTool(
     controller,
     recipe.agents.get("agent")!.subagents,
+    { callerTools: () => callerTools },
   );
   const agent = (params: Record<string, unknown>) =>
     tool.execute("call", params as never, undefined, undefined, {} as never);
@@ -179,52 +181,98 @@ describe("agent review", () => {
     ]);
   });
 
-  it("gives the reviewer only the read-only tools and send_message, its skill, and its own prompt", async () => {
-    const store = await credentials();
-    const seen: {
-      tools?: string[];
-      skills?: string[];
-      prompt?: string;
-      model?: string;
-      thinking?: string;
-    } = {};
-    const { agent } = inProcess(
-      async (options) => {
-        const real = await createAgentSessionInternal(options);
-        seen.tools = real.session.getActiveToolNames().sort();
-        seen.skills = real.session.resourceLoader
-          .getSkills()
-          .skills.map((skill) => skill.filePath);
-        seen.prompt = real.session.systemPrompt;
-        seen.model = `${real.session.model?.provider}/${real.session.model?.id}`;
-        seen.thinking = real.session.thinkingLevel;
-        await real.dispose();
-        return answering();
-      },
-      { credentials: store },
-    );
-    const result = await agent({
-      action: "review",
-      prompt: "review",
-      wait: true,
-    });
-    expect(result.isError).toBeFalsy();
-    expect(seen.tools).toEqual([
-      "bash",
-      "find",
-      "grep",
-      "ls",
-      "read",
-      "send_message",
-    ]);
-    expect(seen.tools).not.toContain("agent");
-    expect(seen.skills).toEqual([REVIEWER_SKILL]);
-    expect(seen.prompt).toContain("You are a reviewer.");
-    // Nothing of the Recipe's own prompt reaches it.
-    expect(seen.prompt).not.toContain("conformance fixture");
-    expect(seen.model).toBe(DEFAULT_REVIEW_MODEL);
-    expect(seen.thinking).toBe("medium");
-  });
+  it.each([
+    { caller: ["read", "bash"], bash: true },
+    { caller: ["read"], bash: false },
+  ])(
+    "gives the reviewer read-only tools, bash only when its caller has it ($caller), its skill and its own prompt",
+    async ({ caller, bash }) => {
+      const store = await credentials();
+      const seen: {
+        tools?: string[];
+        skills?: string[];
+        prompt?: string;
+        model?: string;
+        thinking?: string;
+      } = {};
+      const { agent } = inProcess(
+        async (options) => {
+          const real = await createAgentSessionInternal(options);
+          seen.tools = real.session.getActiveToolNames().sort();
+          seen.skills = real.session.resourceLoader
+            .getSkills()
+            .skills.map((skill) => skill.filePath);
+          seen.prompt = real.session.systemPrompt;
+          seen.model = `${real.session.model?.provider}/${real.session.model?.id}`;
+          seen.thinking = real.session.thinkingLevel;
+          await real.dispose();
+          return answering();
+        },
+        { credentials: store },
+        caller,
+      );
+      const result = await agent({
+        action: "review",
+        prompt: "review",
+        wait: true,
+      });
+      expect(result.isError).toBeFalsy();
+      expect(seen.tools).toEqual(
+        [
+          ...(bash ? ["bash"] : []),
+          "find",
+          "grep",
+          "ls",
+          "read",
+          "send_message",
+        ].sort(),
+      );
+      expect(seen.tools).not.toContain("agent");
+      expect(seen.skills).toEqual([REVIEWER_SKILL]);
+      expect(seen.prompt).toContain("You are a reviewer.");
+      expect(seen.prompt).toContain(bash ? "run commands" : "run no commands");
+      // Nothing of the Recipe's own prompt reaches it.
+      expect(seen.prompt).not.toContain("conformance fixture");
+      expect(seen.model).toBe(DEFAULT_REVIEW_MODEL);
+      expect(seen.thinking).toBe("medium");
+    },
+  );
+
+  it.each([
+    { caller: ["read", "bash"], bash: true },
+    { caller: ["read"], bash: false },
+  ])(
+    "gives the reviewer bash through the session API only when the calling agent has it ($caller)",
+    async ({ caller, bash }) => {
+      const { recipeDir, workspaceDir, cleanup } = writeFixtureRecipe({
+        subagents: ["helper"],
+        tools: caller,
+      });
+      cleanups.push(cleanup);
+      const children: CreateAgentSessionInternalOptions[] = [];
+      const handle = await createAgentSessionInternal({
+        recipe: resolveRecipe({ recipeDir }),
+        credentials: await credentials(),
+        env: cleanEnv(),
+        cwd: workspaceDir,
+        sessionRole: "root",
+        sessionFactory: async (options) => {
+          children.push(options);
+          return answering();
+        },
+      });
+      cleanups.push(() => void handle.dispose());
+      const tool = handle.session.getToolDefinition("agent")!;
+      await tool.execute(
+        "call",
+        { action: "review", prompt: "review", wait: true } as never,
+        undefined,
+        undefined,
+        {} as never,
+      );
+      expect(selected(children[0]!).tools.includes("bash")).toBe(bash);
+    },
+  );
 
   it("shows the run in run lines and events as the reviewer, and closes like any run", async () => {
     const { agent, events } = inProcess();
@@ -248,25 +296,31 @@ describe("agent review", () => {
     expect(text(closed)).toContain(`Closed run ${id} (reviewer: second look)`);
   });
 
-  it("works in a Pi session, where the child runner gets the reviewer on its model", async () => {
-    const root = mkdtempSync(join(tmpdir(), "pi-recipe-review-"));
-    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
-    const session = await agentPiSession(root, root);
-    const result = await session.agent({
-      action: "review",
-      prompt: "review",
-      model: "anthropic/claude-sonnet-4-5",
-      wait: true,
-    });
-    expect(text(result)).toMatch(/^run \S+ \(reviewer: /);
-    const opts = session.createChildAgentRunner.mock.calls[0]![0] as any;
-    expect(opts.agentName).toBe("reviewer");
-    const reviewer = opts.recipe.selectAgent(opts.agentName);
-    expect(reviewer.modelSpec).toBe("anthropic/claude-sonnet-4-5");
-    expect(reviewer.thinkingLevel).toBe("medium");
-    expect(reviewer.tools).toEqual(["read", "bash", "grep", "find", "ls"]);
-    expect(reviewer.subagents.size).toBe(0);
-    // The Recipe's own agents still select as before.
-    expect(opts.recipe.selectAgent("explorer").name).toBe("explorer");
-  });
+  it.each([
+    { caller: ["bash"], tools: ["read", "bash", "grep", "find", "ls"] },
+    { caller: [], tools: ["read", "grep", "find", "ls"] },
+  ])(
+    "works in a Pi session, where the child runner gets the reviewer on its model, with bash only when the caller has it ($caller)",
+    async ({ caller, tools }) => {
+      const root = mkdtempSync(join(tmpdir(), "pi-recipe-review-"));
+      cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+      const session = await agentPiSession(root, root, undefined, caller);
+      const result = await session.agent({
+        action: "review",
+        prompt: "review",
+        model: "anthropic/claude-sonnet-4-5",
+        wait: true,
+      });
+      expect(text(result)).toMatch(/^run \S+ \(reviewer: /);
+      const opts = session.createChildAgentRunner.mock.calls[0]![0] as any;
+      expect(opts.agentName).toBe("reviewer");
+      const reviewer = opts.recipe.selectAgent(opts.agentName);
+      expect(reviewer.modelSpec).toBe("anthropic/claude-sonnet-4-5");
+      expect(reviewer.thinkingLevel).toBe("medium");
+      expect(reviewer.tools).toEqual(tools);
+      expect(reviewer.subagents.size).toBe(0);
+      // The Recipe's own agents still select as before.
+      expect(opts.recipe.selectAgent("explorer").name).toBe("explorer");
+    },
+  );
 });

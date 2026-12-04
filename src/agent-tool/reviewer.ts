@@ -18,8 +18,14 @@ export const DEFAULT_REVIEW_THINKING_LEVEL: ThinkingLevel = "medium";
 /** The reviewer's agent name, as its run lines and events show it. */
 export const REVIEWER_AGENT = "reviewer";
 
-/** The reviewer's tools: it reads and runs checks, and never edits or delegates. */
-const REVIEWER_TOOLS = ["read", "bash", "grep", "find", "ls"] as const;
+/**
+ * The reviewer's tools: it reads, and never edits or delegates. It runs
+ * commands (`bash`) only when the agent that starts it can, so it never has
+ * more than its caller.
+ */
+function reviewerTools(bash: boolean): string[] {
+  return ["read", ...(bash ? ["bash"] : []), "grep", "find", "ls"];
+}
 
 /** How to review a change: the reviewer always has it. */
 export const REVIEWER_SKILL = recipesPackagePath("skills/reviewer/SKILL.md");
@@ -32,19 +38,25 @@ export interface ReviewOptions {
   /** `<provider>/<model_id>`, resolved as a subagent's `ai.model` is. */
   model: string;
   thinkingLevel: ThinkingLevel;
+  /** Whether the calling agent has `bash`: only then does the reviewer. */
+  bash: boolean;
 }
 
-const REVIEWER_PROMPT = [
-  "You are a reviewer. Another agent wrote a change and started you to review it.",
-  "Read the `reviewer` skill in full before you start, and follow it: you change nothing, you work in your own worktree, and you reply with its JSON only.",
-  "Your tools read files and run commands; use them to gather evidence, never to change the repository.",
-].join("\n");
+function reviewerPrompt(bash: boolean): string {
+  return [
+    "You are a reviewer. Another agent wrote a change and started you to review it.",
+    "Read the `reviewer` skill in full before you start, and follow it: you change nothing and you reply with its JSON only.",
+    bash
+      ? "Your tools read files and run commands; use them to gather evidence, never to change the repository."
+      : "Your tools read files and run no commands: review the files your brief names, and list the checks you could not run in `not_verified`.",
+  ].join("\n");
+}
 
 function reviewerAgent(
   recipe: ResolvedRecipe,
   review: ReviewOptions,
 ): ResolvedRecipeAgent {
-  const tools = [...REVIEWER_TOOLS];
+  const tools = reviewerTools(review.bash);
   return {
     recipeDir: recipe.recipeDir,
     manifest: recipe.manifest,
@@ -64,7 +76,7 @@ function reviewerAgent(
     promptPaths: [],
     extensionPaths: [],
     // The reviewer's whole prompt: nothing of the Recipe's own agents reaches it.
-    systemPromptOverride: () => REVIEWER_PROMPT,
+    systemPromptOverride: () => reviewerPrompt(review.bash),
   };
 }
 

@@ -334,12 +334,14 @@ work as they do with `start`, and the run is a subagent run like any other:
 it counts toward the session's limit, shows in run lines and events as
 `reviewer`, and takes `wait`, `message` and `close`.
 
-The reviewer is read-only. Its tools are `read`, `bash`, `grep`, `find` and
-`ls`, plus `send_message`; it has no `write`, `edit` or `agent` tool, and none
-of the Recipe's skills, extensions or MCP servers. It follows its own
-`reviewer` skill, which has it work in its own worktree and reply with JSON: a
-`verdict` of `pass` or `fail`, the `checks` it ran, the `problems` it found and
-what it could not verify. The agent that starts it is offered the `review`
+The reviewer changes nothing and never has more than its caller. Its tools
+are `read`, `grep`, `find` and `ls`, plus `send_message`, and `bash` only when
+the agent that starts it has `bash` itself; it has no `write`, `edit` or
+`agent` tool, and none of the Recipe's skills, extensions or MCP servers.
+Without `bash` it runs no commands and reviews the files the brief names. It
+follows its own `reviewer` skill, which has it work in its own worktree when
+it can run git, and reply with JSON: a `verdict` of `pass` or `fail`, the
+`checks` it ran, the `problems` it found and what it could not verify. The agent that starts it is offered the `review`
 skill with the `agent` tool, which says what a brief holds and what to do with
 the reply.
 
