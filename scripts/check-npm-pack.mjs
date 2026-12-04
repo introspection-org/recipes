@@ -38,6 +38,13 @@ process.stdin.on("end", async () => {
     process.exitCode = 1;
   }
 
+  const unshippedRuntime = unshippedRuntimeFiles(files);
+  if (unshippedRuntime.length > 0) {
+    console.error("npm package does not ship files the host reads at run time:");
+    for (const path of unshippedRuntime) console.error(`- ${path}`);
+    process.exitCode = 1;
+  }
+
   const unshippedPython = unshippedPythonRuntime(files);
   if (unshippedPython.length > 0) {
     console.error(
@@ -104,6 +111,19 @@ async function missingRelativeImports(files) {
     }
   }
   return missing;
+}
+
+// Files the host reads from its own package at run time, by package name: the
+// `agent` tool offers the review skill, and the reviewer's prompt inlines it.
+const RUNTIME_FILES = {
+  "@introspection-ai/recipes": ["skills/review/SKILL.md"],
+};
+
+function unshippedRuntimeFiles(files) {
+  if (!existsSync("package.json")) return [];
+  const name = JSON.parse(readFileSync("package.json", "utf8"))?.name;
+  const packed = new Set(files);
+  return (RUNTIME_FILES[name] ?? []).filter((path) => !packed.has(path));
 }
 
 // A package declaring pi.runtime.python gets its own environment, synced from

@@ -341,12 +341,15 @@ tool, and none of the Recipe's skills, extensions or MCP servers. Without
 `bash` it runs no commands and reviews the files the brief names; with none
 of the read tools it reviews the brief alone. A host that creates the `agent`
 tool without `callerTools` gives it only `send_message`, and a tool the host
-implements itself (through `customTools`) isn't given to the reviewer. It follows its own
-`reviewer` skill, which has it work in its own worktree when it can run git
-and reply with JSON: a `verdict` of `pass` or `fail`, the `checks` it ran, the
-`problems` it found and, under `not_verified`, what it could not check. The
-agent that starts it is offered the `review` skill with the `agent` tool,
-which says what a brief holds and what to do with the reply.
+implements itself (through `customTools`) isn't given to the reviewer.
+
+There is one skill, `review`, offered to an agent with the `agent` tool. Its
+"Asking for a review" section tells the lead what a brief holds and what to
+do with the reply. Its "Doing a review" section is what the reviewer follows:
+the reviewer has no skills, and its prompt inlines this one. It works in its
+own worktree when it can run git, and replies with JSON: a `verdict` of
+`pass` or `fail`, the `checks` it ran, the `problems` it found and, under
+`not_verified`, what it could not check.
 
 Run the reviewer on a model from a different family than the lead's, so the
 review doesn't share its blind spots.

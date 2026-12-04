@@ -1,6 +1,6 @@
 /** The `agent` tool's `review` action: the built-in reviewer, with its caller's read tools, on a model the caller picks. */
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
@@ -13,7 +13,7 @@ import {
 } from "../src/agents.js";
 import {
   DEFAULT_REVIEW_MODEL,
-  REVIEWER_SKILL,
+  REVIEW_SKILL,
 } from "../src/agent-tool/reviewer.js";
 import { AgentMessageBus } from "../src/child/messages.js";
 import { resolveRecipe } from "../src/recipe/resolve.js";
@@ -193,7 +193,7 @@ describe("agent review", () => {
     { caller: [], tools: [], says: "review the brief alone" },
     { caller: null, tools: [], says: "review the brief alone" },
   ])(
-    "gives the reviewer its caller's read tools ($caller), never more, its skill and its own prompt",
+    "gives the reviewer its caller's read tools ($caller), never more, no skills, and the review skill in its prompt",
     async ({ caller, tools, says }) => {
       const store = await credentials();
       const seen: {
@@ -226,13 +226,16 @@ describe("agent review", () => {
       });
       expect(result.isError).toBeFalsy();
       expect(seen.tools).toEqual([...tools, "send_message"].sort());
-      expect(seen.skills).toEqual([REVIEWER_SKILL]);
+      expect(seen.skills).toEqual([]);
       expect(seen.prompt).toContain("You are a reviewer.");
       expect(seen.prompt).toContain(says);
-      // Without a tool to read it with, the skill is in the prompt itself.
-      if (tools.length === 0)
-        expect(seen.prompt).toContain("## With fewer tools");
-      else expect(seen.prompt).toContain("<name>reviewer</name>");
+      // The review skill is in its prompt, whatever tools it has, and offered as none.
+      const doing = readFileSync(REVIEW_SKILL, "utf8").split(
+        "## Doing a review",
+      )[1]!;
+      expect(seen.prompt).toContain('Follow "Doing a review"');
+      expect(seen.prompt).toContain(`## Doing a review${doing.trimEnd()}`);
+      expect(seen.prompt).not.toContain("<available_skills>");
       // Nothing of the Recipe's own prompt reaches it.
       expect(seen.prompt).not.toContain("conformance fixture");
       expect(seen.model).toBe(DEFAULT_REVIEW_MODEL);

@@ -30,10 +30,10 @@ function reviewerTools(callerTools: readonly string[]): string[] {
   return READ_TOOLS.filter((tool) => callerTools.includes(tool));
 }
 
-/** How to review a change: the reviewer always has it. */
-export const REVIEWER_SKILL = recipesPackagePath("skills/reviewer/SKILL.md");
-
-/** How to brief a reviewer and act on its reply: offered with the `agent` tool. */
+/**
+ * How to ask for a review and how to do one: offered with the `agent` tool,
+ * and inlined in the reviewer's prompt, which has it follow "Doing a review".
+ */
 export const REVIEW_SKILL = recipesPackagePath("skills/review/SKILL.md");
 
 /** What a review run is asked to run on. */
@@ -54,24 +54,17 @@ function toolsLine(tools: readonly string[]): string {
   return "You have no tools to read files or run commands: review the brief alone, and list everything you could not check in `not_verified`.";
 }
 
+/** The reviewer's whole prompt: its tools, then the `review` skill, so it reads no skill. */
 function reviewerPrompt(tools: readonly string[]): string {
-  // Pi lists skills only to a session that can read them (`read` or `bash`):
-  // without either, the skill is the prompt's.
-  const listed = tools.includes("read") || tools.includes("bash");
+  const skill = readFileSync(REVIEW_SKILL, "utf8")
+    .replace(/^---\n[\s\S]*?\n---\n/, "")
+    .trim();
   return [
     "You are a reviewer. Another agent wrote a change and started you to review it.",
-    listed
-      ? "Read the `reviewer` skill in full before you start, and follow it: you change nothing and you reply with its JSON only."
-      : "Follow the `reviewer` skill below: you change nothing and you reply with its JSON only.",
+    'Follow "Doing a review" in the guide below: you change nothing and you reply with its JSON only.',
     toolsLine(tools),
-    ...(listed
-      ? []
-      : [
-          readFileSync(REVIEWER_SKILL, "utf8").replace(
-            /^---\n[\s\S]*?\n---\n/,
-            "",
-          ),
-        ]),
+    "",
+    skill,
   ].join("\n");
 }
 
@@ -95,7 +88,7 @@ function reviewerAgent(
     modelSpec: review.model,
     thinkingLevel: review.thinkingLevel,
     tools,
-    skillPaths: [REVIEWER_SKILL],
+    skillPaths: [],
     promptPaths: [],
     extensionPaths: [],
     // The reviewer's whole prompt: nothing of the Recipe's own agents reaches it.
