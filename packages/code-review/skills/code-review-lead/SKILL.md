@@ -21,7 +21,8 @@ Start the reviewer with a brief that holds:
 - the checks that cover the changed paths, as commands;
 - results you already have, such as checks that passed on code the change
   leaves alone;
-- for a second review, the previous review's JSON and the commit it reviewed.
+- for a second review, the previous review's JSON and the commit it reviewed,
+  whether it found blocking problems or passed and a CI repair followed.
 
 Choose the checks from the commits, not from your working tree: take the
 changed paths from `git diff --name-only <base>...<commit>` for the first
@@ -41,9 +42,19 @@ working-tree diff.
 
 ## The cap
 
-Run at most two reviews of a change: the first, and one more after you fix
-its blocking problems. If the second still fails, stop and report what is
-left.
+Run at most two reviews of a change: the first, and one more, scoped to the
+commits since the first: the fixes for its blocking problems and any CI
+repair. If the second still fails, stop and report what is left.
+
+## Ready
+
+A pull request is ready for review only when both hold for its final commit:
+
+- a passing review covers its code: no commit that changes code came after
+  the last review that passed;
+- CI on it is green.
+
+Until then it stays a draft.
 
 ## Independence
 
@@ -56,11 +67,18 @@ review doesn't share your blind spots.
   goes through the CI check on the final commit. Never mark a pull request
   ready straight from a review.
 - Mark a pull request ready for review only once CI on the final commit is
-  green.
+  green and a passing review covers that commit's code (see Ready).
 - Checks take a while to appear after a push. "No checks yet" is not "no
   CI": wait a bounded time for them to register. Conclude that no CI applies
   only with evidence, such as no workflow that a pull request triggers;
   otherwise report CI as pending and leave the pull request a draft.
+- A CI repair is a code change, so a review must cover it. Commit it, then
+  review it with the next review the cap leaves, scoped to the commits since
+  the last reviewed one. Where you can, let CI finish on your fixes before
+  that review, so one review covers both.
+- Once the cap is used up, push no more commits that change code. A failing
+  check stays failing: leave the pull request a draft and report to the
+  person what is failing, and which commits no passing review covers.
 - Bound the repair of a failing check: cap the fix attempts and the total
   time spent waiting on CI. When either runs out, stop, report what is
   failing, and leave the pull request a draft.
