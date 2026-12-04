@@ -410,6 +410,50 @@ describe("from: <package>/<agent>", () => {
     expect(() => resolveRecipe({ recipeDir })).toThrow("cyclic from chain");
   });
 
+  it("refuses two package agent files that declare the same name", () => {
+    const recipeDir = recipe({
+      agents: {
+        agent:
+          'name: agent\nfrom: "@acme/agents/base"\nai:\n  model: openai/gpt-5.5\n',
+      },
+      packages: [
+        {
+          name: "@acme/agents",
+          agents: ["agents"],
+          files: {
+            "agents/base.yaml": "name: base\n",
+            "agents/copy.yaml": "name: base\ntools: [read]\n",
+          },
+        },
+      ],
+    });
+    expect(messages(recipeDir)).toEqual([
+      'Recipe agent name "@acme/agents/base" is declared by multiple files',
+    ]);
+  });
+
+  it("refuses a package base whose defer or eager names a tool it does not select", () => {
+    for (const key of ["eager", "defer"]) {
+      const base = `name: base\ntools:\n  mode: tools\n  include: [read]\n  ${key}: [mail]\n`;
+      const recipeDir = recipe({
+        agents: {
+          agent:
+            'name: agent\nfrom: "@acme/agents/base"\nai:\n  model: openai/gpt-5.5\n',
+        },
+        packages: [
+          {
+            name: "@acme/agents",
+            agents: ["agents"],
+            files: { "agents/base.yaml": base },
+          },
+        ],
+      });
+      expect(messages(recipeDir), key).toEqual([
+        'Recipe agent "agent": tools: defer and eager name tool(s) include does not select: mail',
+      ]);
+    }
+  });
+
   it("refuses a malformed reference", () => {
     for (const from of ["@acme/Agents/base", "acme/Base", "@acme/agents/"]) {
       const recipeDir = recipe({

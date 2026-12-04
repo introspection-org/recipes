@@ -3586,13 +3586,16 @@ fn validate_agents(
         return;
     }
 
-    validate_agent_names(&sources, ctx);
-    for source in &sources {
-        validate_agent_tool_activation(source, tool_catalog, ctx);
-    }
     // Package agents are bases only: checked through the agents deriving
-    // from them, never selectable or delegable themselves.
+    // from them, never selectable or delegable themselves. They are read
+    // before any per-agent check, so every check sees them too.
     let (package_agents, packages) = read_package_agents(package, &sources, ctx);
+    validate_agent_names(sources.iter().chain(&package_agents), ctx);
+    for source in sources.iter().chain(&package_agents) {
+        if let Some(tools) = &source.tools {
+            validate_agent_tool_activation(tools, &source.path, "Agent", tool_catalog, ctx);
+        }
+    }
 
     let agents = AgentSet {
         by_name: sources
@@ -3680,6 +3683,22 @@ fn validate_agents(
                 &dependency_skills.uninstalled,
                 ctx,
             );
+        }
+        // A deriving agent runs its package base's tools block as its own.
+        if let Some(base) = chain
+            .iter()
+            .find(|base| base.tools.is_some())
+            .filter(|base| base.name.contains('/'))
+        {
+            if let Some(tools) = &base.tools {
+                validate_agent_tool_activation(
+                    tools,
+                    &agent.path,
+                    &format!("Recipe agent '{name}' inherits from '{}':", base.name),
+                    tool_catalog,
+                    ctx,
+                );
+            }
         }
         validate_resolved_agent_mcp(
             agent,
@@ -4066,10 +4085,14 @@ fn validate_agent_tools(
 }
 
 /// `tools.defer` and `tools.eager` name only tools the same block selects.
-fn validate_agent_tool_activation(agent: &RawAgent, catalog: &[String], ctx: &mut CheckContext) {
-    let Some(tools) = &agent.tools else {
-        return;
-    };
+/// `subject` names whose block it is, as the message's first words.
+fn validate_agent_tool_activation(
+    tools: &McpToolSelectors,
+    path: &str,
+    subject: &str,
+    catalog: &[String],
+    ctx: &mut CheckContext,
+) {
     let selected = selected_tools(tools, catalog);
     for (key, names) in [("defer", &tools.defer), ("eager", &tools.eager)] {
         let unselected: Vec<&str> = names
@@ -4081,9 +4104,9 @@ fn validate_agent_tool_activation(agent: &RawAgent, catalog: &[String], ctx: &mu
         if !unselected.is_empty() {
             ctx.error(
                 "agent.tools_invalid",
-                agent.path.clone(),
+                path,
                 format!(
-                    "Agent tools.{key} names tool(s) the agent does not select: {}",
+                    "{subject} tools.{key} names tool(s) the agent does not select: {}",
                     unselected.join(", ")
                 ),
                 Some("select the tool with include, or remove it"),
@@ -5675,7 +5698,13 @@ fn validate_agent_system_instructions(map: &JsonMap, path: &str, ctx: &mut Check
     }
 }
 
-fn validate_agent_names(sources: &[RawAgent], ctx: &mut CheckContext) {
+/// Every agent name is unique across the Recipe's agents and the package
+/// agents its `from:` chains read, each package's qualified `<package>/<agent>`,
+/// as the runtime refuses any name declared twice.
+fn validate_agent_names<'a>(
+    sources: impl IntoIterator<Item = &'a RawAgent>,
+    ctx: &mut CheckContext,
+) {
     let mut name_counts: HashMap<&str, usize> = HashMap::new();
     for source in sources {
         *name_counts.entry(source.name.as_str()).or_default() += 1;
@@ -9093,6 +9122,98 @@ mod tests {
         assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
         let report = check_recipe_files(&recipe("name: bottom\nfrom: \"@acme/a/top\"\n"));
         assert_eq!(codes(&report), [("agent.from_cycle", Severity::Error)]);
+    }
+
+    /// A Recipe whose `reviewer` derives from `@acme/skills/base`, with the package's agent files.
+    fn package_base_recipe(package_agents: &[(&str, &str)]) -> RecipeFiles {
+        let manifest = (
+            "node_modules/@acme/skills/package.json",
+            r#"{"name":"@acme/skills","pi":{"agents":["agents"]}}"#,
+        );
+        let reviewer = (
+            "agents/reviewer.yaml",
+            "name: reviewer\nfrom: \"@acme/skills/base\"\nmodel:\n  name: test/provider-model\n",
+        );
+        let mut files = vec![manifest, reviewer];
+        files.extend_from_slice(package_agents);
+        let mut input = dependency_skills_recipe("", &files);
+        input.files.retain(|file| file.path != "agents/agent.yaml");
+        input
+    }
+
+    #[test]
+    fn refuses_two_package_agent_files_that_declare_the_same_name() {
+        let report = check_recipe_files(&package_base_recipe(&[
+            ("node_modules/@acme/skills/agents/base.yaml", "name: base\n"),
+            (
+                "node_modules/@acme/skills/agents/copy.yaml",
+                "name: base\ntools: [read]\n",
+            ),
+        ]));
+        assert!(!report.valid, "{:?}", report.diagnostics);
+        assert_eq!(codes(&report), [("agent.name_duplicate", Severity::Error)]);
+        assert_eq!(
+            report.diagnostics[0].message,
+            "Recipe agent name '@acme/skills/base' is declared by multiple files"
+        );
+    }
+
+    #[test]
+    fn checks_a_package_base_tools_activation_on_the_base_and_on_the_agent_deriving_from_it() {
+        const BASE: &str = "node_modules/@acme/skills/agents/base.yaml";
+        for key in ["eager", "defer"] {
+            let base =
+                format!("name: base\ntools:\n  mode: tools\n  include: [read]\n  {key}: [mail]\n");
+            let report = check_recipe_files(&package_base_recipe(&[(BASE, base.as_str())]));
+            assert!(!report.valid, "{key}: {:?}", report.diagnostics);
+            let found: Vec<(&str, &str)> = report
+                .diagnostics
+                .iter()
+                .map(|d| (d.path.as_str(), d.message.as_str()))
+                .collect();
+            assert_eq!(
+                found,
+                [
+                    (
+                        BASE,
+                        format!("Agent tools.{key} names tool(s) the agent does not select: mail").as_str()
+                    ),
+                    (
+                        "agents/reviewer.yaml",
+                        format!("Recipe agent 'reviewer' inherits from '@acme/skills/base': tools.{key} names tool(s) the agent does not select: mail").as_str()
+                    ),
+                ],
+                "{key}"
+            );
+
+            // A deriving agent that declares its own tools runs those instead.
+            let mut input = package_base_recipe(&[(BASE, base.as_str())]);
+            for file in &mut input.files {
+                if file.path == "agents/reviewer.yaml" {
+                    if let Some(content) = &mut file.content {
+                        content.push_str("tools: [read]\n");
+                    }
+                }
+            }
+            let report = check_recipe_files(&input);
+            assert_eq!(
+                codes(&report),
+                [("agent.tools_invalid", Severity::Error)],
+                "{key}: {:?}",
+                report.diagnostics
+            );
+            assert_eq!(report.diagnostics[0].path, BASE, "{key}");
+
+            let selected = format!(
+                "name: base\ntools:\n  mode: tools\n  include: [read, mail]\n  {key}: [mail]\n"
+            );
+            let report = check_recipe_files(&package_base_recipe(&[(BASE, selected.as_str())]));
+            assert!(
+                report.diagnostics.is_empty(),
+                "{key}: {:?}",
+                report.diagnostics
+            );
+        }
     }
 
     #[test]
