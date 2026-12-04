@@ -1,6 +1,12 @@
 /** The `agent` tool's `review` action: the built-in reviewer, with its caller's read tools, on a model the caller picks. */
 
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
@@ -68,14 +74,20 @@ function inProcess(
   factory?: (
     options: CreateAgentSessionInternalOptions,
   ) => Promise<RecipeSessionHandle>,
-  extra: { credentials?: InMemoryCredentialStore } = {},
+  extra: {
+    credentials?: InMemoryCredentialStore;
+    fixture?: Parameters<typeof writeFixtureRecipe>[0];
+  } = {},
   /** The calling agent's tools; `null` creates the tool without them, as a host that passes none does. */
   callerTools: readonly string[] | null = ["read"],
 ) {
+  const { fixture, ...options } = extra;
   const { recipeDir, workspaceDir, cleanup } = writeFixtureRecipe({
     subagents: ["helper"],
+    ...fixture,
   });
   cleanups.push(cleanup);
+  writeChannelPackage(recipeDir);
   const recipe = resolveRecipe({ recipeDir });
   const sessions: CreateAgentSessionInternalOptions[] = [];
   const events: AgentRunEvent[] = [];
@@ -84,7 +96,7 @@ function inProcess(
     cwd: workspaceDir,
     env: cleanEnv(),
     messages: new AgentMessageBus(),
-    ...extra,
+    ...options,
     onAgentRunEvent: (event) => {
       events.push(event);
     },
@@ -108,6 +120,30 @@ function inProcess(
   const agent = (params: Record<string, unknown>) =>
     tool.execute("call", params as never, undefined, undefined, {} as never);
   return { recipe, controller, sessions, events, agent, workspaceDir };
+}
+
+const CHANNEL = "@introspection-ai/recipe-channel-custom";
+
+/**
+ * A channel package that refuses, as the channels connector does, to load
+ * requiring a reply for an agent without the channels tool.
+ */
+function writeChannelPackage(recipeDir: string): void {
+  const dir = join(recipeDir, "node_modules", ...CHANNEL.split("/"));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "package.json"),
+    JSON.stringify({ name: CHANNEL, version: "0.1.0", type: "module" }),
+  );
+  writeFileSync(
+    join(dir, "index.js"),
+    `export default { provider: "custom", tools: [{ id: "reply", name: "custom_reply", defaultActive: false }],
+      createExtension(options) {
+        if (options.requireReply && !options.tools.includes("custom_reply"))
+          throw new Error("requireReply needs the channels tool with the reply command enabled");
+        return () => {};
+      } };\n`,
+  );
 }
 
 /** A host's own implementation of the tool `name`, in place of Pi's. */
@@ -300,6 +336,33 @@ describe("agent review", () => {
       expect(selected(children[0]!).tools).toEqual(tools);
     },
   );
+
+  it("starts a review on a Recipe whose channel requires a reply, loading none of its connectors", async () => {
+    const { agent } = inProcess(
+      async (options) => {
+        // The real session starts; the reply is a stub, so no model is called.
+        await (await createAgentSessionInternal(options)).dispose();
+        return answering();
+      },
+      {
+        credentials: await credentials(),
+        fixture: {
+          dependencies: { [CHANNEL]: ">=0.1.0" },
+          manifestPi: {
+            channels: [{ provider: "custom", requireReply: true }],
+          },
+        },
+      },
+    );
+    const result = await agent({
+      action: "review",
+      prompt: "review",
+      wait: true,
+    });
+    const run = (result.details as { agent: AgentRunSummary }).agent;
+    expect(run.error).toBeUndefined();
+    expect(run.status).toBe("completed");
+  });
 
   it("shows the run in run lines and events as the reviewer, and closes like any run", async () => {
     const { agent, events } = inProcess();

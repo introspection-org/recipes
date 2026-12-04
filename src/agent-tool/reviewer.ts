@@ -8,6 +8,8 @@
 import { readFileSync } from "node:fs";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { recipesPackagePath } from "../recipe/companions.js";
+import type { ApiLocalConfig } from "../api-bindings.js";
+import type { RecipePackageManifest } from "../recipe/package.js";
 import type { ResolvedRecipe, ResolvedRecipeAgent } from "../recipe/resolve.js";
 
 /** The model a review runs on when the call names none. */
@@ -81,6 +83,28 @@ function reviewerPrompt(tools: readonly string[]): string {
   ].join("\n");
 }
 
+/**
+ * The Recipe's manifest without the connectors it declares (channels,
+ * documents, productivity, search, issues, signature): the reviewer uses none,
+ * and loading one it has no tool for can refuse to start, as a channel that
+ * requires a reply does.
+ */
+function withoutConnectors(manifest: RecipePackageManifest) {
+  const {
+    channels: _channels,
+    documents: _documents,
+    productivity: _productivity,
+    search: _search,
+    issues: _issues,
+    signature: _signature,
+    ...rest
+  } = manifest;
+  return rest;
+}
+
+/** A review run's API bindings: none, as it loads no connector a host could bind. */
+export const REVIEWER_API_BINDINGS: ApiLocalConfig = { apis: [] };
+
 function reviewerAgent(
   recipe: ResolvedRecipe,
   review: ReviewOptions,
@@ -88,7 +112,7 @@ function reviewerAgent(
   const tools = reviewerTools(review.callerTools);
   return {
     recipeDir: recipe.recipeDir,
-    manifest: recipe.manifest,
+    manifest: withoutConnectors(recipe.manifest),
     name: REVIEWER_AGENT,
     definition: {
       name: REVIEWER_AGENT,
@@ -128,7 +152,7 @@ export function reviewerRecipe(
   const reviewer = reviewerAgent(recipe, review);
   return {
     recipeDir: recipe.recipeDir,
-    manifest: recipe.manifest,
+    manifest: withoutConnectors(recipe.manifest),
     resources: recipe.resources,
     agents: recipe.agents,
     selectAgent: (name) =>

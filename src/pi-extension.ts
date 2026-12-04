@@ -84,11 +84,7 @@ import {
   expandHint,
 } from "./agents.js";
 import { runCwd } from "./agent-tool/run-cwd.js";
-import {
-  agentToolSkills,
-  builtinTools,
-  reviewerRecipe,
-} from "./agent-tool/reviewer.js";
+import * as reviewer from "./agent-tool/reviewer.js";
 import { controllerSummary } from "./child/run-summary.js";
 import {
   applyStreamingEvent,
@@ -1870,7 +1866,8 @@ export function createRecipesExtension(
     };
     const runner = createChildAgentRunner({
       messages: { bus: messages, id, inbox },
-      recipe: reviewerRecipe(launchState.resolvedRecipe, review),
+      recipe: reviewer.reviewerRecipe(launchState.resolvedRecipe, review),
+      ...(review ? { apiBindings: reviewer.REVIEWER_API_BINDINGS } : {}),
       workspaceDir: where.cwd,
       env,
       agentName,
@@ -2258,7 +2255,8 @@ export function createRecipesExtension(
         acknowledgeCompletions: (ids) => completions.acknowledge(ids),
         inbox: rootInbox,
         batches: agentBatches,
-        callerTools: () => builtinTools(pi.getAllTools(), pi.getActiveTools()),
+        callerTools: () =>
+          reviewer.builtinTools(pi.getAllTools(), pi.getActiveTools()),
       },
     );
     agentTool.label = "Agent";
@@ -2499,7 +2497,7 @@ export function createRecipesExtension(
       loadRecipeSkills(launchState.resolved.recipeDir, launchState.cwd, [
         ...launchState.resolved.skillPaths,
         ...launchState.documentSkillPaths,
-        ...agentToolSkills(launchState.resolved.subagents.size > 0),
+        ...reviewer.agentToolSkills(launchState.resolved.subagents.size > 0),
       ]);
 
     pi.on("input", (event, ctx) => {

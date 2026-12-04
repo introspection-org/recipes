@@ -5,6 +5,7 @@ import {
   type ModelRegistry,
 } from "@earendil-works/pi-coding-agent";
 import type { AgentRunEventObserver } from "../agents.js";
+import type { ApiLocalConfig } from "../api-bindings.js";
 import type { AgentInbox, AgentMessageBus } from "./messages.js";
 import {
   createIsolatedChildSession,
@@ -22,6 +23,8 @@ export interface CreateRecipeChildAgentRunnerOptions {
   env?: NodeJS.ProcessEnv;
   credentials?: CredentialStore;
   modelRegistry?: ModelRegistry;
+  /** The API bindings the child's session uses, inline; by default it reads them from the binding file. */
+  apiBindings?: ApiLocalConfig;
   /** Observe the child's canonical Pi session events. */
   onEvent?: (event: AgentSessionEvent) => void;
   /** The run this child serves; runs it starts in turn are attributed to it. */
@@ -263,6 +266,7 @@ class RecipeChildAgentSessionRunner implements RecipeChildAgentRunner {
         ? { onAgentRunEvent: this.opts.onAgentRunEvent }
         : {}),
       ...(this.opts.messages ? { messages: this.opts.messages } : {}),
+      ...(this.opts.apiBindings ? { apiBindings: this.opts.apiBindings } : {}),
     });
     this.session = this.handle.session;
   }

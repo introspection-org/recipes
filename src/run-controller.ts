@@ -9,7 +9,10 @@ import type {
 } from "./agents.js";
 import { notifyAgentRunEvent } from "./agents.js";
 import { runCwd } from "./agent-tool/run-cwd.js";
-import { reviewerRecipe } from "./agent-tool/reviewer.js";
+import {
+  REVIEWER_API_BINDINGS,
+  reviewerRecipe,
+} from "./agent-tool/reviewer.js";
 import { promptResultError, promptResultText } from "./child/agent.js";
 import {
   AgentInbox,
@@ -216,7 +219,12 @@ export function createInProcessRunController(
           ...(opts.pythonEnvironmentRoot
             ? { pythonEnvironmentRoot: opts.pythonEnvironmentRoot }
             : {}),
-          ...(opts.apiBindings ? { apiBindings: opts.apiBindings } : {}),
+          // A review binds nothing: it loads no connector a binding could serve.
+          ...(run.recipe !== opts.recipe
+            ? { apiBindings: REVIEWER_API_BINDINGS }
+            : opts.apiBindings
+              ? { apiBindings: opts.apiBindings }
+              : {}),
           ...(opts.credentials ? { credentials: opts.credentials } : {}),
           ...(opts.settingsManager
             ? { settingsManager: opts.settingsManager }
