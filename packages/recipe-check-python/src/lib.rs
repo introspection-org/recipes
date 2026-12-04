@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use introspection_recipe_check::adopt::{adopt_recipe, AdoptOptions};
 use introspection_recipe_check::spec::{
     judge_definition_json_schema, parse_judge_definitions, parse_mission_judge_definitions,
     JudgeSource,
@@ -87,6 +88,31 @@ fn ensure_identity_json(snapshot_json: &str, slug: &str, name: Option<&str>) -> 
         .map_err(|error| PyValueError::new_err(format!("failed to encode recipe: {error}")))
 }
 
+/// Adopt a serialized plain Recipe snapshot under `name`.
+#[pyfunction]
+#[pyo3(signature = (snapshot_json, name, description=None, repositories=None))]
+fn adopt_recipe_json(
+    py: Python<'_>,
+    snapshot_json: &str,
+    name: &str,
+    description: Option<String>,
+    repositories: Option<Vec<String>>,
+) -> PyResult<String> {
+    let snapshot: RecipeFiles = serde_json::from_str(snapshot_json)
+        .map_err(|error| PyValueError::new_err(format!("invalid recipe snapshot: {error}")))?;
+    let options = AdoptOptions {
+        description,
+        recipe_path: None,
+        repositories,
+    };
+    let name = name.to_string();
+    let adopted = py
+        .detach(move || adopt_recipe(&snapshot, &name, &options))
+        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    serde_json::to_string(&adopted)
+        .map_err(|error| PyValueError::new_err(format!("failed to encode recipe: {error}")))
+}
+
 /// Strictly parse serialized judge YAML sources into normalized definitions.
 #[pyfunction]
 fn parse_judge_definitions_json(py: Python<'_>, sources_json: &str) -> PyResult<String> {
@@ -126,6 +152,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(resolve_template_variables_json, module)?)?;
     module.add_function(wrap_pyfunction!(render_template_json, module)?)?;
     module.add_function(wrap_pyfunction!(ensure_identity_json, module)?)?;
+    module.add_function(wrap_pyfunction!(adopt_recipe_json, module)?)?;
     module.add_function(wrap_pyfunction!(parse_judge_definitions_json, module)?)?;
     module.add_function(wrap_pyfunction!(
         parse_mission_judge_definitions_json,

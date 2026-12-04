@@ -135,7 +135,7 @@ impl VariableValue {
 pub struct TemplateError(String);
 
 impl TemplateError {
-    fn new(message: impl Into<String>) -> Self {
+    pub(crate) fn new(message: impl Into<String>) -> Self {
         Self(message.into())
     }
 
@@ -784,7 +784,7 @@ pub fn ensure_identity(
     Ok(out)
 }
 
-fn validate_path(path: &str) -> Result<(), TemplateError> {
+pub(crate) fn validate_path(path: &str) -> Result<(), TemplateError> {
     if path.is_empty()
         || path.contains(['\\', ':', '<', '>', '"', '|', '?', '*'])
         || path.chars().any(char::is_control)
@@ -820,7 +820,7 @@ fn windows_device_name(component: &str) -> bool {
     })
 }
 
-fn validate_output(files: &RecipeFiles) -> Result<(), TemplateError> {
+pub(crate) fn validate_output(files: &RecipeFiles) -> Result<(), TemplateError> {
     let mut paths = BTreeSet::new();
     for file in &files.files {
         validate_path(&file.path)?;

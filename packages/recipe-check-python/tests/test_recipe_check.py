@@ -412,6 +412,129 @@ def test_identity_is_a_no_op_on_a_template_that_named_itself() -> None:
     assert introspection_recipe_check.ensure_identity(already, "my-agent") == already
 
 
+def _plain_recipe(manifest: str) -> introspection_recipe_check.RecipeFiles:
+    return {
+        "files": [
+            {"path": ".introspection/coding-agent.yaml", "content": manifest},
+            {
+                "path": "package.json",
+                "content": (
+                    '{\n  "name": "coding-agent",\n  "version": "1.4.0",\n'
+                    '  "description": "A coding agent."\n}\n'
+                ),
+            },
+            {"path": "README.md", "content": "Run `--runtime coding-agent`.\n"},
+        ],
+        "directories": [],
+    }
+
+
+def test_adopt_recipe_renames_the_manifest_and_the_package() -> None:
+    adopted = introspection_recipe_check.adopt_recipe(
+        _plain_recipe("name: coding-agent # identity\npath: .\n"), "invoice-triage"
+    )
+
+    assert _paths(adopted) == {
+        ".introspection/invoice-triage.yaml",
+        "package.json",
+        "README.md",
+    }
+    assert (
+        _content(adopted, ".introspection/invoice-triage.yaml")
+        == "name: invoice-triage # identity\npath: .\n"
+    )
+    # Without a description, the template's own stays.
+    assert _content(adopted, "package.json") == (
+        '{\n  "name": "invoice-triage",\n  "version": "0.1.0",\n'
+        '  "description": "A coding agent."\n}\n'
+    )
+    assert _content(adopted, "README.md") == "Run `--runtime invoice-triage`.\n"
+
+
+def test_adopt_recipe_writes_a_given_description() -> None:
+    adopted = introspection_recipe_check.adopt_recipe(
+        _plain_recipe("name: coding-agent\npath: .\ndescription: Old.\n"),
+        "invoice-triage",
+        description="Triage invoices",
+    )
+
+    assert (
+        _content(adopted, ".introspection/invoice-triage.yaml")
+        == 'name: invoice-triage\npath: .\ndescription: "Triage invoices"\n'
+    )
+    assert '"description": "Triage invoices"' in (
+        _content(adopted, "package.json") or ""
+    )
+
+
+def test_adopt_recipe_grants_repositories() -> None:
+    manifest = (
+        "name: coding-agent\n"
+        "path: .\n"
+        "runtime:\n"
+        "  github:\n"
+        "    # elevated\n"
+        "    permissions:\n"
+        "      contents: write\n"
+    )
+    adopted = introspection_recipe_check.adopt_recipe(
+        _plain_recipe(manifest),
+        "invoice-triage",
+        repositories=["acme/api", "acme/web"],
+    )
+
+    assert _content(adopted, ".introspection/invoice-triage.yaml") == (
+        "name: invoice-triage\n"
+        "path: .\n"
+        "runtime:\n"
+        "  github:\n"
+        "    repositories:\n"
+        "      - acme/api\n"
+        "      - acme/web\n"
+        "    # elevated\n"
+        "    permissions:\n"
+        "      contents: write\n"
+    )
+
+
+def test_adopt_recipe_grants_repositories_without_a_github_block() -> None:
+    adopted = introspection_recipe_check.adopt_recipe(
+        _plain_recipe("name: coding-agent\npath: .\nruntime:\n  llm_mode: managed\n"),
+        "invoice-triage",
+        repositories=("acme/api",),
+    )
+
+    assert _content(adopted, ".introspection/invoice-triage.yaml") == (
+        "name: invoice-triage\n"
+        "path: .\n"
+        "runtime:\n"
+        "  llm_mode: managed\n"
+        "  github:\n"
+        "    repositories:\n"
+        "      - acme/api\n"
+    )
+
+
+@pytest.mark.parametrize("name", ["", "Invoice", "invoice--triage", "a" * 64])
+def test_adopt_recipe_refuses_an_invalid_name(name: str) -> None:
+    with pytest.raises(ValueError, match="Recipe name"):
+        introspection_recipe_check.adopt_recipe(
+            _plain_recipe("name: coding-agent\npath: .\n"), name
+        )
+
+
+def test_adopt_recipe_refuses_a_malformed_repository() -> None:
+    recipe = _plain_recipe("name: coding-agent\npath: .\n")
+    with pytest.raises(ValueError, match="owner/name"):
+        introspection_recipe_check.adopt_recipe(
+            recipe, "invoice-triage", repositories=["acme"]
+        )
+    with pytest.raises(TypeError, match="not one string"):
+        introspection_recipe_check.adopt_recipe(
+            recipe, "invoice-triage", repositories="acme/api"
+        )
+
+
 @pytest.mark.parametrize(
     "location",
     [

@@ -39,6 +39,47 @@ whose identity already matches are preserved; modified identity documents are
 reserialized and may lose comments or change formatting. Invalid or unread
 identity documents fail rather than silently skipping the update.
 
+## Adopting a plain Recipe
+
+A Recipe repository is a starting point without being a template: it is a
+valid, runnable Recipe whose identity is the template's. `adopt_recipe` takes a
+snapshot of a clone and gives it a new name, replacing exactly:
+
+- the manifest's `name:` and `path:`, moving it to `.introspection/<name>.yaml`
+  (any other file in `.introspection/` goes with the old one);
+- `package.json`'s `name`, and its `version`, which restarts at `0.1.0`;
+- in the package's `README.md`, each whole-token occurrence of the old `name:`
+  (`coding-agent` in `--runtime coding-agent`, not in `pi-coding-agent`);
+- with a description given, the manifest's `description:` and `package.json`'s
+  `description`, added where absent;
+- with repositories given (`owner/name`), the manifest's
+  `runtime.github.repositories`, creating `runtime.github` where absent.
+
+The template's `.git` is dropped. Edits are textual, so comments, key order and
+formatting survive; a manifest whose `runtime` or `github` is in flow style
+(`{ ... }`) is reserialized to add repositories, and loses its comments. The
+name follows the Runtime slug rule (lowercase letters, digits and single
+hyphens, at most 63 characters). A snapshot with more than one manifest, or a
+manifest without `name:` and `path:`, is refused. Without a manifest, only the
+root `package.json` is adopted, the host writes the manifest, and asking for
+repositories is refused.
+
+```python
+from introspection_recipe_check import adopt_recipe, load_recipe_dir
+
+recipe = adopt_recipe(
+    load_recipe_dir("./starter-clone"),
+    "invoice-triage",
+    description="Triage incoming invoices",
+    repositories=["acme/api"],
+)
+```
+
+In Rust, `adopt::adopt_recipe(&files, name, &AdoptOptions { .. })` also takes a
+`recipe_path`: where the Recipe sits inside an existing repository. The
+manifest's `path:` is rebased onto it, and the host moves the manifest to the
+repository root.
+
 The Python directory loader excludes symlinks, `.git` files, and dependency/build
 directories at every depth. It rejects UNC/device paths and remote `file://`
 hosts before probing the filesystem. On Windows, local drive URLs such as

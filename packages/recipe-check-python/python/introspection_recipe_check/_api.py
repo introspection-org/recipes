@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal, TypedDict, cast
@@ -216,6 +217,37 @@ def ensure_identity(
         json.loads(
             _native.ensure_identity_json(
                 json.dumps(snapshot, separators=(",", ":")), slug, name
+            )
+        ),
+    )
+
+
+def adopt_recipe(
+    snapshot: RecipeFiles,
+    name: str,
+    *,
+    description: str | None = None,
+    repositories: Sequence[str] | None = None,
+) -> RecipeFiles:
+    """Adopt a cloned plain Recipe as the Recipe `name`.
+
+    Renames the manifest to `.introspection/<name>.yaml` and sets its `name:`,
+    sets `package.json`'s `name` and resets its `version` to `0.1.0`, and
+    renames the template's slug in the package `README.md`. A `description`
+    replaces the manifest's and `package.json`'s; `repositories` (`owner/name`)
+    replace the manifest's `runtime.github.repositories`. Everything else,
+    comments included, is left as the template wrote it.
+    """
+    if isinstance(repositories, str):
+        raise TypeError("repositories is a list of `owner/name`, not one string")
+    return cast(
+        RecipeFiles,
+        json.loads(
+            _native.adopt_recipe_json(
+                json.dumps(snapshot, separators=(",", ":")),
+                name,
+                description,
+                None if repositories is None else list(repositories),
             )
         ),
     )

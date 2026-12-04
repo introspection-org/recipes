@@ -79,6 +79,11 @@ source span, message, and optional help text.
 `introspection_recipe_check::spec` exports the normalized judge types and, with the optional
 `schema` feature, their JSON Schema. Judge execution remains host-owned.
 
+`introspection_recipe_check::adopt::adopt_recipe` adopts a snapshot of a
+cloned plain Recipe under a new name, and can write the repositories its
+manifest grants; see
+[Adopting a plain Recipe](https://github.com/introspection-org/recipes/blob/main/docs/recipe-templates.md#adopting-a-plain-recipe).
+
 ## License
 
 Apache-2.0
