@@ -98,7 +98,7 @@ export interface RunBatchOptions extends Partial<Omit<BatchParams, "agent">> {
   lineFolder?: (customId: string) => string | undefined;
   /**
    * What the lines' runs start on when not their agent's own model and
-   * thinking level, such as `openai/gpt-5 high`: part of what a resumed line
+   * thinking level, such as `openai/gpt-6.2-astra high`: part of what a resumed line
    * must match. The controller starts them on it.
    */
   runModel?: string;

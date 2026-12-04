@@ -304,7 +304,7 @@ function terminal(run: AgentRunSummary): boolean {
   return run.status !== "running";
 }
 
-/** ` on openai/gpt-5 (thinking high)`: what a run's caller chose for it, or nothing. */
+/** ` on openai/gpt-6.2-astra (thinking high)`: what a run's caller chose for it, or nothing. */
 export function runModelText(run: {
   model?: string;
   thinking_level?: string;
@@ -399,7 +399,7 @@ export function batchTotals(batch: AgentBatchSummary): string {
   ].join(" · ");
 }
 
-/** `batch batch-1a2b (explorer on openai/gpt-5) [6 rows · 3 done · 2 running · 1 queued · ↑12k ↓3k · $0.120] results: <path>`, or its outcome once it ends. */
+/** `batch batch-1a2b (explorer on openai/gpt-6.2-astra) [6 rows · 3 done · 2 running · 1 queued · ↑12k ↓3k · $0.120] results: <path>`, or its outcome once it ends. */
 function batchLine(batch: AgentBatchSummary): string {
   return `batch ${batch.batch_id} (${batch.agent}${runModelText(batch)}) [${[`${batch.rows} rows`, ...batchState(batch), ...batchUsage(batch)].join(" · ")}] results: ${batch.results_path}`;
 }
