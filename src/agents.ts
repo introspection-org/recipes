@@ -457,7 +457,7 @@ export function createAgentTool(
     inbox?: AgentInbox;
     /** Batches of runs, where the host offers them. */
     batches?: AgentBatches;
-    /** The calling agent's own tools: a reviewer it starts has their read tools, never more; without them, none. */
+    /** The calling agent's built-in tools: a reviewer it starts has their read tools, never more; without them, none. */
     callerTools?: () => readonly string[];
   } = {},
 ): ToolDefinition {
@@ -473,7 +473,7 @@ export function createAgentTool(
       "Omit action to start one child with name and prompt; it returns a run id at once. Its result reaches you when it finishes: carry on or end your turn.",
       "For a short check whose answer you need now, pass wait: true to get the result in the same call, or use wait with the run id.",
       `Available agent roles: ${[...agents.keys()].join(", ")}. Pass a role as name; use label to distinguish concurrent runs.`,
-      `Review starts a reviewer on prompt, your brief, and returns a run id like start: it changes nothing, has your read tools, never more, and replies with JSON. Pass model (\`<provider>/<model_id>\`, default ${DEFAULT_REVIEW_MODEL}) from a model family other than yours, and thinking_level (default ${DEFAULT_REVIEW_THINKING_LEVEL}). Read the review skill before you brief one.`,
+      `Review starts a reviewer on prompt, your brief, and returns a run id like start: it changes nothing, runs no commands, has your built-in read, grep, find and ls tools at most, and replies with JSON. Put the diff and any check output it should weigh in the brief. Pass model (\`<provider>/<model_id>\`, default ${DEFAULT_REVIEW_MODEL}) from a model family other than yours, and thinking_level (default ${DEFAULT_REVIEW_THINKING_LEVEL}). Read the review skill before you brief one.`,
       "Use status, message, interrupt, or close with the run id `start` returned.",
       "Message steers a running child at the next message boundary; on a settled child it resumes the same session.",
       ...(opts.batches

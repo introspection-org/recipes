@@ -31,7 +31,7 @@ import {
   type AgentMeta,
   type InstrumentSessionOptions,
 } from "@introspection-sdk/introspection-pi";
-import { agentToolSkills } from "./agent-tool/reviewer.js";
+import { agentToolSkills, builtinTools } from "./agent-tool/reviewer.js";
 import {
   createAgentTool,
   MAX_AGENT_RUN_DEPTH,
@@ -1387,12 +1387,10 @@ async function createSessionForAgent(
         ? [
             createAgentTool(agentRuns, recipe.subagents, {
               ...opts.agentToolOptions,
-              // A tool the host implements itself is not the reviewer's: its
-              // session would run Pi's own in its place.
               callerTools: () =>
-                recipe.tools.filter(
-                  (tool) =>
-                    !opts.customTools?.some((custom) => custom.name === tool),
+                builtinTools(
+                  session?.getAllTools() ?? [],
+                  session?.getActiveToolNames() ?? [],
                 ),
             }),
           ]

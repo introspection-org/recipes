@@ -19,8 +19,8 @@ export const DEFAULT_REVIEW_THINKING_LEVEL: ThinkingLevel = "medium";
 /** The reviewer's agent name, as its run lines and events show it. */
 export const REVIEWER_AGENT = "reviewer";
 
-/** The most a reviewer reads with: it never edits or delegates. */
-const READ_TOOLS = ["read", "bash", "grep", "find", "ls"];
+/** The most a reviewer reads with: it never runs commands, edits or delegates. */
+const READ_TOOLS = ["read", "grep", "find", "ls"];
 
 /**
  * The reviewer's tools: those of `READ_TOOLS` its caller has, never more.
@@ -28,6 +28,21 @@ const READ_TOOLS = ["read", "bash", "grep", "find", "ls"];
  */
 function reviewerTools(callerTools: readonly string[]): string[] {
   return READ_TOOLS.filter((tool) => callerTools.includes(tool));
+}
+
+/**
+ * The caller's tools a reviewer may have: those active, and Pi's own. The
+ * reviewer's session runs Pi's built-ins, so a tool a host or an extension
+ * registers (one gating `read`, say) is never passed on as Pi's.
+ */
+export function builtinTools(
+  all: readonly { name: string; sourceInfo: { source: string } }[],
+  active: readonly string[],
+): string[] {
+  return all
+    .filter((tool) => tool.sourceInfo.source === "builtin")
+    .map((tool) => tool.name)
+    .filter((name) => active.includes(name));
 }
 
 /**
@@ -47,11 +62,9 @@ export interface ReviewOptions {
 
 /** What the reviewer can do with `tools`, for its prompt. */
 function toolsLine(tools: readonly string[]): string {
-  if (tools.includes("bash"))
-    return "Your tools read files and run commands; use them to gather evidence, never to change the repository.";
-  if (tools.length > 0)
-    return "Your tools read files and run no commands: review the files your brief names, and list the checks you could not run in `not_verified`.";
-  return "You have no tools to read files or run commands: review the brief alone, and list everything you could not check in `not_verified`.";
+  return tools.length > 0
+    ? "Your tools read files and run no commands: check the brief's diff against the files, and list what you could not check in `not_verified`."
+    : "You have no tools to read files or run commands: review the brief alone, and list everything you could not check in `not_verified`.";
 }
 
 /** The reviewer's whole prompt: its tools, then the `review` skill, so it reads no skill. */

@@ -94,5 +94,5 @@ export async function agentPiSession(
     signal?: AbortSignal,
     onUpdate?: (update: any) => void,
   ) => pi.tools.get("agent")!.execute("call", params, signal, onUpdate, ctx);
-  return { workspaces, createChildAgentRunner, agent };
+  return { pi, workspaces, createChildAgentRunner, agent };
 }

@@ -84,7 +84,11 @@ import {
   expandHint,
 } from "./agents.js";
 import { runCwd } from "./agent-tool/run-cwd.js";
-import { agentToolSkills, reviewerRecipe } from "./agent-tool/reviewer.js";
+import {
+  agentToolSkills,
+  builtinTools,
+  reviewerRecipe,
+} from "./agent-tool/reviewer.js";
 import { controllerSummary } from "./child/run-summary.js";
 import {
   applyStreamingEvent,
@@ -2254,7 +2258,7 @@ export function createRecipesExtension(
         acknowledgeCompletions: (ids) => completions.acknowledge(ids),
         inbox: rootInbox,
         batches: agentBatches,
-        callerTools: () => state?.resolved.tools ?? [],
+        callerTools: () => builtinTools(pi.getAllTools(), pi.getActiveTools()),
       },
     );
     agentTool.label = "Agent";

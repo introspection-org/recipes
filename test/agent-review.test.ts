@@ -110,6 +110,17 @@ function inProcess(
   return { recipe, controller, sessions, events, agent, workspaceDir };
 }
 
+/** A host's own implementation of the tool `name`, in place of Pi's. */
+function hostTool(name: string) {
+  return defineTool({
+    name,
+    label: name,
+    description: `The host's own ${name}`,
+    parameters: { type: "object", properties: {} } as never,
+    execute: async () => ({ content: [], details: undefined }),
+  });
+}
+
 /** The agent a child session was created for. */
 const selected = (options: CreateAgentSessionInternalOptions) =>
   options.recipe!.selectAgent(options.agentName);
@@ -186,8 +197,8 @@ describe("agent review", () => {
   it.each([
     {
       caller: ["read", "bash", "grep", "find", "ls", "edit", "write"],
-      tools: ["read", "bash", "grep", "find", "ls"],
-      says: "run commands",
+      tools: ["read", "grep", "find", "ls"],
+      says: "run no commands",
     },
     { caller: ["read", "edit"], tools: ["read"], says: "run no commands" },
     { caller: [], tools: [], says: "review the brief alone" },
@@ -244,14 +255,16 @@ describe("agent review", () => {
   );
 
   it.each([
-    { caller: ["read", "bash", "grep"], tools: ["read", "bash", "grep"] },
+    // Never bash: the reviewer runs no commands.
+    { caller: ["read", "bash", "grep"], tools: ["read", "grep"] },
     { caller: ["read"], tools: ["read"] },
     { caller: [], tools: [] },
-    // The host implements read itself, so the reviewer gets none.
+    // The host implements read itself, through customTools or an extension, so the reviewer gets none.
     { caller: ["read", "grep"], custom: ["read"], tools: ["grep"] },
+    { caller: ["read", "grep"], extension: ["read"], tools: ["grep"] },
   ])(
-    "gives the reviewer the calling agent's read tools through the session API ($caller, host's own: $custom)",
-    async ({ caller, custom = [], tools }) => {
+    "gives the reviewer the calling agent's built-in read tools through the session API ($caller, host's own: $custom, extension's: $extension)",
+    async ({ caller, custom = [], extension = [], tools }) => {
       const { recipeDir, workspaceDir, cleanup } = writeFixtureRecipe({
         subagents: ["helper"],
         tools: caller,
@@ -264,15 +277,12 @@ describe("agent review", () => {
         env: cleanEnv(),
         cwd: workspaceDir,
         sessionRole: "root",
-        customTools: custom.map((name) =>
-          defineTool({
-            name,
-            label: name,
-            description: `The host's own ${name}`,
-            parameters: { type: "object", properties: {} } as never,
-            execute: async () => ({ content: [], details: undefined }),
-          }),
-        ),
+        customTools: custom.map(hostTool),
+        extensionFactories: [
+          (pi) => {
+            for (const name of extension) pi.registerTool(hostTool(name));
+          },
+        ],
         sessionFactory: async (options) => {
           children.push(options);
           return answering();
@@ -314,18 +324,20 @@ describe("agent review", () => {
   });
 
   it.each([
-    {
-      caller: ["read", "bash", "grep", "find", "ls"],
-      tools: ["read", "bash", "grep", "find", "ls"],
-    },
-    { caller: ["grep", "edit"], tools: ["grep"] },
+    // Pi's built-ins here are read, bash, edit and write; never bash.
+    { caller: ["read", "bash", "edit"], tools: ["read"] },
     { caller: [], tools: [] },
+    // An extension registers its own read, so the reviewer gets none.
+    { caller: ["read", "bash"], extension: ["read"], tools: [] },
   ])(
-    "works in a Pi session, where the child runner gets the reviewer on its model with the caller's read tools ($caller)",
-    async ({ caller, tools }) => {
+    "works in a Pi session, where the child runner gets the reviewer on its model with the caller's built-in read tools ($caller, extension's: $extension)",
+    async ({ caller, extension = [], tools }) => {
       const root = mkdtempSync(join(tmpdir(), "pi-recipe-review-"));
       cleanups.push(() => rmSync(root, { recursive: true, force: true }));
       const session = await agentPiSession(root, root, undefined, caller);
+      // As Pi has them once the session is configured, before the agent's turn.
+      session.pi.setActiveTools(caller);
+      for (const name of extension) session.pi.registerTool(hostTool(name));
       const result = await session.agent({
         action: "review",
         prompt: "review",
