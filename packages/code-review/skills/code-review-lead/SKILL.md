@@ -72,6 +72,15 @@ review doesn't share your blind spots.
   CI": wait a bounded time for them to register. Conclude that no CI applies
   only with evidence, such as no workflow that a pull request triggers;
   otherwise report CI as pending and leave the pull request a draft.
+- A watch command may not wait for checks that are not registered yet: on
+  GitHub, `gh pr checks <pr> --watch` exits at once when there are none. So
+  poll for registration against a deadline set from the elapsed time: list
+  the checks (`gh pr checks <pr>`) every 15 to 30 seconds until they appear
+  or the deadline passes. This is the one place a short wait between polls
+  is allowed. Once checks exist, watch them to the end, failing fast
+  (`gh pr checks <pr> --watch --fail-fast`).
+- After every push, check the new head commit the same way: confirm the
+  checks you watch ran on the final commit, not an earlier one.
 - A CI repair is a code change, so a review must cover it. Commit it, then
   review it with the next review the cap leaves, scoped to the commits since
   the last reviewed one. Where you can, let CI finish on your fixes before
