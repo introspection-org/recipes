@@ -1,4 +1,4 @@
-/** The `agent` tool's `review` action: the built-in, read-only reviewer on a model the caller picks. */
+/** The `agent` tool's `review` action: the built-in reviewer, with its caller's read tools, on a model the caller picks. */
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -68,7 +68,8 @@ function inProcess(
     options: CreateAgentSessionInternalOptions,
   ) => Promise<RecipeSessionHandle>,
   extra: { credentials?: InMemoryCredentialStore } = {},
-  callerTools: readonly string[] = ["read"],
+  /** The calling agent's tools; `null` creates the tool without them, as a host that passes none does. */
+  callerTools: readonly string[] | null = ["read"],
 ) {
   const { recipeDir, workspaceDir, cleanup } = writeFixtureRecipe({
     subagents: ["helper"],
@@ -101,7 +102,7 @@ function inProcess(
   const tool = createAgentTool(
     controller,
     recipe.agents.get("agent")!.subagents,
-    { callerTools: () => callerTools },
+    callerTools === null ? {} : { callerTools: () => callerTools },
   );
   const agent = (params: Record<string, unknown>) =>
     tool.execute("call", params as never, undefined, undefined, {} as never);
@@ -182,11 +183,17 @@ describe("agent review", () => {
   });
 
   it.each([
-    { caller: ["read", "bash"], bash: true },
-    { caller: ["read"], bash: false },
+    {
+      caller: ["read", "bash", "grep", "find", "ls", "edit", "write"],
+      tools: ["read", "bash", "grep", "find", "ls"],
+      says: "run commands",
+    },
+    { caller: ["read", "edit"], tools: ["read"], says: "run no commands" },
+    { caller: [], tools: [], says: "review the brief alone" },
+    { caller: null, tools: [], says: "review the brief alone" },
   ])(
-    "gives the reviewer read-only tools, bash only when its caller has it ($caller), its skill and its own prompt",
-    async ({ caller, bash }) => {
+    "gives the reviewer its caller's read tools ($caller), never more, its skill and its own prompt",
+    async ({ caller, tools, says }) => {
       const store = await credentials();
       const seen: {
         tools?: string[];
@@ -217,20 +224,14 @@ describe("agent review", () => {
         wait: true,
       });
       expect(result.isError).toBeFalsy();
-      expect(seen.tools).toEqual(
-        [
-          ...(bash ? ["bash"] : []),
-          "find",
-          "grep",
-          "ls",
-          "read",
-          "send_message",
-        ].sort(),
-      );
-      expect(seen.tools).not.toContain("agent");
+      expect(seen.tools).toEqual([...tools, "send_message"].sort());
       expect(seen.skills).toEqual([REVIEWER_SKILL]);
       expect(seen.prompt).toContain("You are a reviewer.");
-      expect(seen.prompt).toContain(bash ? "run commands" : "run no commands");
+      expect(seen.prompt).toContain(says);
+      // Without a tool to read it with, the skill is in the prompt itself.
+      if (tools.length === 0)
+        expect(seen.prompt).toContain("## With fewer tools");
+      else expect(seen.prompt).toContain("<name>reviewer</name>");
       // Nothing of the Recipe's own prompt reaches it.
       expect(seen.prompt).not.toContain("conformance fixture");
       expect(seen.model).toBe(DEFAULT_REVIEW_MODEL);
@@ -239,11 +240,12 @@ describe("agent review", () => {
   );
 
   it.each([
-    { caller: ["read", "bash"], bash: true },
-    { caller: ["read"], bash: false },
+    { caller: ["read", "bash", "grep"], tools: ["read", "bash", "grep"] },
+    { caller: ["read"], tools: ["read"] },
+    { caller: [], tools: [] },
   ])(
-    "gives the reviewer bash through the session API only when the calling agent has it ($caller)",
-    async ({ caller, bash }) => {
+    "gives the reviewer the calling agent's read tools through the session API ($caller)",
+    async ({ caller, tools }) => {
       const { recipeDir, workspaceDir, cleanup } = writeFixtureRecipe({
         subagents: ["helper"],
         tools: caller,
@@ -270,7 +272,7 @@ describe("agent review", () => {
         undefined,
         {} as never,
       );
-      expect(selected(children[0]!).tools.includes("bash")).toBe(bash);
+      expect(selected(children[0]!).tools).toEqual(tools);
     },
   );
 
@@ -297,10 +299,14 @@ describe("agent review", () => {
   });
 
   it.each([
-    { caller: ["bash"], tools: ["read", "bash", "grep", "find", "ls"] },
-    { caller: [], tools: ["read", "grep", "find", "ls"] },
+    {
+      caller: ["read", "bash", "grep", "find", "ls"],
+      tools: ["read", "bash", "grep", "find", "ls"],
+    },
+    { caller: ["grep", "edit"], tools: ["grep"] },
+    { caller: [], tools: [] },
   ])(
-    "works in a Pi session, where the child runner gets the reviewer on its model, with bash only when the caller has it ($caller)",
+    "works in a Pi session, where the child runner gets the reviewer on its model with the caller's read tools ($caller)",
     async ({ caller, tools }) => {
       const root = mkdtempSync(join(tmpdir(), "pi-recipe-review-"));
       cleanups.push(() => rmSync(root, { recursive: true, force: true }));

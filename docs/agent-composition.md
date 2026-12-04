@@ -334,16 +334,18 @@ work as they do with `start`, and the run is a subagent run like any other:
 it counts toward the session's limit, shows in run lines and events as
 `reviewer`, and takes `wait`, `message` and `close`.
 
-The reviewer changes nothing and never has more than its caller. Its tools
-are `read`, `grep`, `find` and `ls`, plus `send_message`, and `bash` only when
-the agent that starts it has `bash` itself; it has no `write`, `edit` or
-`agent` tool, and none of the Recipe's skills, extensions or MCP servers.
-Without `bash` it runs no commands and reviews the files the brief names. It
-follows its own `reviewer` skill, which has it work in its own worktree when
-it can run git, and reply with JSON: a `verdict` of `pass` or `fail`, the
-`checks` it ran, the `problems` it found and what it could not verify. The agent that starts it is offered the `review`
-skill with the `agent` tool, which says what a brief holds and what to do with
-the reply.
+The reviewer changes nothing and has the caller's read tools, never more: its
+tools are those of `read`, `bash`, `grep`, `find` and `ls` that the agent
+starting it has, plus `send_message`. It has no `write`, `edit` or `agent`
+tool, and none of the Recipe's skills, extensions or MCP servers. Without
+`bash` it runs no commands and reviews the files the brief names; with none
+of the read tools it reviews the brief alone. A host that creates the `agent`
+tool without `callerTools` gives it only `send_message`. It follows its own
+`reviewer` skill, which has it work in its own worktree when it can run git
+and reply with JSON: a `verdict` of `pass` or `fail`, the `checks` it ran, the
+`problems` it found and, under `not_verified`, what it could not check. The
+agent that starts it is offered the `review` skill with the `agent` tool,
+which says what a brief holds and what to do with the reply.
 
 Run the reviewer on a model from a different family than the lead's, so the
 review doesn't share its blind spots.

@@ -5,6 +5,7 @@
  * so it runs through the same child-session path as any subagent.
  */
 
+import { readFileSync } from "node:fs";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { recipesPackagePath } from "../recipe/companions.js";
 import type { ResolvedRecipe, ResolvedRecipeAgent } from "../recipe/resolve.js";
@@ -18,13 +19,15 @@ export const DEFAULT_REVIEW_THINKING_LEVEL: ThinkingLevel = "medium";
 /** The reviewer's agent name, as its run lines and events show it. */
 export const REVIEWER_AGENT = "reviewer";
 
+/** The most a reviewer reads with: it never edits or delegates. */
+const READ_TOOLS = ["read", "bash", "grep", "find", "ls"];
+
 /**
- * The reviewer's tools: it reads, and never edits or delegates. It runs
- * commands (`bash`) only when the agent that starts it can, so it never has
- * more than its caller.
+ * The reviewer's tools: those of `READ_TOOLS` its caller has, never more.
+ * `send_message` comes apart from them, as every subagent has it.
  */
-function reviewerTools(bash: boolean): string[] {
-  return ["read", ...(bash ? ["bash"] : []), "grep", "find", "ls"];
+function reviewerTools(callerTools: readonly string[]): string[] {
+  return READ_TOOLS.filter((tool) => callerTools.includes(tool));
 }
 
 /** How to review a change: the reviewer always has it. */
@@ -38,17 +41,37 @@ export interface ReviewOptions {
   /** `<provider>/<model_id>`, resolved as a subagent's `ai.model` is. */
   model: string;
   thinkingLevel: ThinkingLevel;
-  /** Whether the calling agent has `bash`: only then does the reviewer. */
-  bash: boolean;
+  /** The calling agent's own tools: the reviewer has its read tools, never more. */
+  callerTools: readonly string[];
 }
 
-function reviewerPrompt(bash: boolean): string {
+/** What the reviewer can do with `tools`, for its prompt. */
+function toolsLine(tools: readonly string[]): string {
+  if (tools.includes("bash"))
+    return "Your tools read files and run commands; use them to gather evidence, never to change the repository.";
+  if (tools.length > 0)
+    return "Your tools read files and run no commands: review the files your brief names, and list the checks you could not run in `not_verified`.";
+  return "You have no tools to read files or run commands: review the brief alone, and list everything you could not check in `not_verified`.";
+}
+
+function reviewerPrompt(tools: readonly string[]): string {
+  // Pi lists skills only to a session that can read them (`read` or `bash`):
+  // without either, the skill is the prompt's.
+  const listed = tools.includes("read") || tools.includes("bash");
   return [
     "You are a reviewer. Another agent wrote a change and started you to review it.",
-    "Read the `reviewer` skill in full before you start, and follow it: you change nothing and you reply with its JSON only.",
-    bash
-      ? "Your tools read files and run commands; use them to gather evidence, never to change the repository."
-      : "Your tools read files and run no commands: review the files your brief names, and list the checks you could not run in `not_verified`.",
+    listed
+      ? "Read the `reviewer` skill in full before you start, and follow it: you change nothing and you reply with its JSON only."
+      : "Follow the `reviewer` skill below: you change nothing and you reply with its JSON only.",
+    toolsLine(tools),
+    ...(listed
+      ? []
+      : [
+          readFileSync(REVIEWER_SKILL, "utf8").replace(
+            /^---\n[\s\S]*?\n---\n/,
+            "",
+          ),
+        ]),
   ].join("\n");
 }
 
@@ -56,7 +79,7 @@ function reviewerAgent(
   recipe: ResolvedRecipe,
   review: ReviewOptions,
 ): ResolvedRecipeAgent {
-  const tools = reviewerTools(review.bash);
+  const tools = reviewerTools(review.callerTools);
   return {
     recipeDir: recipe.recipeDir,
     manifest: recipe.manifest,
@@ -76,7 +99,7 @@ function reviewerAgent(
     promptPaths: [],
     extensionPaths: [],
     // The reviewer's whole prompt: nothing of the Recipe's own agents reaches it.
-    systemPromptOverride: () => reviewerPrompt(review.bash),
+    systemPromptOverride: () => reviewerPrompt(tools),
   };
 }
 

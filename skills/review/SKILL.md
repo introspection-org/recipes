@@ -11,10 +11,11 @@ You wrote a change and start a reviewer to check it with the `agent` tool:
 { "action": "review", "prompt": "<the brief>", "model": "<provider>/<model_id>" }
 ```
 
-The reviewer changes nothing and never has more than you: it reads files,
-and runs commands in its own worktree only when you have `bash` too. It
-replies with JSON (a `verdict` of `pass` or `fail`, the `checks` it ran, the
-`problems` it found and what it could not verify). It runs like any child:
+The reviewer changes nothing and has your read tools, never more: whichever
+of `read`, `bash`, `grep`, `find` and `ls` you have. It runs commands in its
+own worktree only when you have `bash`. It replies with JSON (a `verdict` of
+`pass` or `fail`, the `checks` it ran, the `problems` it found and what it
+could not verify). It runs like any child:
 `wait: true` returns the reply in the same call, or wait, message and close
 take the run id it returns.
 
@@ -39,7 +40,9 @@ The reviewer knows only what the brief says. Give it:
 - for a second review, the previous review's JSON and the commit it reviewed;
 - when you have no `bash`, the changed files and where to read them: the
   reviewer has no shell either, so it reads only what the brief names and
-  runs no checks.
+  runs no checks;
+- when you have no read tools at all, the diff itself: the reviewer can read
+  nothing either, so it reviews the brief alone.
 
 Choose the checks from the commits, not from your working tree: take the
 changed paths from `git diff --name-only <base>...<commit>` for the first
