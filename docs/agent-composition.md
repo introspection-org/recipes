@@ -305,6 +305,43 @@ running. Its output is the final assistant message after that. Interrupting
 or closing a child interrupts or closes every run it started, and children at
 every depth auto-resolve interactions rather than asking the user.
 
+## A reviewer subagent
+
+`@introspection-ai/recipes` ships two skills for a coding agent that has its
+changes reviewed: `code-review`, the reviewer's method, and
+`code-review-lead`, how the agent that wrote the change briefs the reviewer
+and treats its reply. A Recipe lists the package in `peerDependencies` (as
+templates already do) and selects them by name; see
+[Shipping skills in a package](recipe-format.md#shipping-skills-in-a-package).
+
+```yaml
+# agents/agent.yaml (the lead, which writes the change)
+name: agent
+ai:
+  model: anthropic/<model>
+tools: [read, bash, edit, write, grep, find, ls]
+skills: [code-review-lead]
+subagents: [reviewer]
+```
+
+```yaml
+# agents/reviewer.yaml
+name: reviewer
+description: Reviews a change it did not write and reports a verdict
+ai:
+  model: openai/<model> # a different model family from the lead
+  thinking_level: medium
+tools: [read, bash, grep, find, ls]
+skills: [code-review]
+```
+
+The reviewer has no `edit` or `write` tool, and the skill tells it to change
+nothing: it checks the commit out in its own worktree, runs only the checks
+that cover the changed paths, and replies with JSON (a `pass` or `fail`
+verdict, the checks it ran, and each problem with its place and severity). A
+model from another family reviews independently of the one that wrote the
+change.
+
 ## Recommended Structure
 
 - Put shared identity, policies, terminology, and workflow invariants in

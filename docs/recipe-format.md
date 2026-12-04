@@ -570,6 +570,14 @@ The rules:
   Recipe and its dependencies. Two with the same name are an error naming
   both. Give each skill a unique frontmatter `name`.
 
+`@introspection-ai/recipes` is such a package. Its `pi.skills` names
+`skills/code-review` and `skills/code-review-lead`, so a Recipe that lists it
+in `peerDependencies` can select `code-review` for a reviewer subagent and
+`code-review-lead` for the agent that starts it (see
+[A reviewer subagent](agent-composition.md#a-reviewer-subagent)). Its other
+folders in `skills/` are tool skills, which the host offers with their tool
+and an agent does not select.
+
 These skills arrive with the install: the build installs the Recipe's
 dependencies from its lockfile, and nothing is fetched at run time. A check
 run without `node_modules` cannot see dependency skills, so a skill an agent

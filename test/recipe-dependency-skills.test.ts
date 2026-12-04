@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -449,6 +450,78 @@ describe("skills from dependency packages", () => {
         ],
       });
       expect(() => resolveRecipe({ recipeDir: fixture.dir })).toThrow(message);
+    }
+  });
+});
+
+describe("the package skills Recipes ships", () => {
+  /** This checkout, the package a Recipe lists as `@introspection-ai/recipes`. */
+  const recipesDir = realpathSync(
+    fileURLToPath(new URL("..", import.meta.url)),
+  );
+
+  /** A Recipe whose platform provides this checkout as a peer, above it. */
+  function withRecipesPeer(agents: Record<string, string[]>): string {
+    const root = mkdtempSync(join(tmpdir(), "recipe-recipes-skills-"));
+    scratchDirs.push(root);
+    const recipeDir = join(root, "opt", "recipe");
+    const link = join(
+      root,
+      "opt",
+      "node_modules",
+      "@introspection-ai",
+      "recipes",
+    );
+    mkdirSync(dirname(link), { recursive: true });
+    symlinkSync(recipesDir, link, "dir");
+    write(
+      join(recipeDir, "package.json"),
+      JSON.stringify({
+        name: "acme-coding",
+        version: "0.1.0",
+        peerDependencies: { "@introspection-ai/recipes": ">=0.0.0" },
+        pi: {},
+      }),
+    );
+    for (const [name, skills] of Object.entries(agents)) {
+      write(
+        join(recipeDir, "agents", `${name}.yaml`),
+        `name: ${name}\nmodel:\n  name: anthropic/claude-sonnet-4-6\nskills: [${skills.join(", ")}]\n`,
+      );
+    }
+    return recipeDir;
+  }
+
+  const shipped = (name: string) =>
+    join(recipesDir, "skills", name, "SKILL.md");
+
+  it("offers code-review and code-review-lead to the agents that select them, and to no other", () => {
+    const recipeDir = withRecipesPeer({
+      agent: ["code-review-lead"],
+      reviewer: ["code-review"],
+      writer: [],
+    });
+    const recipe = resolveRecipe({ recipeDir });
+
+    expect(recipe.selectAgent("reviewer").skillPaths).toEqual([
+      shipped("code-review"),
+    ]);
+    expect(recipe.selectAgent("agent").skillPaths).toEqual([
+      shipped("code-review-lead"),
+    ]);
+    expect(recipe.selectAgent("writer").skillPaths).toEqual([]);
+    expect(recipe.resources.skills).toEqual([
+      join(recipesDir, "skills", "code-review"),
+      join(recipesDir, "skills", "code-review-lead"),
+    ]);
+  });
+
+  it("does not offer a tool skill by name", () => {
+    for (const tool of ["documents", "search", "issues"]) {
+      const recipeDir = withRecipesPeer({ agent: [tool] });
+      expect(() => resolveRecipe({ recipeDir }).selectAgent(), tool).toThrow(
+        `references missing packaged skill "${tool}"`,
+      );
     }
   });
 });

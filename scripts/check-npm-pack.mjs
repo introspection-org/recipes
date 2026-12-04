@@ -47,6 +47,13 @@ process.stdin.on("end", async () => {
     process.exitCode = 1;
   }
 
+  const unshippedSkills = unshippedPiSkills(files);
+  if (unshippedSkills.length > 0) {
+    console.error("npm package declares pi.skills it does not ship:");
+    for (const path of unshippedSkills) console.error(`- ${path}`);
+    process.exitCode = 1;
+  }
+
   const brokenImports = await missingRelativeImports(files);
   if (brokenImports.length > 0) {
     console.error(
@@ -118,4 +125,22 @@ function unshippedPythonRuntime(files) {
   return [`${strip(python.project)}/pyproject.toml`, strip(python.lockfile)].filter(
     (path) => !packed.has(path)
   );
+}
+
+// A Recipe that lists this package as a dependency or peer reads the skills its
+// pi.skills names from node_modules, so each path (a SKILL.md, or a folder
+// holding one) must reach the tarball. Globs are left to the resolver.
+function unshippedPiSkills(files) {
+  if (!existsSync("package.json")) return [];
+  const skills = JSON.parse(readFileSync("package.json", "utf8"))?.pi?.skills;
+  if (!Array.isArray(skills)) return [];
+  const strip = (path) => String(path ?? "").replace(/^\.\//, "").replace(/\/+$/, "");
+  const packedSkills = files.filter((file) => file.split("/").pop() === "SKILL.md");
+  return skills
+    .map(strip)
+    .filter((path) => !path.includes("*"))
+    .filter(
+      (path) =>
+        !packedSkills.some((file) => file === path || file.startsWith(`${path}/`))
+    );
 }

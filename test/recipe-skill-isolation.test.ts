@@ -1,7 +1,8 @@
 /**
  * In recipe mode the agent is offered exactly the Recipe's skills: its own,
- * its dependency and peer packages' `pi.skills`, the `documents` tool's
- * core skill and profile, and the productivity tools' core skill. Skills Pi discovers anywhere else (an installed Pi
+ * its dependency and peer packages' `pi.skills` (Recipes' own `code-review`
+ * among them), the `documents` tool's core skill and profile, and the
+ * productivity tools' core skill. Skills Pi discovers anywhere else (an installed Pi
  * package, the user or project skills folder, `--skill`) never reach the
  * prompt or a `/skill:` command, under `pi --recipe` and the session API alike.
  */
@@ -11,10 +12,12 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import {
@@ -63,6 +66,14 @@ vi.mock("../src/recipe/companions.js", async (importOriginal) => {
 });
 
 const DOCX = "@introspection-ai/recipe-documents-docx";
+/** This checkout, which a Recipe lists as the `@introspection-ai/recipes` peer. */
+const RECIPES_DIR = realpathSync(fileURLToPath(new URL("..", import.meta.url)));
+const CODE_REVIEW_SKILL = join(
+  RECIPES_DIR,
+  "skills",
+  "code-review",
+  "SKILL.md",
+);
 const scratch: string[] = [];
 const sessions: Array<{ dispose(): unknown }> = [];
 
@@ -126,7 +137,8 @@ type DocxSource = "dependency" | "peer" | "omitted";
 
 /**
  * A Recipe with its own skill, a dependency and a peer package that declare
- * `pi.skills`, the docx format with the legal profile, and a productivity
+ * `pi.skills`, Recipes itself as a peer whose `code-review` the agent selects
+ * (and whose `code-review-lead` it does not), the docx format with the legal profile, and a productivity
  * provider whose `mail` tool offers the core productivity skill; plus foreign skills
  * Pi discovers on its own: a package installed into a fake Pi agent folder, a
  * user skill that shares a name with the Recipe's own, a project skill and a
@@ -149,6 +161,7 @@ function world(docx: DocxSource) {
   };
   const peerDependencies: Record<string, string> = {
     "acme-peer-skills": ">=1.0.0",
+    "@introspection-ai/recipes": ">=0.0.0",
   };
   if (docx === "dependency") dependencies[DOCX] = ">=1.0.0";
   if (docx === "peer") peerDependencies[DOCX] = ">=1.0.0";
@@ -173,7 +186,7 @@ function world(docx: DocxSource) {
       "model:",
       "  name: anthropic/claude-sonnet-4-5",
       "tools: [read, documents, mail]",
-      "skills: [recipe-own, dep-skill, peer-skill]",
+      "skills: [recipe-own, dep-skill, peer-skill, code-review]",
       "",
     ].join("\n"),
   );
@@ -202,6 +215,15 @@ function world(docx: DocxSource) {
     }),
   );
   write(join(peerDir, "skills", "peer-skill", "SKILL.md"), skill("peer-skill"));
+  // Recipes as the platform provides it, beside the other peers.
+  const recipesPeer = join(
+    optDir,
+    "node_modules",
+    "@introspection-ai",
+    "recipes",
+  );
+  mkdirSync(dirname(recipesPeer), { recursive: true });
+  symlinkSync(RECIPES_DIR, recipesPeer, "dir");
   writeProductivityPackage(
     join(recipeDir, "node_modules", ...PRODUCTIVITY.split("/")),
   );
@@ -275,10 +297,13 @@ const FOREIGN = [
   "project-skill",
   "cli-skill",
 ] as const;
+/** Shipped by a peer the Recipe lists, but selected by no agent. */
+const UNSELECTED = ["code-review-lead"] as const;
 const OFFERED = [
   "recipe-own",
   "dep-skill",
   "peer-skill",
+  "code-review",
   "documents",
   "legal-redlining-en-us",
   "productivity",
@@ -373,13 +398,15 @@ describe("recipe mode offers only the Recipe's skills", () => {
           const request = await requestFor(session);
 
           expect(offeredSkillNames(request)).toEqual([...OFFERED].sort());
-          for (const name of FOREIGN) expect(request).not.toContain(name);
+          for (const name of [...FOREIGN, ...UNSELECTED])
+            expect(request).not.toContain(name);
           expect(request).not.toContain("FOREIGN");
           expect(request).toContain("Recipe-owned guidance");
           for (const path of [
             fixture.ownSkill,
             fixture.depSkill,
             fixture.peerSkill,
+            CODE_REVIEW_SKILL,
             DOCUMENTS_SKILL,
             LEGAL_REDLINING_EN_US,
           ]) {
@@ -400,7 +427,12 @@ describe("recipe mode offers only the Recipe's skills", () => {
     );
     expect(own).toContain("now");
 
-    for (const name of ["build-draft", "global-user"]) {
+    const shipped = await requestFor(session, "/skill:code-review abc123");
+    expect(shipped).toContain(
+      `<skill name=\\"code-review\\" location=\\"${CODE_REVIEW_SKILL}\\">`,
+    );
+
+    for (const name of ["build-draft", "global-user", ...UNSELECTED]) {
       let built = false;
       session.agent.onPayload = async () => {
         built = true;
@@ -450,6 +482,7 @@ describe("the session API offers only the Recipe's skills", () => {
       const request = await requestFor(handle.session);
       expect(offeredSkillNames(request)).toEqual([...OFFERED].sort());
       expect(request).not.toContain("FOREIGN");
+      for (const name of UNSELECTED) expect(request).not.toContain(name);
     },
   );
 
