@@ -31,6 +31,7 @@ import {
   type AgentMeta,
   type InstrumentSessionOptions,
 } from "@introspection-sdk/introspection-pi";
+import { agentToolSkills } from "./agent-tool/reviewer.js";
 import {
   createAgentTool,
   MAX_AGENT_RUN_DEPTH,
@@ -1147,6 +1148,7 @@ async function createSessionForAgent(
     const offeredSkillPaths = [
       ...(opts.materializedSkillPaths ?? recipe.skillPaths),
       ...(opts.additionalSkillPaths ?? []),
+      ...agentToolSkills(wantsSubagents),
     ];
     const isOfferedSkill = recipeSkillMatcher(
       [...offeredSkillPaths, ...connectors.skillPaths],

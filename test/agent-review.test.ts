@@ -1,0 +1,272 @@
+/** The `agent` tool's `review` action: the built-in, read-only reviewer on a model the caller picks. */
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  createAgentTool,
+  type AgentRunEvent,
+  type AgentRunSummary,
+} from "../src/agents.js";
+import {
+  DEFAULT_REVIEW_MODEL,
+  REVIEWER_SKILL,
+} from "../src/agent-tool/reviewer.js";
+import { AgentMessageBus } from "../src/child/messages.js";
+import { resolveRecipe } from "../src/recipe/resolve.js";
+import { createInProcessRunController } from "../src/run-controller.js";
+import {
+  createAgentSessionInternal,
+  type CreateAgentSessionInternalOptions,
+  type RecipeSessionHandle,
+} from "../src/session.js";
+import { cleanEnv, writeFixtureRecipe } from "../src/test-utils.js";
+import { agentPiSession } from "./helpers/agent-session.js";
+
+const cleanups: Array<() => void> = [];
+afterEach(() => {
+  while (cleanups.length > 0) cleanups.pop()!();
+});
+
+const text = (result: any): string => result?.content?.[0]?.text ?? "";
+
+/** A session that answers `reply` to every prompt. */
+function answering(reply = '{"verdict":"pass"}'): RecipeSessionHandle {
+  return {
+    session: {
+      messages: [{ role: "assistant", content: reply }],
+      prompt: vi.fn(async () => {}),
+      steer: vi.fn(async () => {}),
+      followUp: vi.fn(async () => {}),
+      pendingMessageCount: 0,
+      clearQueue: () => ({ steering: [], followUp: [] }),
+      abort: vi.fn(async () => {}),
+    },
+    dispose: vi.fn(async () => {}),
+  } as unknown as RecipeSessionHandle;
+}
+
+async function credentials(): Promise<InMemoryCredentialStore> {
+  const store = new InMemoryCredentialStore();
+  for (const provider of ["openai", "anthropic"])
+    await store.modify(provider, async () => ({
+      type: "api_key",
+      key: "test-key",
+    }));
+  return store;
+}
+
+/**
+ * An `agent` tool over an in-process controller on a Recipe whose only
+ * subagent is `helper`: no agent file declares a reviewer. `factory` creates
+ * each child's session; by default it records the options and answers.
+ */
+function inProcess(
+  factory?: (
+    options: CreateAgentSessionInternalOptions,
+  ) => Promise<RecipeSessionHandle>,
+  extra: { credentials?: InMemoryCredentialStore } = {},
+) {
+  const { recipeDir, workspaceDir, cleanup } = writeFixtureRecipe({
+    subagents: ["helper"],
+  });
+  cleanups.push(cleanup);
+  const recipe = resolveRecipe({ recipeDir });
+  const sessions: CreateAgentSessionInternalOptions[] = [];
+  const events: AgentRunEvent[] = [];
+  const controller = createInProcessRunController({
+    recipe,
+    cwd: workspaceDir,
+    env: cleanEnv(),
+    messages: new AgentMessageBus(),
+    ...extra,
+    onAgentRunEvent: (event) => {
+      events.push(event);
+    },
+    sessionFactory: async (options) => {
+      sessions.push(options);
+      // A child session reports its events through `onEvent`.
+      options.onEvent?.({
+        type: "tool_execution_start",
+        toolCallId: "1",
+        toolName: "bash",
+        args: { command: "git diff" },
+      } as never);
+      return factory ? factory(options) : answering();
+    },
+  });
+  const tool = createAgentTool(
+    controller,
+    recipe.agents.get("agent")!.subagents,
+  );
+  const agent = (params: Record<string, unknown>) =>
+    tool.execute("call", params as never, undefined, undefined, {} as never);
+  return { recipe, controller, sessions, events, agent, workspaceDir };
+}
+
+/** The agent a child session was created for. */
+const selected = (options: CreateAgentSessionInternalOptions) =>
+  options.recipe!.selectAgent(options.agentName);
+
+describe("agent review", () => {
+  it("runs the reviewer on the default model at medium thinking, needing no agent file", async () => {
+    const { recipe, sessions, agent } = inProcess();
+    expect([...recipe.agents.keys()]).not.toContain("reviewer");
+    const result = await agent({
+      action: "review",
+      prompt: "review abc..def",
+      wait: true,
+    });
+    expect(result.isError).toBeFalsy();
+    expect(text(result)).toMatch(/^run agent-run-\w+ \(reviewer: /);
+    expect(text(result)).toContain('{"verdict":"pass"}');
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]!.agentName).toBe("reviewer");
+    const reviewer = selected(sessions[0]!);
+    expect(reviewer.modelSpec).toBe(DEFAULT_REVIEW_MODEL);
+    expect(reviewer.thinkingLevel).toBe("medium");
+    expect(reviewer.modelConfig).toBeUndefined();
+    // The Recipe's agents are unchanged, and the tool never lists the reviewer.
+    expect([...recipe.agents.keys()]).not.toContain("reviewer");
+    expect(
+      (await agent({ action: "start", name: "reviewer", prompt: "go" }))
+        .isError,
+    ).toBe(true);
+  });
+
+  it("runs the reviewer on the model and thinking level the call names", async () => {
+    const { sessions, agent } = inProcess();
+    await agent({
+      action: "review",
+      prompt: "review",
+      model: "anthropic/claude-sonnet-4-5",
+      thinking_level: "high",
+      wait: true,
+    });
+    const reviewer = selected(sessions[0]!);
+    expect(reviewer.modelSpec).toBe("anthropic/claude-sonnet-4-5");
+    expect(reviewer.thinkingLevel).toBe("high");
+  });
+
+  it("requires a prompt", async () => {
+    const { sessions, agent } = inProcess();
+    const result = await agent({ action: "review" });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toBe("A review requires prompt.");
+    expect(sessions).toEqual([]);
+  });
+
+  it("fails a run on a model the session can't serve, naming it, and starts no other", async () => {
+    const store = await credentials();
+    const { sessions, agent } = inProcess(
+      (options) => createAgentSessionInternal(options),
+      { credentials: store },
+    );
+    const result = await agent({
+      action: "review",
+      prompt: "review",
+      model: "openai/no-such-model",
+      wait: true,
+    });
+    const run = (result.details as { agent: AgentRunSummary }).agent;
+    expect(run.status).toBe("failed");
+    expect(run.error).toContain("openai/no-such-model");
+    expect(text(result)).toContain("openai/no-such-model");
+    expect(sessions.map((options) => selected(options).modelSpec)).toEqual([
+      "openai/no-such-model",
+    ]);
+  });
+
+  it("gives the reviewer only the read-only tools and send_message, its skill, and its own prompt", async () => {
+    const store = await credentials();
+    const seen: {
+      tools?: string[];
+      skills?: string[];
+      prompt?: string;
+      model?: string;
+      thinking?: string;
+    } = {};
+    const { agent } = inProcess(
+      async (options) => {
+        const real = await createAgentSessionInternal(options);
+        seen.tools = real.session.getActiveToolNames().sort();
+        seen.skills = real.session.resourceLoader
+          .getSkills()
+          .skills.map((skill) => skill.filePath);
+        seen.prompt = real.session.systemPrompt;
+        seen.model = `${real.session.model?.provider}/${real.session.model?.id}`;
+        seen.thinking = real.session.thinkingLevel;
+        await real.dispose();
+        return answering();
+      },
+      { credentials: store },
+    );
+    const result = await agent({
+      action: "review",
+      prompt: "review",
+      wait: true,
+    });
+    expect(result.isError).toBeFalsy();
+    expect(seen.tools).toEqual([
+      "bash",
+      "find",
+      "grep",
+      "ls",
+      "read",
+      "send_message",
+    ]);
+    expect(seen.tools).not.toContain("agent");
+    expect(seen.skills).toEqual([REVIEWER_SKILL]);
+    expect(seen.prompt).toContain("You are a reviewer.");
+    // Nothing of the Recipe's own prompt reaches it.
+    expect(seen.prompt).not.toContain("conformance fixture");
+    expect(seen.model).toBe(DEFAULT_REVIEW_MODEL);
+    expect(seen.thinking).toBe("medium");
+  });
+
+  it("shows the run in run lines and events as the reviewer, and closes like any run", async () => {
+    const { agent, events } = inProcess();
+    const started = await agent({
+      action: "review",
+      prompt: "review",
+      label: "second look",
+    });
+    const id = (started.details as { agent: AgentRunSummary }).agent
+      .agent_run_id;
+    expect(text(started)).toBe(
+      `Started run ${id} (reviewer: second look) [running]`,
+    );
+    const waited = await agent({ action: "wait", id });
+    expect(text(waited)).toContain(`run ${id} (reviewer: second look)`);
+    expect(events.map((event) => event.agent_name)).toContain("reviewer");
+    expect(events[0]).toMatchObject({ agent_run_id: id, depth: 1 });
+    const status = await agent({ action: "status" });
+    expect(text(status)).toContain(`run ${id} (reviewer: second look)`);
+    const closed = await agent({ action: "close", id });
+    expect(text(closed)).toContain(`Closed run ${id} (reviewer: second look)`);
+  });
+
+  it("works in a Pi session, where the child runner gets the reviewer on its model", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pi-recipe-review-"));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+    const session = await agentPiSession(root, root);
+    const result = await session.agent({
+      action: "review",
+      prompt: "review",
+      model: "anthropic/claude-sonnet-4-5",
+      wait: true,
+    });
+    expect(text(result)).toMatch(/^run \S+ \(reviewer: /);
+    const opts = session.createChildAgentRunner.mock.calls[0]![0] as any;
+    expect(opts.agentName).toBe("reviewer");
+    const reviewer = opts.recipe.selectAgent(opts.agentName);
+    expect(reviewer.modelSpec).toBe("anthropic/claude-sonnet-4-5");
+    expect(reviewer.thinkingLevel).toBe("medium");
+    expect(reviewer.tools).toEqual(["read", "bash", "grep", "find", "ls"]);
+    expect(reviewer.subagents.size).toBe(0);
+    // The Recipe's own agents still select as before.
+    expect(opts.recipe.selectAgent("explorer").name).toBe("explorer");
+  });
+});

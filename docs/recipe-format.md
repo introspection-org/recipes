@@ -410,7 +410,8 @@ directory; a root-level unnamed `SKILL.md` uses the portable fallback name
 In recipe mode the agent sees only the Recipe's skills: the ones its agent
 selects from the Recipe and its dependency and peer packages, plus the
 `documents` tool's core skill and profile, wherever the format package comes
-from (a dependency, a peer, or the copy beside Recipes). These arrive through
+from (a dependency, a peer, or the copy beside Recipes), and, with the `agent`
+tool, its `review` skill. These arrive through
 Recipes' own resolution, so Pi's `--no-skills` does not remove them. Skills
 Pi discovers anywhere else (an installed Pi package, the user or project
 skills folder, `--skill <path>`) never reach the prompt or a `/skill:`

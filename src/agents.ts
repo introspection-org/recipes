@@ -21,6 +21,12 @@ import {
 import type { AgentBatchSummary, AgentBatches } from "./batch/agent-batches.js";
 import type { AgentArguments } from "./agent-tool/arguments.js";
 import { AGENT_ARGUMENTS } from "./agent-tool/arguments.generated.js";
+import {
+  DEFAULT_REVIEW_MODEL,
+  DEFAULT_REVIEW_THINKING_LEVEL,
+  REVIEWER_AGENT,
+  type ReviewOptions,
+} from "./agent-tool/reviewer.js";
 import { elapsed } from "./skill-progress.js";
 
 /** Portable lifecycle contract for Recipe agent runs. */
@@ -238,6 +244,8 @@ export interface AgentRunController {
     label?: string;
     /** The folder the run works in, relative to the parent's working directory; checked before the run starts. */
     cwd?: string;
+    /** Run the built-in reviewer (`name` is `REVIEWER_AGENT`) on this model, not a Recipe agent. */
+    review?: ReviewOptions;
     onUpdate?: (summary: AgentRunSummary) => void | Promise<void>;
     /**
      * Asked when the run gets its session slot: true starts it. Otherwise it gives the
@@ -463,6 +471,7 @@ export function createAgentTool(
       "Omit action to start one child with name and prompt; it returns a run id at once. Its result reaches you when it finishes: carry on or end your turn.",
       "For a short check whose answer you need now, pass wait: true to get the result in the same call, or use wait with the run id.",
       `Available agent roles: ${[...agents.keys()].join(", ")}. Pass a role as name; use label to distinguish concurrent runs.`,
+      `Review starts a read-only reviewer on prompt, your brief, and returns a run id like start; it replies with JSON. Pass model (\`<provider>/<model_id>\`, default ${DEFAULT_REVIEW_MODEL}) from a model family other than yours, and thinking_level (default ${DEFAULT_REVIEW_THINKING_LEVEL}). Read the review skill before you brief one.`,
       "Use status, message, interrupt, or close with the run id `start` returned.",
       "Message steers a running child at the next message boundary; on a settled child it resumes the same session.",
       ...(opts.batches
@@ -475,6 +484,25 @@ export function createAgentTool(
     async execute(_callId, rawParams, signal, onUpdate) {
       const params = rawParams as AgentToolInput;
       try {
+        if (params.action === "review") {
+          if (!params.prompt) {
+            return errorResult("A review requires prompt.", controller);
+          }
+          return await startRun(
+            {
+              name: REVIEWER_AGENT,
+              prompt: params.prompt,
+              review: {
+                model: params.model?.trim() || DEFAULT_REVIEW_MODEL,
+                thinkingLevel:
+                  params.thinking_level ?? DEFAULT_REVIEW_THINKING_LEVEL,
+              },
+            },
+            params,
+            signal,
+            onUpdate,
+          );
+        }
         if (!params.action || params.action === "start") {
           if (!params.name || !params.prompt) {
             return errorResult(
@@ -488,25 +516,12 @@ export function createAgentTool(
               controller,
             );
           }
-          const run = await controller.start({
-            name: params.name,
-            prompt: params.prompt,
-            label: params.label,
-            ...(params.cwd ? { cwd: params.cwd } : {}),
-            // A waiting call shows only its header; the agents widget shows the run's progress.
-            ...(params.wait
-              ? {}
-              : {
-                  onUpdate(update: AgentRunSummary) {
-                    return onUpdate?.({
-                      content: [{ type: "text" as const, text: "" }],
-                      details: { subtasks: [subtask(update)] },
-                    });
-                  },
-                }),
-          });
-          if (params.wait) return await waitFor(run, signal);
-          return result(run, `Started ${runLine(run)}`);
+          return await startRun(
+            { name: params.name, prompt: params.prompt },
+            params,
+            signal,
+            onUpdate,
+          );
         }
 
         if (params.action === "batch") {
@@ -649,6 +664,38 @@ export function createAgentTool(
       }
     },
   });
+
+  /** Start one run, a Recipe agent's or the reviewer's, with the call's label, cwd and wait. */
+  async function startRun(
+    what: { name: string; prompt: string; review?: ReviewOptions },
+    params: AgentToolInput,
+    signal: AbortSignal | undefined,
+    onUpdate:
+      | ((update: {
+          content: { type: "text"; text: string }[];
+          details: unknown;
+        }) => void)
+      | undefined,
+  ) {
+    const run = await controller.start({
+      ...what,
+      label: params.label,
+      ...(params.cwd ? { cwd: params.cwd } : {}),
+      // A waiting call shows only its header; the agents widget shows the run's progress.
+      ...(params.wait
+        ? {}
+        : {
+            onUpdate(update: AgentRunSummary) {
+              return onUpdate?.({
+                content: [{ type: "text" as const, text: "" }],
+                details: { subtasks: [subtask(update)] },
+              });
+            },
+          }),
+    });
+    if (params.wait) return await waitFor(run, signal);
+    return result(run, `Started ${runLine(run)}`);
+  }
 
   /**
    * Wait for `settle`, which ends when its signal aborts, unless a message

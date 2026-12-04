@@ -9,6 +9,7 @@ import type {
 } from "./agents.js";
 import { notifyAgentRunEvent } from "./agents.js";
 import { runCwd } from "./agent-tool/run-cwd.js";
+import { reviewerRecipe } from "./agent-tool/reviewer.js";
 import { promptResultError, promptResultText } from "./child/agent.js";
 import {
   AgentInbox,
@@ -93,6 +94,8 @@ export interface InProcessRunControllerOptions {
 interface ChildRun {
   summary: AgentRunSummary;
   cwd: string;
+  /** The Recipe its session selects its agent from: with the reviewer added, for a review. */
+  recipe: ResolvedRecipe;
   handle: IsolatedChildSessionHandle | null;
   settled: Promise<void>;
   onUpdate?: ((summary: AgentRunSummary) => void | Promise<void>) | undefined;
@@ -203,7 +206,7 @@ export function createInProcessRunController(
       if (run.summary.status !== "running") return;
       if (!run.handle) {
         run.handle = await createIsolatedChildSession({
-          recipe: opts.recipe,
+          recipe: run.recipe,
           agentName: run.summary.agent_name,
           cwd: run.cwd,
           // Every in-process child owns a private MCP environment. Sharing the
@@ -354,6 +357,7 @@ export function createInProcessRunController(
       const id = `agent-run-${randomUUID().slice(0, 8)}`;
       const run: ChildRun = {
         cwd: where.cwd,
+        recipe: reviewerRecipe(opts.recipe, input.review),
         summary: {
           agent_run_id: id,
           invocation_name: input.name,

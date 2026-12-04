@@ -1,7 +1,8 @@
 /**
  * In recipe mode the agent is offered exactly the Recipe's skills: its own,
  * its dependency and peer packages' `pi.skills`, the `documents` tool's
- * core skill and profile, and the productivity tools' core skill. Skills Pi discovers anywhere else (an installed Pi
+ * core skill and profile, the productivity tools' core skill, and with the
+ * `agent` tool its `review` skill. Skills Pi discovers anywhere else (an installed Pi
  * package, the user or project skills folder, `--skill`) never reach the
  * prompt or a `/skill:` command, under `pi --recipe` and the session API alike.
  */
@@ -27,6 +28,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LEGAL_REDLINING_EN_US } from "../packages/documents/docx/src/index.js";
+import { REVIEW_SKILL } from "../src/agent-tool/reviewer.js";
 import { DOCUMENTS_SKILL } from "../src/documents/index.js";
 import { createRecipesExtension } from "../src/pi-extension.js";
 import { resolveRecipe } from "../src/recipe/resolve.js";
@@ -132,7 +134,7 @@ type DocxSource = "dependency" | "peer" | "omitted";
  * user skill that shares a name with the Recipe's own, a project skill and a
  * `--skill` path.
  */
-function world(docx: DocxSource) {
+function world(docx: DocxSource, options: { subagent?: boolean } = {}) {
   const root = realpathSync(
     mkdtempSync(join(tmpdir(), "recipe-skill-isolation-")),
   );
@@ -174,9 +176,21 @@ function world(docx: DocxSource) {
       "  name: anthropic/claude-sonnet-4-5",
       "tools: [read, documents, mail]",
       "skills: [recipe-own, dep-skill, peer-skill]",
+      ...(options.subagent ? ["subagents: [helper]"] : []),
       "",
     ].join("\n"),
   );
+  if (options.subagent)
+    write(
+      join(recipeDir, "agents", "helper.yaml"),
+      [
+        "name: helper",
+        "model:",
+        "  name: anthropic/claude-sonnet-4-5",
+        "tools: [read]",
+        "",
+      ].join("\n"),
+    );
   write(
     join(recipeDir, "skills", "recipe-own", "SKILL.md"),
     skill("recipe-own", "Recipe-owned guidance"),
@@ -390,6 +404,15 @@ describe("recipe mode offers only the Recipe's skills", () => {
     },
   );
 
+  it("adds the agent tool's review skill when the agent has the tool", async () => {
+    const fixture = world("dependency", { subagent: true });
+    const session = await launchPi(fixture);
+    const request = await requestFor(session);
+    expect(offeredSkillNames(request)).toEqual([...OFFERED, "review"].sort());
+    expect(request).toContain(JSON.stringify(REVIEW_SKILL).slice(1, -1));
+    expect(request).not.toContain("FOREIGN");
+  });
+
   it("expands /skill: only for the Recipe's skills, and from the Recipe's file", async () => {
     const fixture = world("dependency");
     const session = await launchPi(fixture);
@@ -452,6 +475,14 @@ describe("the session API offers only the Recipe's skills", () => {
       expect(request).not.toContain("FOREIGN");
     },
   );
+
+  it("adds the agent tool's review skill when the agent has the tool", async () => {
+    const fixture = world("dependency", { subagent: true });
+    const handle = await open(fixture);
+    const request = await requestFor(handle.session);
+    expect(offeredSkillNames(request)).toEqual([...OFFERED, "review"].sort());
+    expect(request).not.toContain("FOREIGN");
+  });
 
   it("keeps a host's explicit additionalSkillPaths", async () => {
     const fixture = world("dependency");

@@ -8,20 +8,32 @@
 export interface AgentArguments {
   /** What to do; omit it to start one child with name and prompt. */
   action?:
-    "start" | "status" | "wait" | "message" | "interrupt" | "close" | "batch";
+    | "start"
+    | "status"
+    | "wait"
+    | "message"
+    | "interrupt"
+    | "close"
+    | "batch"
+    | "review";
   /** The agent role to start, or to run a batch with. */
   name?: string;
-  /** What a started child is asked. */
+  /** What a started child is asked; with review, the reviewer's brief: the intent, base and head commits, the worktree path to use, the checks for the changed paths, and earlier results. */
   prompt?: string;
+  /** With review: the reviewer's model, `<provider>/<model_id>`. Omit it for the default review model. */
+  model?: string;
+  /** With review: how hard the reviewer thinks. Default medium. */
+  thinking_level?:
+    "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
   /** Tells concurrent runs apart. */
   label?: string;
   /** The run id `start` returned, or the batch id `batch` returned. */
   id?: string;
   /** With message: what to tell the child; with a batch id, every row of it that is blocked. */
   message?: string;
-  /** With start or batch: the folder the run works in, absolute or relative to your working directory. Default: your working directory. */
+  /** With start, review or batch: the folder the run works in, absolute or relative to your working directory. Default: your working directory. */
   cwd?: string;
-  /** With start or batch: return the child's result, or the batch's outcome, in this call. */
+  /** With start, review or batch: return the child's result, or the batch's outcome, in this call. */
   wait?: boolean;
   /** With batch: the rows ({ custom_id, prompt, metadata?, cwd? }), or a .jsonl file of them; a row's cwd overrides the call's. */
   input?: string | unknown[];

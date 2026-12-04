@@ -305,6 +305,47 @@ running. Its output is the final assistant message after that. Interrupting
 or closing a child interrupts or closes every run it started, and children at
 every depth auto-resolve interactions rather than asking the user.
 
+## Reviewing a Change
+
+An agent with the `agent` tool can have a change it made reviewed by the
+built-in reviewer, with the `review` action. The reviewer is not one of the
+Recipe's agents: no agent file declares it, `subagents` doesn't list it, and
+`introspection check` doesn't see it.
+
+```json
+{ "action": "review", "prompt": "<the brief>" }
+```
+
+```json
+{
+  "action": "review",
+  "prompt": "<the brief>",
+  "model": "anthropic/claude-sonnet-4-5",
+  "thinking_level": "high"
+}
+```
+
+`model` is `<provider>/<model_id>`, resolved and credentialed as a
+subagent's `ai.model` is. Without it the reviewer runs on
+`DEFAULT_REVIEW_MODEL` (`openai/gpt-6.2-astra`); `thinking_level` defaults to
+`medium`. A model the session can't serve fails the run with an error naming
+it; the reviewer never falls back to another model. `label`, `cwd` and `wait`
+work as they do with `start`, and the run is a subagent run like any other:
+it counts toward the session's limit, shows in run lines and events as
+`reviewer`, and takes `wait`, `message` and `close`.
+
+The reviewer is read-only. Its tools are `read`, `bash`, `grep`, `find` and
+`ls`, plus `send_message`; it has no `write`, `edit` or `agent` tool, and none
+of the Recipe's skills, extensions or MCP servers. It follows its own
+`reviewer` skill, which has it work in its own worktree and reply with JSON: a
+`verdict` of `pass` or `fail`, the `checks` it ran, the `problems` it found and
+what it could not verify. The agent that starts it is offered the `review`
+skill with the `agent` tool, which says what a brief holds and what to do with
+the reply.
+
+Run the reviewer on a model from a different family than the lead's, so the
+review doesn't share its blind spots.
+
 ## Recommended Structure
 
 - Put shared identity, policies, terminology, and workflow invariants in
