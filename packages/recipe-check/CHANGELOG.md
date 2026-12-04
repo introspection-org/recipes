@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.35.0](https://github.com/introspection-org/recipes/compare/introspection-recipe-check-v0.34.0...introspection-recipe-check-v0.35.0) (2026-12-04)
+
+
+### Features
+
+* let a phase name its step skills ([#648](https://github.com/introspection-org/recipes/issues/648)) ([1fe2f7b](https://github.com/introspection-org/recipes/commit/1fe2f7be0e48164bbcd13e88fb22ac1671e71874))
+
 ## [0.34.0](https://github.com/introspection-org/recipes/compare/introspection-recipe-check-v0.33.0...introspection-recipe-check-v0.34.0) (2026-12-03)
 
 
