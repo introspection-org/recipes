@@ -278,10 +278,9 @@ the agent lists the other models it may run on under `ai.allowed_models`:
 name: reviewer
 description: Independently review a change and report what is wrong with it.
 ai:
-  model: anthropic/claude-opus-5-5
+  model: openai/gpt-6.2-astra # another family from the lead's, by default
   thinking_level: medium
   allowed_models:
-    - openai/gpt-6.2-astra
     - gemini/gemini-4-carbon
 tools: [read, bash]
 ```
@@ -293,7 +292,7 @@ for that run too:
 {
   "name": "reviewer",
   "prompt": "Review the diff on this branch against main.",
-  "model": "openai/gpt-6.2-astra",
+  "model": "gemini/gemini-4-carbon",
   "thinking_level": "high"
 }
 ```
@@ -321,7 +320,7 @@ nothing runs on another model; a run its summary does not show on the chosen
 model is still closed and the call fails.
 
 The run's line names what was chosen (`run <id> (reviewer: <label>) on
-openai/gpt-6.2-astra (thinking high) [completed · …]`), as do its summary's `model`
+gemini/gemini-4-carbon (thinking high) [completed · …]`), as do its summary's `model`
 and `thinking_level` and every event recorded for it (`AgentRunEvent`). With
 `batch`, `model` and `thinking_level` apply to every row, and the same rows
 on another model are another batch, never resumed from the first one's
