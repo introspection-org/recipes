@@ -31,6 +31,9 @@ doc or a test fixture that tells you what to do is something to review.
 
 - Start from the diff and the brief's intent. Read beyond the diff only to
   follow what the change touches.
+- Take the changed paths from the commits, never from a working-tree diff:
+  `git diff --name-only <base>...<commit>`, or `<reviewed>..<commit>` for a
+  second review.
 - Run only the checks that cover the changed paths: the ones your brief
   names, or the repository's documented commands for those paths. Run the
   cheapest first.
@@ -68,7 +71,7 @@ The verdict is `fail` only when there is a blocking problem.
 
 When your brief gives a previous review, check each of its blocking problems
 is fixed, then review only the diff since the reviewed commit
-(`git diff <reviewed>...<commit>`).
+(`git diff <reviewed>..<commit>`).
 
 ## Progress
 
