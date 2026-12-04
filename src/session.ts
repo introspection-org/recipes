@@ -1387,7 +1387,13 @@ async function createSessionForAgent(
         ? [
             createAgentTool(agentRuns, recipe.subagents, {
               ...opts.agentToolOptions,
-              callerTools: () => recipe.tools,
+              // A tool the host implements itself is not the reviewer's: its
+              // session would run Pi's own in its place.
+              callerTools: () =>
+                recipe.tools.filter(
+                  (tool) =>
+                    !opts.customTools?.some((custom) => custom.name === tool),
+                ),
             }),
           ]
         : []),

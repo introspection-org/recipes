@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
+import { defineTool } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createAgentTool,
@@ -243,9 +244,11 @@ describe("agent review", () => {
     { caller: ["read", "bash", "grep"], tools: ["read", "bash", "grep"] },
     { caller: ["read"], tools: ["read"] },
     { caller: [], tools: [] },
+    // The host implements read itself, so the reviewer gets none.
+    { caller: ["read", "grep"], custom: ["read"], tools: ["grep"] },
   ])(
-    "gives the reviewer the calling agent's read tools through the session API ($caller)",
-    async ({ caller, tools }) => {
+    "gives the reviewer the calling agent's read tools through the session API ($caller, host's own: $custom)",
+    async ({ caller, custom = [], tools }) => {
       const { recipeDir, workspaceDir, cleanup } = writeFixtureRecipe({
         subagents: ["helper"],
         tools: caller,
@@ -258,6 +261,15 @@ describe("agent review", () => {
         env: cleanEnv(),
         cwd: workspaceDir,
         sessionRole: "root",
+        customTools: custom.map((name) =>
+          defineTool({
+            name,
+            label: name,
+            description: `The host's own ${name}`,
+            parameters: { type: "object", properties: {} } as never,
+            execute: async () => ({ content: [], details: undefined }),
+          }),
+        ),
         sessionFactory: async (options) => {
           children.push(options);
           return answering();

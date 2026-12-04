@@ -340,7 +340,8 @@ starting it has, plus `send_message`. It has no `write`, `edit` or `agent`
 tool, and none of the Recipe's skills, extensions or MCP servers. Without
 `bash` it runs no commands and reviews the files the brief names; with none
 of the read tools it reviews the brief alone. A host that creates the `agent`
-tool without `callerTools` gives it only `send_message`. It follows its own
+tool without `callerTools` gives it only `send_message`, and a tool the host
+implements itself (through `customTools`) isn't given to the reviewer. It follows its own
 `reviewer` skill, which has it work in its own worktree when it can run git
 and reply with JSON: a `verdict` of `pass` or `fail`, the `checks` it ran, the
 `problems` it found and, under `not_verified`, what it could not check. The
