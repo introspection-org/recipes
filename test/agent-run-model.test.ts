@@ -10,7 +10,14 @@ import {
 } from "@earendil-works/pi-ai";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createAgentTool, type AgentRunEvent } from "../src/agents.js";
+import {
+  createAgentTool,
+  type AgentRunController,
+  type AgentRunEvent,
+  type AgentRunSummary,
+} from "../src/agents.js";
+import { createAgentBatches } from "../src/batch/agent-batches.js";
+import type { BatchOutcome } from "../src/batch/index.js";
 import { createRecipesExtension } from "../src/pi-extension.js";
 import { resolveRecipe } from "../src/recipe/resolve.js";
 import {
@@ -196,6 +203,56 @@ function inProcess() {
   return { runs, tool, agent, constructed, events };
 }
 
+/**
+ * The `agent` tool on a host's own controller. `supportsRunModel` declares the
+ * capability; `records` makes `start` record the model it was given, as a
+ * controller that honours it does.
+ */
+function hostTool(opts: { supportsRunModel?: boolean; records?: boolean }) {
+  const { recipeDir } = writeRecipe();
+  const recipe = resolveRecipe({ recipeDir });
+  const closed: string[] = [];
+  const summary = {
+    agent_run_id: "host-run-1",
+    invocation_name: "reviewer",
+    agent_name: "reviewer",
+    label: "review",
+    prompt: "review",
+    status: "running" as const,
+    started_at: 0,
+    last_activity_at: 0,
+  };
+  const controller = {
+    ...(opts.supportsRunModel ? { supportsRunModel: true } : {}),
+    list: () => [],
+    get: () => summary,
+    start: vi.fn(async (input: { model?: string; thinkingLevel?: string }) =>
+      opts.records
+        ? {
+            ...summary,
+            ...(input.model ? { model: input.model } : {}),
+            ...(input.thinkingLevel
+              ? { thinking_level: input.thinkingLevel }
+              : {}),
+          }
+        : summary,
+    ),
+    wait: async () => summary,
+    message: async () => summary,
+    interrupt: async () => summary,
+    close: async (id: string) => {
+      closed.push(id);
+      return { ...summary, status: "closed" as const };
+    },
+    shutdown: async () => {},
+  };
+  const tool = createAgentTool(
+    controller as unknown as AgentRunController,
+    recipe.selectAgent("lead").subagents,
+  );
+  return { tool, controller, closed };
+}
+
 describe("the agent tool's model, in process", () => {
   it("starts a run on a model its agent allows, and records it", async () => {
     const { agent, constructed, events } = inProcess();
@@ -278,38 +335,63 @@ describe("the agent tool's model, in process", () => {
     expect(runs.list()).toEqual([]);
   });
 
-  it("closes a run a host's controller started on the agent's own model, and fails the call", async () => {
-    const { recipeDir } = writeRecipe();
-    const recipe = resolveRecipe({ recipeDir });
-    const closed: string[] = [];
-    const summary = {
-      agent_run_id: "host-run-1",
-      invocation_name: "reviewer",
-      agent_name: "reviewer",
-      label: "review",
-      prompt: "review",
-      status: "running" as const,
-      started_at: 0,
-      last_activity_at: 0,
-    };
-    // A controller that knows nothing of model or thinkingLevel.
-    const controller = {
-      list: () => [],
-      get: () => summary,
-      start: vi.fn(async () => summary),
-      wait: async () => summary,
-      message: async () => summary,
-      interrupt: async () => summary,
-      close: async (id: string) => {
-        closed.push(id);
-        return { ...summary, status: "closed" as const };
-      },
-      shutdown: async () => {},
-    };
-    const tool = createAgentTool(
-      controller,
-      recipe.selectAgent("lead").subagents,
+  it("refuses a model or thinking_level on a host's controller that does not declare supportsRunModel, before start", async () => {
+    const { tool, controller } = hostTool({});
+    for (const asked of [
+      { model: "openai/gpt-6-luna" },
+      { thinking_level: "high" },
+    ]) {
+      const refused = await tool.execute(
+        "call",
+        { name: "reviewer", prompt: "review", ...asked } as never,
+        undefined,
+        undefined,
+        {} as never,
+      );
+      expect(refused.isError).toBe(true);
+      expect(text(refused)).toContain(
+        "This host's run controller cannot choose a run's model or thinking_level, so nothing was started",
+      );
+    }
+    expect(controller.start).not.toHaveBeenCalled();
+  });
+
+  it("starts a run without a model on a host's controller that does not declare supportsRunModel, as before", async () => {
+    const { tool, controller } = hostTool({});
+    const started = await tool.execute(
+      "call",
+      // The agent's own model is no override.
+      { name: "reviewer", prompt: "review", model: DEFAULT },
+      undefined,
+      undefined,
+      {} as never,
     );
+    expect(started.isError).toBeUndefined();
+    expect(controller.start).toHaveBeenCalledTimes(1);
+    expect(controller.start.mock.calls[0]![0]).not.toHaveProperty("model");
+  });
+
+  it("starts a run on a host's controller that declares supportsRunModel", async () => {
+    const { tool, controller } = hostTool({
+      supportsRunModel: true,
+      records: true,
+    });
+    const started = await tool.execute(
+      "call",
+      { name: "reviewer", prompt: "review", model: "openai/gpt-6-luna" },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(started.isError).toBeUndefined();
+    expect(controller.start).toHaveBeenCalledWith(
+      expect.objectContaining({ model: "openai/gpt-6-luna" }),
+    );
+    expect(text(started)).toContain(" on openai/gpt-6-luna ");
+  });
+
+  it("closes a run a controller declaring supportsRunModel started on the agent's own model, and fails the call", async () => {
+    const { tool, controller, closed } = hostTool({ supportsRunModel: true });
     const refused = await tool.execute(
       "call",
       { name: "reviewer", prompt: "review", model: "openai/gpt-6-luna" },
@@ -542,5 +624,139 @@ describe("a run's model on a host that passes its own credentials", () => {
     expect(done.status).toBe("failed");
     expect(done.error).toMatch(/No credential for model provider "faux-b"/);
     expect(thinking).toEqual([]);
+  });
+});
+
+describe("a batch's model on a host's own controller", () => {
+  /** Batches over a host's controller; its runner starts each row through the batch's controller. */
+  function hostBatches(supportsRunModel: boolean) {
+    const root = mkdtempSync(join(tmpdir(), "agent-run-model-batch-"));
+    roots.push(root);
+    const runs = new Map<string, AgentRunSummary>();
+    const start = vi.fn(
+      async (input: {
+        label?: string;
+        model?: string;
+        thinkingLevel?: string;
+      }) => {
+        const run = {
+          agent_run_id: `run-${input.label}`,
+          invocation_name: "reviewer",
+          agent_name: "reviewer",
+          label: input.label ?? "a",
+          prompt: "go",
+          status: "completed",
+          started_at: 0,
+          completed_at: 1,
+          last_activity_at: 1,
+          ...(input.model ? { model: input.model } : {}),
+          ...(input.thinkingLevel
+            ? { thinking_level: input.thinkingLevel }
+            : {}),
+        } as AgentRunSummary;
+        runs.set(run.agent_run_id, run);
+        return run;
+      },
+    );
+    const controller = {
+      ...(supportsRunModel ? { supportsRunModel: true } : {}),
+      list: () => [...runs.values()],
+      get: (id: string) => runs.get(id) ?? null,
+      start,
+      close: async (id: string) => runs.get(id)!,
+    } as unknown as AgentRunController;
+    const runBatch = vi.fn(async (options: any) => {
+      await options.controller.start({
+        name: "reviewer",
+        prompt: "go",
+        label: "a",
+      });
+      return {
+        completed: 1,
+        failed: 0,
+        already_completed: 0,
+        not_started: 0,
+        stopped: false,
+        results: [],
+      } as unknown as BatchOutcome;
+    });
+    const batches = createAgentBatches({
+      controller,
+      cwd: () => root,
+      runBatch,
+    });
+    const request = {
+      name: "reviewer",
+      input: [{ custom_id: "a", prompt: "go" }],
+      directory: join(root, "batch"),
+    };
+    return { batches, request, start, runBatch };
+  }
+
+  it("refuses a batch with a model or thinking_level before any row starts, without supportsRunModel", () => {
+    const { batches, request, start, runBatch } = hostBatches(false);
+    expect(() =>
+      batches.start({ ...request, model: "openai/gpt-6-luna" }),
+    ).toThrow(/cannot choose a run's model or thinking_level/);
+    expect(() => batches.start({ ...request, thinkingLevel: "high" })).toThrow(
+      /cannot choose a run's model or thinking_level/,
+    );
+    expect(runBatch).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("runs a batch without a model on a controller without supportsRunModel, as before", async () => {
+    const { batches, request, start } = hostBatches(false);
+    const started = batches.start(request);
+    const done = await batches.settled(started.batch_id);
+    expect(done.error).toBeUndefined();
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(start.mock.calls[0]![0]).not.toHaveProperty("model");
+  });
+
+  it("starts every row on the batch's model on a controller declaring supportsRunModel", async () => {
+    const { batches, request, start } = hostBatches(true);
+    const started = batches.start({
+      ...request,
+      model: "openai/gpt-6-luna",
+      thinkingLevel: "high",
+    });
+    const done = await batches.settled(started.batch_id);
+    expect(done.error).toBeUndefined();
+    expect(start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: "openai/gpt-6-luna",
+        thinkingLevel: "high",
+      }),
+    );
+  });
+
+  it("refuses the agent tool's batch call on a controller without supportsRunModel", async () => {
+    const { batches, start, runBatch } = hostBatches(false);
+    const { recipeDir } = writeRecipe();
+    const recipe = resolveRecipe({ recipeDir });
+    const tool = createAgentTool(
+      { list: () => [], get: () => null } as unknown as AgentRunController,
+      recipe.selectAgent("lead").subagents,
+      { batches },
+    );
+    const refused = await tool.execute(
+      "call",
+      {
+        action: "batch",
+        name: "reviewer",
+        input: [{ custom_id: "a", prompt: "go" }],
+        model: "openai/gpt-6-luna",
+      } as never,
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(refused.isError).toBe(true);
+    expect(text(refused)).toContain(
+      "cannot choose a run's model or thinking_level",
+    );
+    expect(runBatch).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
   });
 });

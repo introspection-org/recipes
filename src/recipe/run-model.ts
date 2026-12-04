@@ -83,6 +83,16 @@ export function startedOnRunModel(
   );
 }
 
+/** Whether a checked request asks for anything other than the agent's own model and thinking level. */
+export function asksForRunModel(run: RecipeRunModel): boolean {
+  return run.model !== undefined || run.thinkingLevel !== undefined;
+}
+
+/** Why a call asking for a model or thinking level was refused before a controller without `supportsRunModel` started anything. */
+export function runModelUnsupported(): string {
+  return "This host's run controller cannot choose a run's model or thinking_level, so nothing was started; start it without them.";
+}
+
 /** Why a run that a controller started on its agent's own model, not the one asked, was closed. */
 export function notStartedOnRunModel(runId: string): string {
   return `This host started run ${runId} on its agent's own model, not the model or thinking_level asked for, so it was closed; start it without them.`;

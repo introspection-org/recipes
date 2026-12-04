@@ -27,7 +27,9 @@ import type { RecipeAgentModelConfig } from "./recipe/model.js";
 import {
   allowedRunModels,
   checkRunModel,
+  asksForRunModel,
   notStartedOnRunModel,
+  runModelUnsupported,
   startedOnRunModel,
   type RecipeRunModel,
 } from "./recipe/run-model.js";
@@ -247,6 +249,14 @@ export function notifyAgentRunEvent(
 }
 
 export interface AgentRunController {
+  /**
+   * True when `start` runs a child on the `model` and `thinkingLevel` it is
+   * given and records them in the run's summary. The `agent` tool refuses a
+   * `start` or `batch` call that asks for either without it, before `start`
+   * is called, so no run begins on the agent's own model. The default
+   * in-process controller and the Pi extension's declare it.
+   */
+  readonly supportsRunModel?: boolean;
   list(): AgentRunSummary[];
   get(id: string): AgentRunSummary | null;
   start(input: {
@@ -565,6 +575,10 @@ export function createAgentTool(
             );
           }
           const runModel = requestedRunModel(agents, params.name, params);
+          // Refused before `start`: a controller that cannot choose the model would already be running on another.
+          if (asksForRunModel(runModel) && !controller.supportsRunModel) {
+            return errorResult(runModelUnsupported(), controller);
+          }
           const run = await controller.start({
             name: params.name,
             prompt: params.prompt,
@@ -583,7 +597,7 @@ export function createAgentTool(
                   },
                 }),
           });
-          // A host's controller that cannot choose the model never runs on another silently.
+          // Defence in depth: a controller that declares the capability but started the run on another model.
           if (!startedOnRunModel(run, runModel)) {
             await controller.close(run.agent_run_id).catch(() => {});
             return errorResult(

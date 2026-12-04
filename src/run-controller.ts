@@ -348,6 +348,7 @@ export function createInProcessRunController(
   }
 
   return {
+    supportsRunModel: true,
     list(): AgentRunSummary[] {
       return [...runs.values()].map((run) => run.summary);
     },

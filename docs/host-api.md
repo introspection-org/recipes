@@ -192,14 +192,30 @@ disposing the child shuts its controller down.
 
 A run the `agent` tool starts with `model` or `thinking_level` reaches the
 controller's `start` as `model` and `thinkingLevel`, already checked against
-the agent's `ai.model` and `ai.allowed_models`. A host's own controller passes
-them on as `runModel: { model, thinkingLevel }`, which runs the child on that
-model and thinking level, with its credential from `credentials`, and throws
+the agent's `ai.model` and `ai.allowed_models`, but only on a controller that
+declares `supportsRunModel: true`. Without it, a `start` or `batch` call that
+asks for either is refused with an error before `start` is called, since a
+controller that ignored them would already be running the prompt, and its
+tools, on the agent's own model. Calls without them work on any controller.
+
+```ts
+const runController: AgentRunController = {
+  supportsRunModel: true,
+  async start(input) {
+    // input.model and input.thinkingLevel reach the child as runModel.
+  },
+  // list, get, wait, message, interrupt, close, shutdown
+};
+```
+
+A controller that declares it passes them on as
+`runModel: { model, thinkingLevel }`, which runs the child on that model and
+thinking level, with its credential from `credentials`, and throws
 `RecipeRunModelError` for a model the agent does not allow; it records them as
 the run summary's `model` and `thinking_level`. A run whose summary does not
-record them, from a controller that ignores them, is closed at once and the
-call fails, so no run silently uses another model. The default in-process
-controller does all of this itself. See
+record them is still closed at once and the call fails, so no run silently
+uses another model. The default in-process controller and the Pi extension's
+declare it and do all of this themselves. See
 [Choosing a run's model](agent-composition.md#choosing-a-runs-model).
 
 `onEvent` observes the root Pi session. `onAgentRunEvent` observes each event

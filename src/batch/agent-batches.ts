@@ -7,7 +7,9 @@ import type { AgentRunController, AgentRunSummary } from "../agents.js";
 import { combinedUsage } from "../child/agent-completions.js";
 import { resolveRunCwd } from "../agent-tool/run-cwd.js";
 import {
+  asksForRunModel,
   notStartedOnRunModel,
+  runModelUnsupported,
   runModelFields,
   startedOnRunModel,
   type RecipeRunModel,
@@ -195,10 +197,13 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
           ? { thinkingLevel: request.thinkingLevel }
           : {}),
       };
-      const runModel =
-        Object.keys(asked).length > 0
-          ? JSON.stringify([asked.model ?? null, asked.thinkingLevel ?? null])
-          : undefined;
+      // Refused before any row starts: a controller that cannot choose the model would run every row on another.
+      if (asksForRunModel(asked) && !deps.controller.supportsRunModel) {
+        throw new Error(runModelUnsupported());
+      }
+      const runModel = asksForRunModel(asked)
+        ? JSON.stringify([asked.model ?? null, asked.thinkingLevel ?? null])
+        : undefined;
       const model = runModel ? `\u0000${runModel}` : "";
       const batchId = `batch-${createHash("sha256")
         .update(`${request.name}\u0000${key}${folders}${model}`)
@@ -277,7 +282,7 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
               },
             });
             runIds.add(run.agent_run_id);
-            // A host's controller that cannot choose the model fails the row, never runs it on another.
+            // Defence in depth: a controller that declares the capability but started the row on another model fails it.
             if (!startedOnRunModel(run, asked)) {
               await deps.controller.close(run.agent_run_id).catch(() => {});
               throw new Error(notStartedOnRunModel(run.agent_run_id));

@@ -937,6 +937,7 @@ export function createRecipesExtension(
   }
 
   const localRunController: AgentRunController = {
+    supportsRunModel: true,
     list() {
       return [
         ...childRuns.values(),

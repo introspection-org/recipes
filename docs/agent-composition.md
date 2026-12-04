@@ -312,10 +312,13 @@ runs as `openai-codex/` on a ChatGPT login, as for `ai.model`. A host that
 passes its own credentials, such as a hosted runtime, runs the chosen model
 with its credential for that provider and no fallbacks; when it has none, or
 does not serve the model, the run fails with that error and never runs on
-another model. A host whose own `runController` constructs children receives
-`model` and `thinkingLevel` in `start` and passes them to `createAgentSession`
-as `runModel`, which checks them against the agent again; a run its summary
-does not show on the chosen model is closed and the call fails.
+another model. A host whose own `runController` constructs children declares
+`supportsRunModel: true` on it, receives `model` and `thinkingLevel` in
+`start`, and passes them to `createAgentSession` as `runModel`, which checks
+them against the agent again. A call with `model` or `thinking_level` on a
+controller that does not declare it is refused before `start` is called, so
+nothing runs on another model; a run its summary does not show on the chosen
+model is still closed and the call fails.
 
 The run's line names what was chosen (`run <id> (reviewer: <label>) on
 openai/gpt-5 (thinking high) [completed · …]`), as do its summary's `model`

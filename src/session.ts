@@ -1754,6 +1754,7 @@ function watchAgentRuns(
     return run;
   };
   return {
+    ...(controller.supportsRunModel ? { supportsRunModel: true } : {}),
     list: () => controller.list(),
     get: (id) => controller.get(id),
     async start(input) {
