@@ -70,6 +70,7 @@ export function readArtifacts(repo) {
     npmPackage("search", "packages/search", "recipe-search-v"),
     npmPackage("issues", "packages/issues", "recipe-issues-v"),
     npmPackage("signature", "packages/signature", "recipe-signature-v"),
+    npmPackage("code_review", "packages/code-review", "recipe-code-review-v"),
     {
       key: "crate",
       version: checker["packages/recipe-check"],

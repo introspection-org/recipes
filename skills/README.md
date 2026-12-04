@@ -10,4 +10,9 @@ reviewer's prompt also inlines `review/` and has it follow "Doing a review".
 A format or provider package ships guidance for one kind of work as a profile
 in its own package (`packages/documents/docx/profiles/`), not here.
 
+Skills an agent selects by name, rather than with a tool, ship in a package's
+`pi.skills`, not here: the code-review skills are in the companion
+[`packages/code-review`](../packages/code-review/), with the `code-reviewer`
+agent a Recipe derives its reviewer from.
+
 Developers building a Recipe or a host read [the docs](../docs/) instead.

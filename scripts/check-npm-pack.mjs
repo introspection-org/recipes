@@ -54,6 +54,15 @@ process.stdin.on("end", async () => {
     process.exitCode = 1;
   }
 
+  for (const key of ["skills", "agents"]) {
+    const unshipped = unshippedPiResources(files, key);
+    if (unshipped.length > 0) {
+      console.error(`npm package declares pi.${key} it does not ship:`);
+      for (const path of unshipped) console.error(`- ${path}`);
+      process.exitCode = 1;
+    }
+  }
+
   const brokenImports = await missingRelativeImports(files);
   if (brokenImports.length > 0) {
     console.error(
@@ -138,4 +147,26 @@ function unshippedPythonRuntime(files) {
   return [`${strip(python.project)}/pyproject.toml`, strip(python.lockfile)].filter(
     (path) => !packed.has(path)
   );
+}
+
+// A Recipe that lists this package as a dependency or peer reads the skills
+// and agents its pi.skills and pi.agents name from node_modules, so each path
+// (a SKILL.md or an agent YAML file, or a folder holding them) must reach the
+// tarball. Globs are left to the resolver.
+function unshippedPiResources(files, key) {
+  if (!existsSync("package.json")) return [];
+  const paths = JSON.parse(readFileSync("package.json", "utf8"))?.pi?.[key];
+  if (!Array.isArray(paths)) return [];
+  const strip = (path) => String(path ?? "").replace(/^\.\//, "").replace(/\/+$/, "");
+  const shipped = files.filter((file) =>
+    key === "skills"
+      ? file.split("/").pop() === "SKILL.md"
+      : /\.ya?ml$/i.test(file)
+  );
+  return paths
+    .map(strip)
+    .filter((path) => !path.includes("*"))
+    .filter(
+      (path) => !shipped.some((file) => file === path || file.startsWith(`${path}/`))
+    );
 }

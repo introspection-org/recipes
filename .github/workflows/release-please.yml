@@ -115,6 +115,7 @@ jobs:
       search: ${{ steps.plan.outputs.search }}
       issues: ${{ steps.plan.outputs.issues }}
       signature: ${{ steps.plan.outputs.signature }}
+      code_review: ${{ steps.plan.outputs.code_review }}
       crate: ${{ steps.plan.outputs.crate }}
       python: ${{ steps.plan.outputs.python }}
       python_wheels: ${{ steps.plan.outputs.python_wheels }}
@@ -268,6 +269,7 @@ jobs:
           publish_search: ${{ needs.plan.outputs.search }}
           publish_issues: ${{ needs.plan.outputs.issues }}
           publish_signature: ${{ needs.plan.outputs.signature }}
+          publish_code_review: ${{ needs.plan.outputs.code_review }}
           NATIVE_BUILD_RESULT: ${{ needs.build-native-tools.result }}
         shell: bash
         run: |
@@ -346,6 +348,9 @@ jobs:
           fi
           if [[ "$publish_signature" == "true" ]]; then
             channel_dirs+=("packages/signature")
+          fi
+          if [[ "$publish_code_review" == "true" ]]; then
+            channel_dirs+=("packages/code-review")
           fi
 
           # One companion that cannot publish (a new package with no trusted
