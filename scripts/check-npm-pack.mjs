@@ -47,11 +47,13 @@ process.stdin.on("end", async () => {
     process.exitCode = 1;
   }
 
-  const unshippedSkills = unshippedPiSkills(files);
-  if (unshippedSkills.length > 0) {
-    console.error("npm package declares pi.skills it does not ship:");
-    for (const path of unshippedSkills) console.error(`- ${path}`);
-    process.exitCode = 1;
+  for (const key of ["skills", "agents"]) {
+    const unshipped = unshippedPiResources(files, key);
+    if (unshipped.length > 0) {
+      console.error(`npm package declares pi.${key} it does not ship:`);
+      for (const path of unshipped) console.error(`- ${path}`);
+      process.exitCode = 1;
+    }
   }
 
   const brokenImports = await missingRelativeImports(files);
@@ -127,20 +129,24 @@ function unshippedPythonRuntime(files) {
   );
 }
 
-// A Recipe that lists this package as a dependency or peer reads the skills its
-// pi.skills names from node_modules, so each path (a SKILL.md, or a folder
-// holding one) must reach the tarball. Globs are left to the resolver.
-function unshippedPiSkills(files) {
+// A Recipe that lists this package as a dependency or peer reads the skills
+// and agents its pi.skills and pi.agents name from node_modules, so each path
+// (a SKILL.md or an agent YAML file, or a folder holding them) must reach the
+// tarball. Globs are left to the resolver.
+function unshippedPiResources(files, key) {
   if (!existsSync("package.json")) return [];
-  const skills = JSON.parse(readFileSync("package.json", "utf8"))?.pi?.skills;
-  if (!Array.isArray(skills)) return [];
+  const paths = JSON.parse(readFileSync("package.json", "utf8"))?.pi?.[key];
+  if (!Array.isArray(paths)) return [];
   const strip = (path) => String(path ?? "").replace(/^\.\//, "").replace(/\/+$/, "");
-  const packedSkills = files.filter((file) => file.split("/").pop() === "SKILL.md");
-  return skills
+  const shipped = files.filter((file) =>
+    key === "skills"
+      ? file.split("/").pop() === "SKILL.md"
+      : /\.ya?ml$/i.test(file)
+  );
+  return paths
     .map(strip)
     .filter((path) => !path.includes("*"))
     .filter(
-      (path) =>
-        !packedSkills.some((file) => file === path || file.startsWith(`${path}/`))
+      (path) => !shipped.some((file) => file === path || file.startsWith(`${path}/`))
     );
 }

@@ -37,9 +37,11 @@ appended text is Pi's `formatSkillsForPrompt` output, wrapped in `<skills>`.
 
 ## Derive Agents With `from:`
 
-Use `from:` to derive a named agent from another agent in the same recipe. This
-is useful for model variants, constrained roles, and subagents that share most
-of a base configuration.
+Use `from:` to derive a named agent from another agent in the same recipe, or
+from an agent a package ships (see
+[Agents from a package](#agents-from-a-package)). This is useful for model
+variants, constrained roles, and subagents that share most of a base
+configuration.
 
 ```yaml
 # agents/agent.yaml
@@ -73,14 +75,51 @@ The derived agent inherits the base model name and selected skill, overrides
 the thinking level and tool allowlist, clears its visible subagents, and uses
 its own specialized instructions. Both agents still receive `SYSTEM.md`.
 
-`from:` chains may contain multiple levels. The referenced name must resolve to
-another agent in the same recipe. Missing bases and cycles are validation
-errors. References resolve only against explicit agent `name` values; filenames
-never become agent identities or aliases.
+`from:` chains may contain multiple levels. A plain name must resolve to
+another agent in the same recipe; `<package name>/<agent name>` names a package
+agent. Missing bases and cycles, across packages too, are validation errors.
+References resolve only against explicit agent `name` values; filenames never
+become agent identities or aliases.
 
 Inheritance and delegation are separate. `from: reviewer-base` inherits a
 definition; it does not expose the derived agent for delegation. A root agent
 must still name that agent in its `subagents` list.
+
+### Agents from a package
+
+A package lists agent files in its `package.json` `pi.agents`, the key a
+Recipe uses, and a Recipe that lists the package in `dependencies` or
+`peerDependencies` derives from one by its package name and agent name:
+
+```yaml
+name: reviewer
+from: "@introspection-ai/recipe-code-review/code-reviewer"
+ai: { model: openai/<model>, thinking_level: medium }
+```
+
+The package name is everything before the last `/`, since an agent name never
+holds one; quote the value, as YAML reads a leading `@` as reserved. Only
+`from:` reads a package agent. It is never an agent of the Recipe: no session
+selects it and no `subagents` list delegates to it, so a Recipe that derives
+from none is unchanged. Hosts read `pi.agents` as they read `pi.skills`: from
+each direct dependency and peer Node resolves from the Recipe directory, only
+when the package declares `pi.agents` (its `agents/` folder is not discovered),
+with every path inside the package. A dev or transitive dependency is never
+read.
+
+The inheritance rules below apply unchanged. What the derived agent inherits
+resolves in the Recipe, as if it had declared it: the `skills` a base selects
+come from the Recipe and its dependency and peer `pi.skills`, and its
+`subagents` name the Recipe's agents. A package agent's own `from: <name>`
+names an agent of the same package, and `from: <package>/<agent>` another of
+the Recipe's dependencies. A package agent need not name a model: the agent
+deriving from it must then set `ai.model`, and the checker says so.
+
+`recipes check` and the host refuse a `from:` naming a package that is not in
+`dependencies` or `peerDependencies`, a package with no `pi.agents`, or an
+agent the package does not declare. A declared package that is not installed
+fails at run time; the checker warns, because a check without `node_modules`
+cannot read it.
 
 ## Inheritance Rules
 
@@ -307,12 +346,21 @@ every depth auto-resolve interactions rather than asking the user.
 
 ## A reviewer subagent
 
-`@introspection-ai/recipes` ships two skills for a coding agent that has its
-changes reviewed: `code-review`, the reviewer's method, and
-`code-review-lead`, how the agent that wrote the change briefs the reviewer
-and treats its reply. A Recipe lists the package in `peerDependencies` (as
-templates already do) and selects them by name; see
-[Shipping skills in a package](recipe-format.md#shipping-skills-in-a-package).
+`@introspection-ai/recipe-code-review`, a companion of Recipes, ships a
+`code-reviewer` agent and two skills for a coding agent that has its changes
+reviewed: `code-review`, the reviewer's method, and `code-review-lead`, how
+the agent that wrote the change briefs the reviewer and treats its reply. A
+Recipe lists the package in `peerDependencies`, which the platform provides
+beside Recipes, derives its reviewer from the agent, and selects the lead's
+skill by name.
+
+```json
+{
+  "peerDependencies": {
+    "@introspection-ai/recipe-code-review": ">=0.1.0"
+  }
+}
+```
 
 ```yaml
 # agents/agent.yaml (the lead, which writes the change)
@@ -327,13 +375,20 @@ subagents: [reviewer]
 ```yaml
 # agents/reviewer.yaml
 name: reviewer
-description: Reviews a change it did not write and reports a verdict
-ai:
-  model: openai/<model> # a different model family from the lead
-  thinking_level: medium
-tools: [read, bash, grep, find, ls]
-skills: [code-review]
+from: "@introspection-ai/recipe-code-review/code-reviewer"
+ai: { model: openai/<model>, thinking_level: medium } # a different model family from the lead
+skills: [code-review, acme-standards] # optional: add domain skills (replaces the base list, so keep code-review)
+system_instructions: { mode: append, content: "Also run acme's scanner…" }
 ```
+
+`code-reviewer` sets `thinking_level: medium`, the tools
+`[read, bash, grep, find, ls]`, `skills: [code-review]`, `subagents: []` and
+short instructions to review as the skill says. It sets no model: the reviewer
+should run on a model family other than the lead's, which only the Recipe
+knows, so the deriving agent must set `ai.model`. Declaring `ai.model` starts a
+fresh AI configuration, so restate `thinking_level` with it. Without the
+optional lines the reviewer keeps the base's `code-review` skill and
+instructions; an `append` adds domain checks after them.
 
 The reviewer has no `edit` or `write` tool, and the skill tells it to change
 nothing: it checks the commit out in its own worktree, runs only the checks

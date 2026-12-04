@@ -136,10 +136,6 @@
   "pi": {
     "extensions": [
       "./dist/pi-extension.js"
-    ],
-    "skills": [
-      "./skills/code-review",
-      "./skills/code-review-lead"
     ]
   },
   "scripts": {
@@ -173,6 +169,7 @@
   },
   "optionalDependencies": {
     "@introspection-ai/recipe-channel-slack": "workspace:>=0.6.0",
+    "@introspection-ai/recipe-code-review": "workspace:>=0.1.0",
     "@introspection-ai/recipe-documents-docx": "workspace:>=0.3.0",
     "@introspection-ai/recipe-documents-html": "workspace:>=0.1.0",
     "@introspection-ai/recipe-documents-pdf": "workspace:>=0.2.0",

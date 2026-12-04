@@ -96,7 +96,8 @@ Recipes does not expose a standalone validation command. Run
   default when it is a companion package** (or omitted), **and a dependency with an exact version
   only to pin it.** Third-party ones are dependencies. The companions are the
   first-party ones published here (`recipe-channel-*`, `recipe-documents-*`,
-  `recipe-productivity-*`, `recipe-search`, `recipe-issues`),
+  `recipe-productivity-*`, `recipe-search`, `recipe-issues`,
+  `recipe-signature`, `recipe-code-review`),
   listed in Recipes' `optionalDependencies` so installing Recipes installs
   them beside it. A Recipe may declare one as a peer (the platform provides
   it) or omit it (the copy beside Recipes is used); listing one in
@@ -106,7 +107,10 @@ Recipes does not expose a standalone validation command. Run
   at run time by `src/recipe/companions.ts`; `test/companions.test.ts` and the
   checker's `COMPANION_PACKAGES` and `HOST_PEER_PACKAGES` tests keep the
   copies in step, and a new channel, format or provider package here must
-  join it.
+  join it. `recipe-code-review` is a companion of another kind: it ships
+  `pi.agents` and `pi.skills`, not a module the host loads, and those are read
+  only from a Recipe's declared `dependencies` and `peerDependencies`, so a
+  Recipe using it lists it as a peer rather than omitting it.
 - **Companions never depend on Recipes at run time.** Recipes depends on
   them, so a dependency or peer back would be a cycle. A companion imports
   only Recipes' types (`import type`, with Recipes in `devDependencies`), and
@@ -143,7 +147,8 @@ Recipes does not expose a standalone validation command. Run
 - **Where the packages come from.** `@introspection-ai/recipes`,
   `@introspection-ai/recipe-channel-*`, `@introspection-ai/recipe-documents-*`,
   `@introspection-ai/recipe-productivity-*`, `@introspection-ai/recipe-search`,
-  `@introspection-ai/recipe-issues`, `@introspection-ai/mcp-client-*` and
+  `@introspection-ai/recipe-issues`, `@introspection-ai/recipe-signature`,
+  `@introspection-ai/recipe-code-review`, `@introspection-ai/mcp-client-*` and
   `introspection-recipe-check` are all published from THIS repository, but on
   **two release trains**: `release-please-config.json` covers the npm packages
   and `release-please-checker-config.json` the checker and its Python binding,
