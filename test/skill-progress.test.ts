@@ -357,6 +357,23 @@ describe("where the agent is", () => {
       );
     });
 
+    it("reads a phase named like an Object property as a phase, not a function", () => {
+      const named: RecipeSkills = {
+        names: ["constructor-plan", "constructor-build", "ar-scan"],
+        phases: ["constructor", "check"],
+        phaseSkills: { check: ["ar-scan"] },
+      };
+      expect(stepState({ step: "constructor-build" }, named)).toEqual({
+        skill: "constructor-build",
+        phase: "constructor",
+        steps: [
+          { name: "plan", state: "done" },
+          { name: "build", state: "current" },
+        ],
+      });
+      expect(advance({}, "ar-scan", named)).toEqual({ step: "ar-scan" });
+    });
+
     it("matches the other phases by prefix", () => {
       const mixed: RecipeSkills = {
         names: ["ar-connect", "ar-scan", "improve-collect", "improve-propose"],

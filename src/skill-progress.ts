@@ -104,11 +104,26 @@ function declaredPhase(
   phases: readonly string[],
   phaseSkills?: PhaseSkills,
 ): string | undefined {
-  const listed = phases.find((phase) => phaseSkills?.[phase]?.includes(skill));
+  const listed = phases.find((phase) =>
+    listedSkills(phaseSkills, phase)?.includes(skill),
+  );
   if (listed) return listed;
   return phases
-    .filter((phase) => !phaseSkills?.[phase] && skill.startsWith(`${phase}-`))
+    .filter(
+      (phase) =>
+        !listedSkills(phaseSkills, phase) && skill.startsWith(`${phase}-`),
+    )
     .sort((a, b) => b.length - a.length)[0];
+}
+
+/** The skills `phase` lists, if it lists any; an own key only, so a phase named `constructor` is not `Object`'s. */
+function listedSkills(
+  phaseSkills: PhaseSkills | undefined,
+  phase: string,
+): readonly string[] | undefined {
+  return phaseSkills && Object.hasOwn(phaseSkills, phase)
+    ? phaseSkills[phase]
+    : undefined;
 }
 
 /** Where the agent is after reading `skill`: a step of a declared phase moves the step and clears the helper; any other skill is a helper, and the step stays. */
