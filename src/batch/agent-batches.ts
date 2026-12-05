@@ -89,6 +89,8 @@ export interface AgentBatchDeps {
    * announced on its own. Returns what lifts the mark when the start fails.
    */
   quiet?(label: string): () => void;
+  /** The clock, in epoch ms, that tells a row's fast failure from a slow one. Default `Date.now`. */
+  now?: () => number;
 }
 
 interface Batch {
@@ -119,6 +121,7 @@ function addUsage(total: BatchUsage, run: AgentRunSummary | null): void {
 
 /** The `agent` tool's batches, each run through the session's own controller. */
 export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
+  const now = deps.now ?? Date.now;
   const batches = new Map<string, Batch>();
 
   const live = (batch: Batch): AgentBatchSummary => {
@@ -222,7 +225,7 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
         async start(input) {
           if (input.label) {
             started.add(input.label);
-            startedAt.set(input.label, Date.now());
+            startedAt.set(input.label, now());
           }
           const release = input.label ? deps.quiet?.(input.label) : undefined;
           const at = input.label ? lineFolder(input.label) : runCwd;
@@ -239,7 +242,7 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
                 if (label) {
                   admitted.add(label);
                   // A failure is fast or slow from here, not from the time it waited for a slot.
-                  startedAt.set(label, Date.now());
+                  startedAt.set(label, now());
                 }
                 return true;
               },
@@ -326,7 +329,7 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
               const at = startedAt.get(result.custom_id);
               if (at === undefined) return;
               if (result.result.type === "errored") {
-                if (Date.now() - at >= fastMs) fastFailures = 0;
+                if (now() - at >= fastMs) fastFailures = 0;
                 else fastFailures += 1;
               } else if (result.result.type !== "canceled") fastFailures = 0;
               if (

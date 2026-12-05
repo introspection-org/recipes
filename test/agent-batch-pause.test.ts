@@ -15,6 +15,15 @@ afterEach(() => {
 
 type Answer = (opts: any, prompt: string) => Promise<unknown>;
 
+/**
+ * The clock batches time rows by, in ms: it moves only when a row advances
+ * it, so a fast or slow failure never depends on how loaded the runner is.
+ */
+const clock = { ms: 0 };
+const advance = (ms: number) => {
+  clock.ms += ms;
+};
+
 /** A Pi session whose rows answer through `answer`, which a test may swap. */
 async function piSession(first: Answer) {
   const root = mkdtempSync(join(tmpdir(), "pi-recipe-batch-pause-"));
@@ -22,8 +31,12 @@ async function piSession(first: Answer) {
   const projectDir = join(root, "project");
   mkdirSync(projectDir);
   const answers = { current: first };
-  const session = await agentPiSession(root, projectDir, (opts, prompt) =>
-    answers.current(opts, prompt),
+  const session = await agentPiSession(
+    root,
+    projectDir,
+    (opts, prompt) => answers.current(opts, prompt),
+    [],
+    { batchNow: () => clock.ms },
   );
   return { ...session, answers };
 }
@@ -86,8 +99,9 @@ describe("a batch whose rows keep failing fast", () => {
   });
 
   it("does not pause on rows that fail slowly", async () => {
+    // Each row takes 30 ms on the batch's clock, past fast_failure_seconds.
     const session = await piSession(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      advance(30);
       throw new Error("a real failure");
     });
     const ended = await session.agent({
@@ -103,16 +117,25 @@ describe("a batch whose rows keep failing fast", () => {
   });
 
   it("times a row from when it gets its session slot, not from when it was queued for one", async () => {
-    const session = await piSession(async (opts, prompt) => {
-      await failFast(opts, prompt);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    });
-    // Rows 4-11 wait 100 ms for one of four slots, past fast_failure_seconds, then fail at once.
+    const queued = 12;
+    let waited = false;
+    const session: Awaited<ReturnType<typeof piSession>> = await piSession(
+      async (opts, prompt) => {
+        await failFast(opts, prompt);
+        // The ok rows hold their slots until every row has started, rows 4-11
+        // queued for one; then 100 ms pass on the batch's clock, once.
+        while (session.createChildAgentRunner.mock.calls.length < queued)
+          await new Promise((resolve) => setTimeout(resolve, 1));
+        if (!waited) advance(100);
+        waited = true;
+      },
+    );
+    // Rows 4-11 wait 100 ms on the batch's clock for a slot, past fast_failure_seconds, then fail at once.
     const ended = await session.agent({
       action: "batch",
       name: "explorer",
       input: rows([...Array(4).fill("ok"), ...Array(8).fill("fail")]),
-      concurrency: 12,
+      concurrency: queued,
       fast_failure_seconds: 0.05,
       wait: true,
     });
