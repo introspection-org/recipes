@@ -3,7 +3,8 @@
 **Audience: agents.** Each folder here is a skill the Recipes host offers to
 the model in a running Recipe when an agent selects the tool it belongs to,
 for example `documents/` when an agent selects `documents`, and `review/`
-with the `agent` tool. A skill tells the model how to use a tool well. It
+(taking a change from a pull request to ready, with a review) with the
+`agent` tool. A skill tells the model how to use a tool well. It
 ships in the npm package because the host reads it at run time; the built-in
 reviewer's prompt also inlines `review/` and has it follow "Doing a review".
 

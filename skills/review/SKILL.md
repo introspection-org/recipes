@@ -1,13 +1,56 @@
 ---
 name: review
-description: How to have a change you made reviewed with the agent tool's review action, and what to do with the reply. Read it before you start a review.
+description: How to take a change from a pull request to ready, with CI and a review by the agent tool's review action, and what to do with the reply. Read it before you open a pull request or start a review.
 ---
 
 # Review
 
-A lead asks for a review with the `agent` tool's `review` action, and a
-reviewer subagent does it. The reviewer is told to follow "Doing a review"
-below, so a lead can read that to see what the reviewer does.
+A lead takes its change from a pull request to ready, asking for a review
+with the `agent` tool's `review` action, and a reviewer subagent does it. The
+reviewer is told to follow "Doing a review" below, so a lead can read that to
+see what the reviewer does.
+
+## From pull request to ready
+
+This is the flow for any repository on GitHub, with `gh`. A Recipe's own
+skill supplies only what is specific to it: branch names, where it records
+outcomes, and the domain checks to put in the brief. A Recipe without `gh`,
+or not on GitHub, adapts the steps.
+
+1. **Open a draft**, once per branch: check none is open, then
+   `gh pr create --draft`. Confirm it with
+   `gh pr view <branch> --json url,isDraft,headRefOid`: the head is the commit
+   you pushed.
+2. **Wait for CI before anything else.** Right after a push no check is
+   registered, and `gh pr checks --watch` exits at once with "no checks
+   reported", so poll plain `gh pr checks` every 20 s for up to 3 min, in one
+   bash command that measures elapsed time. Then run
+   `gh pr checks <branch> --watch --fail-fast` with the bash timeout at 15 min,
+   again while checks run, for up to 60 min in all.
+   - Fix a failure the change caused with a new commit, at most two, never a
+     force-push.
+   - Count a failure as pre-existing only with evidence: the same check
+     failing the same way on the base branch.
+   - Record "no CI" only when nothing registers, no workflow runs on pull
+     requests, and `gh run list --event pull_request` lists none.
+3. **CI not green** (still failing after the fixes, or still running at
+   60 min): leave it a draft, start no review, and tell the person in one line
+   with a link to `<pr url>/checks`.
+4. **CI green: ask once** with `ask_user_question`, naming the pull request:
+   "#N is a draft and its CI is green. Would you like a different model to
+   review it before it's marked ready?", with the options "Yes, review first"
+   and "No, I have my own review process". The answer holds for the rest of
+   the run's pull requests. Without `ask_user_question`, or with no answer,
+   take Yes.
+5. **No:** `gh pr ready`, after checking the head is still your last push.
+6. **Yes:** review it as "Asking for a review" says, at most twice: the first
+   review, and one more scoped to the commits since it. A fix for a review or
+   for CI is a code change, so a review must cover it. After the last review,
+   confirm CI on the final commit as in step 2. `gh pr ready` only on a
+   passing review with green CI; otherwise it stays a draft, and you tell the
+   person why in one line, with the link.
+7. **Report each pull request** in one line: ready or draft, why, and its
+   link.
 
 ## Asking for a review
 
@@ -48,16 +91,6 @@ The reviewer knows only what the brief says. Give it:
 - List the minor problems for the person rather than fixing them unasked.
 - When the reviewer is blocked or returns no reply, record the review as
   interrupted, not as a pass or a fail.
-
-### The cap and ready
-
-Run at most two reviews of a change: the first, and one more scoped to the
-commits since it. If the second still fails, stop and report what is left.
-
-A change is ready only when a passing review covers its final commit's code
-and CI on that commit is green. A CI repair is a code change, so a review
-must cover it too. Exempt a failing check as pre-existing only with evidence:
-the same check failing the same way on the base branch.
 
 ## Doing a review
 
