@@ -1,7 +1,10 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { vi } from "vitest";
-import { createRecipesExtension } from "../../src/pi-extension.js";
+import {
+  createRecipesExtension,
+  type RecipesExtensionOptions,
+} from "../../src/pi-extension.js";
 import { createMockExtensionAPI } from "./mock-extension.js";
 
 /**
@@ -49,13 +52,15 @@ export function writeAgentRecipe(
 /**
  * A Pi session on that Recipe, started in `projectDir`, whose child runners
  * record where each run works and answer once `answer`, given the runner's
- * options and its prompt, resolves. Its agents have `tools`.
+ * options and its prompt, resolves. Its agents have `tools`; `extension`
+ * adds to the Recipes extension's options.
  */
 export async function agentPiSession(
   root: string,
   projectDir: string,
   answer: (opts: any, prompt: string) => Promise<unknown> = async () => {},
   tools: string[] = [],
+  extension: RecipesExtensionOptions = {},
 ) {
   const recipeDir = writeAgentRecipe(root, [], tools);
   const workspaces: string[] = [];
@@ -83,6 +88,7 @@ export async function agentPiSession(
     modelRegistry: { find: vi.fn() },
   } as any;
   createRecipesExtension({
+    ...extension,
     createChildAgentRunner: createChildAgentRunner as any,
   })(pi);
   await pi.emitExtensionEvent(

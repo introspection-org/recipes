@@ -199,6 +199,8 @@ export interface RecipesExtensionOptions {
   clock?: RecipeClockOptions;
   /** Subagent runs at once; later starts queue until a run ends. Default 4. */
   subagentConcurrency?: number;
+  /** The clock, in epoch ms, a batch times its rows by. Default `Date.now`. */
+  batchNow?: () => number;
 }
 
 interface AgentCallParams {
@@ -2244,6 +2246,7 @@ export function createRecipesExtension(
       controller: localRunController,
       runBatch,
       cwd: () => state?.cwd ?? process.cwd(),
+      ...(opts.batchNow ? { now: opts.batchNow } : {}),
       quiet: (label) => {
         quietLabels.add(label);
         return () => quietLabels.delete(label);
