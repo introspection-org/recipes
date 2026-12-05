@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.72.0](https://github.com/introspection-org/recipes/compare/v0.71.0...v0.72.0) (2026-12-05)
+
+
+### Features
+
+* a review action on the agent tool, with a default model ([#654](https://github.com/introspection-org/recipes/issues/654)) ([30fbfb8](https://github.com/introspection-org/recipes/commit/30fbfb8eaecc707c969f5e6d2f6e90e2b9760d2d))
+* tell every top-level agent to keep the person informed ([#657](https://github.com/introspection-org/recipes/issues/657)) ([b1ac6c8](https://github.com/introspection-org/recipes/commit/b1ac6c8e5c9e837b1da318648dbf4d0b0b2a27e2))
+* the review skill takes a change from pull request to ready ([#659](https://github.com/introspection-org/recipes/issues/659)) ([5e71078](https://github.com/introspection-org/recipes/commit/5e710783b64d5eed2781527997ece27bd3d75fa5))
+
 ## [0.71.0](https://github.com/introspection-org/recipes/compare/v0.70.0...v0.71.0) (2026-12-04)
 
 
