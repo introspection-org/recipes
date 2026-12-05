@@ -85,6 +85,7 @@ import {
 } from "./agents.js";
 import { runCwd } from "./agent-tool/run-cwd.js";
 import * as reviewer from "./agent-tool/reviewer.js";
+import { withProgressUpdates } from "./progress-updates.js";
 import { controllerSummary } from "./child/run-summary.js";
 import {
   applyStreamingEvent,
@@ -2531,11 +2532,9 @@ export function createRecipesExtension(
         launchState.piBehindServers,
       );
       offerOnlyRecipeSkills(event, recipeSkills(launchState));
-      const result = withCurrentDate(
-        event,
-        clock,
-        createSystemPrompt(event, launchState),
-      );
+      const forced = createSystemPrompt(event, launchState);
+      const progress = withProgressUpdates(event, forced).systemPrompt;
+      const result = withCurrentDate(event, clock, progress ?? forced);
       if (
         result.systemPrompt !== undefined &&
         result.systemPrompt !== sentSystemPrompt

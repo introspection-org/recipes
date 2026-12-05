@@ -693,6 +693,16 @@ same all day and a cached prompt prefix stays valid; an agent that needs the
 time lists `today`, and the prompt then points at it. The productivity tools'
 `calendar list` reads its default range, today and tomorrow, in the same zone.
 
+### Progress updates
+
+Every top-level agent's prompt also tells it to keep the person informed,
+with no configuration: a host shows the person tool calls, not thinking, so
+before each step, and when it finishes something worth knowing, the agent
+writes one short sentence saying what it found or is about to do. It is a
+host rule, like the date, added after the Recipe's own instructions, so an
+agent whose `system_instructions` use `mode: replace` gets it too. Subagent
+runs don't get it: they report to the agent that started them.
+
 ## Host responsibilities
 
 The Recipe Format owns:

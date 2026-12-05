@@ -32,6 +32,7 @@ import {
   type InstrumentSessionOptions,
 } from "@introspection-sdk/introspection-pi";
 import { agentToolSkills, builtinTools } from "./agent-tool/reviewer.js";
+import { progressUpdatesExtensions } from "./progress-updates.js";
 import {
   createAgentTool,
   MAX_AGENT_RUN_DEPTH,
@@ -986,9 +987,11 @@ async function createSessionForAgent(
   try {
     // Recipe extensions load through the shared jiti loader; host extensions
     // append after them, matching the Pi extension host's ordering.
-    // The date goes first, so a later handler that forces a prompt keeps it.
+    // The date and the progress rule go first, so a later handler that
+    // forces a prompt keeps them.
     const inlineExtensions: InlineExtension[] = [
       currentDateExtension(clock),
+      ...progressUpdatesExtensions(opts.sessionRole),
       ...memoryExtensions(opts),
       ...genAiSpansFileExtensions(opts, env),
     ];
