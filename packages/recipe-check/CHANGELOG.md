@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.36.0](https://github.com/introspection-org/recipes/compare/introspection-recipe-check-v0.35.0...introspection-recipe-check-v0.36.0) (2026-12-05)
+
+
+### Features
+
+* a code-review companion: a reviewer agent and skills any Recipe can derive from ([#652](https://github.com/introspection-org/recipes/issues/652)) ([97dc36d](https://github.com/introspection-org/recipes/commit/97dc36dc8e3ce3f22f30f3f54d2f43127cd4e1d1))
+* a review action on the agent tool, with a default model ([#654](https://github.com/introspection-org/recipes/issues/654)) ([30fbfb8](https://github.com/introspection-org/recipes/commit/30fbfb8eaecc707c969f5e6d2f6e90e2b9760d2d))
+
 ## [0.35.0](https://github.com/introspection-org/recipes/compare/introspection-recipe-check-v0.34.0...introspection-recipe-check-v0.35.0) (2026-12-04)
 
 
