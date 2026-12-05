@@ -345,8 +345,11 @@ So the lead puts the diff and the output of the checks it ran in the brief,
 and the reviewer reads files only to verify them, or reviews the brief alone.
 
 There is one skill, `review`, offered to an agent with the `agent` tool. Its
-"Asking for a review" section tells the lead what a brief holds and what to
-do with the reply. Its "Doing a review" section is what the reviewer follows:
+"From pull request to ready" section is the lead's flow on GitHub: a draft
+pull request, CI, asking the person whether to review, the review and
+`gh pr ready`; a Recipe's own skill adds only its branch names, where it
+records outcomes and its domain checks. Its "Asking for a review" section
+tells the lead what a brief holds and what to do with the reply. Its "Doing a review" section is what the reviewer follows:
 the reviewer has no skills, and its prompt inlines this one. It replies with
 JSON: a `verdict` of `pass` or `fail`, the `checks` it weighed, the `problems`
 it found and, under `not_verified`, what it could not check.
