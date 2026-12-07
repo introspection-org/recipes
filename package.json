@@ -204,7 +204,7 @@
     "eslint-config-prettier": "10.1.8",
     "eslint-plugin-only-warn": "1.2.1",
     "fast-check": ">=4.0.0",
-    "knip": "6.48.0",
+    "knip": "6.51.0",
     "prettier": "3.10.1",
     "ts-json-schema-generator": "^2.9.0",
     "typebox": "^1.0.56",
