@@ -7,9 +7,15 @@ import type { Harness } from "@earendil-works/pi-durable";
 import { getVercelOidcToken } from "@vercel/oidc";
 import { resumeWith } from "durable-harness/pi-durable";
 import { openHarness } from "../agent/agent";
+import {
+  InlineCodemodeSandbox,
+  loadQuickJSWasm,
+} from "@earendil-works/pi-codemode";
 import { anthropicDirect, vercelAIGateway } from "../agent/models";
-import { chooseModel } from "./model";
-import { helloMcp } from "../mcp/connect";
+import { hostModels } from "./model";
+import { mcpMode, mcpServersFrom } from "../mcp/config";
+import { connectAuthorization, helloMcp } from "../mcp/connect";
+import type { McpOptions } from "../mcp/tools";
 import { workspaceFrom } from "./workspace";
 
 type Storage = Parameters<typeof Harness.open>[0];
@@ -51,21 +57,27 @@ function batched(storage: SingleCommitStorage): Storage {
   });
 }
 
-const agentEnv = { TOOL_DELAY_MS: process.env.TOOL_DELAY_MS };
+const env = {
+  AGENT_MODEL: process.env.AGENT_MODEL,
+  AGENT_FALLBACK_MODEL: process.env.AGENT_FALLBACK_MODEL,
+  MCP_SERVERS: process.env.MCP_SERVERS,
+  MCP_MODE: process.env.MCP_MODE,
+};
 
 /**
  * Read at each open: on Vercel the gateway credential is the deployment's OIDC
  * token, which is short-lived and arrives with the request being served.
  */
-async function model() {
-  return chooseModel(
-    anthropicDirect(process.env.ANTHROPIC_API_KEY, process.env.AGENT_MODEL) ??
-      vercelAIGateway(
+async function models() {
+  return hostModels(
+    [
+      ...anthropicDirect(process.env.ANTHROPIC_API_KEY),
+      ...vercelAIGateway(
         process.env.AI_GATEWAY_API_KEY ??
           (process.env.VERCEL ? await getVercelOidcToken() : undefined),
-        process.env.AGENT_MODEL,
       ),
-    process.env.SCRIPTED_MODEL,
+    ],
+    env,
     "AI_GATEWAY_API_KEY, or deploy to Vercel",
   );
 }
@@ -74,13 +86,27 @@ async function model() {
 const origin = process.env.VERCEL_URL
   ? `https://${process.env.VERCEL_URL}`
   : `http://localhost:${process.env.PORT ?? 3000}`;
-const mcp = helloMcp(
-  {
-    HELLO_MCP_CONNECTOR: process.env.HELLO_MCP_CONNECTOR,
-    MCP_URL: process.env.MCP_URL,
-  },
-  { url: process.env.MCP_URL ?? `${origin}/api/mcp` },
-);
+const mode = mcpMode(env);
+const mcp: McpOptions = {
+  servers: mcpServersFrom(
+    env,
+    helloMcp(
+      {
+        HELLO_MCP_CONNECTOR: process.env.HELLO_MCP_CONNECTOR,
+        MCP_URL: process.env.MCP_URL,
+      },
+      { url: process.env.MCP_URL ?? `${origin}/api/mcp` },
+    ),
+    connectAuthorization,
+  ),
+  mode,
+  // Scripts run on the Function's thread, so the bundle needs no worker file.
+  sandbox:
+    mode === "codemode"
+      ? new InlineCodemodeSandbox({ wasm: loadQuickJSWasm() })
+      : undefined,
+  delayMs: Number(process.env.TOOL_DELAY_MS ?? 0) || 0,
+};
 
 const workspace = workspaceFrom({
   WORKSPACE: process.env.WORKSPACE,
@@ -89,8 +115,8 @@ const workspace = workspaceFrom({
 });
 
 export const open = resumeWith(async (storage) =>
-  openHarness(batched(storage as unknown as SingleCommitStorage), agentEnv, {
-    model: await model(),
+  openHarness(batched(storage as unknown as SingleCommitStorage), {
+    models: await models(),
     mcp,
     workspace,
   }),

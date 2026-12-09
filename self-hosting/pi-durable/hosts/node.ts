@@ -16,37 +16,54 @@ import {
   type Principal,
 } from "../agent/identity";
 import { anthropicDirect, vercelAIGateway } from "../agent/models";
-import { chooseModel } from "./model";
-import { helloMcp } from "../mcp/connect";
+import { hostModels } from "./model";
+import { CodemodeSandbox } from "@earendil-works/pi-codemode";
+import { mcpMode, mcpServersFrom } from "../mcp/config";
+import { connectAuthorization, helloMcp } from "../mcp/connect";
 import { serveMcp } from "../mcp/server";
+import type { McpOptions } from "../mcp/tools";
 
-const agentEnv = { TOOL_DELAY_MS: process.env.TOOL_DELAY_MS };
-// `vercel env pull` writes a development OIDC token, which AI Gateway accepts in place of a key.
-const model = chooseModel(
-  anthropicDirect(process.env.ANTHROPIC_API_KEY, process.env.AGENT_MODEL) ??
-    vercelAIGateway(
+const env = {
+  AGENT_MODEL: process.env.AGENT_MODEL,
+  AGENT_FALLBACK_MODEL: process.env.AGENT_FALLBACK_MODEL,
+  MCP_SERVERS: process.env.MCP_SERVERS,
+  MCP_MODE: process.env.MCP_MODE,
+};
+const models = hostModels(
+  [
+    ...anthropicDirect(process.env.ANTHROPIC_API_KEY),
+    // `vercel env pull` writes a development OIDC token, which AI Gateway accepts in place of a key.
+    ...vercelAIGateway(
       process.env.AI_GATEWAY_API_KEY ?? process.env.VERCEL_OIDC_TOKEN,
-      process.env.AGENT_MODEL,
     ),
-  process.env.SCRIPTED_MODEL,
+  ],
+  env,
   "AI_GATEWAY_API_KEY (or run `vercel env pull`)",
 );
 const port = Number(process.env.PORT ?? 8787);
-// Over the network, as any MCP server is reached: this one happens to be served below.
 const identityEnv = {
   AUTH_ISSUER: process.env.AUTH_ISSUER,
   AUTH_JWKS_URL: process.env.AUTH_JWKS_URL,
   AUTH_AUDIENCE: process.env.AUTH_AUDIENCE,
 };
-const mcp = helloMcp(
-  {
-    HELLO_MCP_CONNECTOR: process.env.HELLO_MCP_CONNECTOR,
-    MCP_URL: process.env.MCP_URL,
-  },
-  {
-    url: process.env.MCP_URL ?? `http://localhost:${port}/mcp`,
-  },
-);
+const mode = mcpMode(env);
+// Over the network, as any MCP server is reached: `hello` happens to be served below.
+const mcp: McpOptions = {
+  servers: mcpServersFrom(
+    env,
+    helloMcp(
+      {
+        HELLO_MCP_CONNECTOR: process.env.HELLO_MCP_CONNECTOR,
+        MCP_URL: process.env.MCP_URL,
+      },
+      { url: process.env.MCP_URL ?? `http://localhost:${port}/mcp` },
+    ),
+    connectAuthorization,
+  ),
+  mode,
+  sandbox: mode === "codemode" ? new CodemodeSandbox() : undefined,
+  delayMs: Number(process.env.TOOL_DELAY_MS ?? 0) || 0,
+};
 const dataDir = process.env.DATA_DIR ?? ".data";
 mkdirSync(dataDir, { recursive: true });
 const threads = new Map<
@@ -58,7 +75,7 @@ function threadFor(key: string, file: string) {
   let thread = threads.get(key);
   if (!thread) {
     thread = openNodeSqliteStorage(join(dataDir, `${file}.sqlite`))
-      .then((storage) => openHarness(storage, agentEnv, { model, mcp }))
+      .then((storage) => openHarness(storage, { models, mcp }))
       .then(async (harness) => {
         // Continue a run the last process left unfinished.
         harness.resume();

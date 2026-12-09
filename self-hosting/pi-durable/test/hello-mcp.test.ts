@@ -1,8 +1,11 @@
 /**
+ * The agent on the fake model, end to end over AG-UI.
+ *
  * A turn's MCP call carries a signed identity for the session's owner, and the
- * hello MCP server verifies it. The server here refuses any call without a
+ * hello MCP server verifies it. The server here refuses any request without a
  * valid JWT from the test issuer, so a reply that contains the echo is the
- * proof the signed request reached it and was accepted.
+ * proof the signed request reached it and was accepted. The rest covers the
+ * model router's fallback, code mode, and several servers.
  */
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
@@ -12,31 +15,43 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { serveAgUi } from "@introspection-ai/recipes/ag-ui";
+import {
+  fauxAssistantMessage,
+  fauxProvider,
+  InMemoryCredentialStore,
+} from "@earendil-works/pi-ai";
+import { createModels, type Provider } from "@earendil-works/pi-ai/models";
+import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import { generateKeyPair, jwtVerify, SignJWT } from "jose";
 import { agentOn, openHarness } from "../agent/agent";
 import { claimSession, Unauthorized, type Principal } from "../agent/identity";
-import { scriptedModel } from "../fake/model";
-import type { McpBinding } from "../mcp/client";
+import { installModels, ROUTER } from "../agent/models";
+import { hostModels, type ModelEnv } from "../hosts/model";
 import { serveMcp } from "../mcp/server";
+import { mcpExtensions, type McpOptions, type McpServer } from "../mcp/tools";
 
 const ISSUER = "https://issuer.test";
 const AUDIENCE = "https://hello.test/mcp";
 const { publicKey, privateKey } = await generateKeyPair("ES256");
 
-/** An identity assertion for the owner, as a platform signs one per call: `user_id`, short-lived. */
+/**
+ * An identity assertion, as a platform signs one per request: `user_id` for
+ * the session's owner, short-lived; `app` before there is one, to list tools.
+ */
 async function signedFor(owner: Principal | undefined): Promise<string> {
-  assert.ok(owner, "the call carried no owner");
-  return new SignJWT({ user_id: owner.subject })
+  const user = owner?.subject ?? "app";
+  return new SignJWT({ user_id: user })
     .setProtectedHeader({ alg: "ES256", typ: "JWT" })
     .setIssuer(ISSUER)
     .setAudience(AUDIENCE)
-    .setSubject(owner.subject)
+    .setSubject(user)
     .setIssuedAt()
     .setExpirationTime("60s")
     .sign(privateKey);
 }
 
-/** The hello MCP server behind a check of the caller's signed identity; `seen` collects the verified users. */
+/** The hello MCP server behind a check of the caller's signed identity; `seen` collects `method user` per request. */
 function guardedServer(seen: string[]) {
   return async (request: Request): Promise<Response> => {
     const token = /^Bearer (.+)$/.exec(
@@ -48,21 +63,40 @@ function guardedServer(seen: string[]) {
       audience: AUDIENCE,
     }).catch(() => undefined);
     if (!verified) return new Response("invalid token", { status: 401 });
-    seen.push(String(verified.payload.user_id));
+    const { method } = (await request.clone().json()) as { method?: string };
+    seen.push(`${method} ${String(verified.payload.user_id)}`);
     return serveMcp(request);
   };
 }
 
-async function openAgent(mcp: McpBinding, owner?: Principal) {
+const scripted: ModelEnv = { AGENT_MODEL: "fake/scripted" };
+
+async function openAgent(
+  mcp: McpOptions,
+  options: { owner?: Principal; models?: ModelEnv } = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), "pi-durable-test-"));
   const harness = await openHarness(
     await openNodeSqliteStorage(join(dir, "thread.sqlite")),
-    {},
-    { model: scriptedModel(), mcp },
+    { models: hostModels([], options.models ?? scripted, "a model"), mcp },
   );
-  if (owner) await claimSession(harness, owner);
+  if (options.owner) await claimSession(harness, options.owner);
   return { harness, agent: await agentOn(harness) };
 }
+
+const hello: McpServer = { url: "https://hello.test/mcp", fetch: serveMcp };
+
+/** The assistant's text in an AG-UI event stream, joined from its deltas. */
+const textIn = (events: string) =>
+  events
+    .split("\n")
+    .filter((line) => line.startsWith("data: "))
+    .map(
+      (line) => JSON.parse(line.slice(6)) as { type: string; delta?: string },
+    )
+    .filter((event) => event.type === "TEXT_MESSAGE_CONTENT")
+    .map((event) => event.delta)
+    .join("");
 
 /** Run one turn over AG-UI and return the whole event stream as text. */
 async function turn(
@@ -94,47 +128,133 @@ async function turn(
 
 const alice = { issuer: "https://auth.test", subject: "alice" };
 
-test("the echo tool's MCP call carries a signed identity the server verifies", async () => {
+test("an MCP call carries a signed identity for the session's owner", async () => {
   const seen: string[] = [];
   const { harness, agent } = await openAgent(
     {
-      url: AUDIENCE,
-      fetch: guardedServer(seen),
-      authorization: signedFor,
+      servers: {
+        hello: {
+          url: AUDIENCE,
+          fetch: guardedServer(seen),
+          authorization: signedFor,
+        },
+      },
     },
-    alice,
+    { owner: alice },
   );
   const events = await turn(agent, "hello");
+  assert.match(events, /mcp__hello__echo/);
   assert.match(events, /Echo: hello/);
-  assert.ok(seen.length > 0, "the server verified no request");
-  assert.ok(seen.every((user) => user === "alice"));
+  const calls = seen.filter((entry) => entry.startsWith("tools/call "));
+  assert.ok(calls.length > 0, "the server verified no call");
+  assert.deepEqual(new Set(calls), new Set(["tools/call alice"]));
   await harness.close(BACKGROUND_CONTEXT);
 });
 
-test("a call without a signed identity is refused by the server", async () => {
+test("a server that requires a signed identity refuses an agent without one", async () => {
   const seen: string[] = [];
-  const { harness, agent } = await openAgent(
-    { url: AUDIENCE, fetch: guardedServer(seen) },
-    alice,
+  await assert.rejects(
+    openAgent(
+      { servers: { hello: { url: AUDIENCE, fetch: guardedServer(seen) } } },
+      { owner: alice },
+    ),
   );
-  const events = await turn(agent, "hello");
-  assert.doesNotMatch(events, /Echo: hello/);
   assert.deepEqual(seen, []);
+});
+
+test("the router answers with the fallback when the primary fails", async () => {
+  const { harness, agent } = await openAgent(
+    { servers: { hello } },
+    {
+      models: {
+        AGENT_MODEL: "fake/failing",
+        AGENT_FALLBACK_MODEL: "fake/scripted",
+      },
+    },
+  );
+  const events = await turn(agent, "what is 6 * 7");
+  assert.match(textIn(events), /The answer is 42/);
+  assert.doesNotMatch(events, /fails every request/);
   await harness.close(BACKGROUND_CONTEXT);
+});
+
+test("without a fallback, a failing primary's error reaches the client", async () => {
+  const { harness, agent } = await openAgent(
+    { servers: { hello } },
+    { models: { AGENT_MODEL: "fake/failing" } },
+  );
+  const events = await turn(agent, "what is 6 * 7");
+  assert.doesNotMatch(textIn(events), /The answer is/);
+  assert.match(events, /RUN_ERROR/);
+  await harness.close(BACKGROUND_CONTEXT);
+});
+
+test("the router calls each model with its own provider's credential", async () => {
+  const faux = fauxProvider({ provider: "keyed", models: [{ id: "model" }] });
+  faux.setResponses([fauxAssistantMessage("hi")]);
+  const keys: (string | undefined)[] = [];
+  // Anthropic's auth reads the stored key, as every real provider's does; the faux one's reads none.
+  const keyed: Provider = {
+    ...faux.provider,
+    auth: anthropicProvider().auth,
+    streamSimple: (model, context, options) => {
+      keys.push(options?.apiKey);
+      return faux.provider.streamSimple(model, context, options);
+    },
+  };
+  const credentials = new InMemoryCredentialStore();
+  const models = createModels({ credentials });
+  await installModels(models, credentials, {
+    providers: [
+      { provider: keyed, credential: { type: "api_key", key: "secret" } },
+    ],
+    primary: { provider: "keyed", modelId: "model" },
+  });
+  const router = models.getModel(ROUTER.provider, ROUTER.modelId);
+  assert.ok(router);
+  const reply = await models.completeSimple(router, {
+    messages: [{ role: "user", content: "hello", timestamp: Date.now() }],
+  });
+  assert.equal(reply.stopReason, "stop");
+  assert.deepEqual(keys, ["secret"]);
+});
+
+test("in code mode the model calls MCP tools from a script", async () => {
+  const { harness, agent } = await openAgent({
+    servers: { hello },
+    mode: "codemode",
+    sandbox: new CodemodeSandbox(),
+  });
+  const events = await turn(agent, "hello");
+  assert.match(events, /"toolCallName":"codemode"/);
+  assert.doesNotMatch(events, /"toolCallName":"mcp__hello__echo"/);
+  assert.match(events, /Echo: hello/);
+  await harness.close(BACKGROUND_CONTEXT);
+});
+
+test("each MCP server's tools are listed under its own name", async () => {
+  const extensions = await mcpExtensions({
+    servers: { hello, docs: { url: "https://docs.test/mcp", fetch: serveMcp } },
+  });
+  const names = extensions.flatMap((extension) =>
+    (extension.tools ?? []).map((tool) => tool.name),
+  );
+  assert.deepEqual(names.sort(), [
+    "mcp__docs__echo",
+    "mcp__docs__get_greeting",
+    "mcp__hello__echo",
+    "mcp__hello__get_greeting",
+  ]);
 });
 
 test("a session refuses a second user, also after it is reopened", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pi-durable-test-"));
   const file = join(dir, "thread.sqlite");
   for (const round of [1, 2]) {
-    const harness = await openHarness(
-      await openNodeSqliteStorage(file),
-      {},
-      {
-        model: scriptedModel(),
-        mcp: { url: AUDIENCE },
-      },
-    );
+    const harness = await openHarness(await openNodeSqliteStorage(file), {
+      models: hostModels([], scripted, "a model"),
+      mcp: { servers: {} },
+    });
     await claimSession(harness, alice);
     await assert.rejects(
       claimSession(harness, { ...alice, subject: "bob" }),

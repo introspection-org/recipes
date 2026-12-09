@@ -1,21 +1,32 @@
 /**
- * Which model a host runs: its gateway, or the fake one when asked for.
+ * The models a host runs: its providers, `AGENT_MODEL` and
+ * `AGENT_FALLBACK_MODEL`, and the fake provider when either names it.
  */
-import type { ModelChoice } from "../agent/models";
-import { scriptedModel } from "../fake/model";
+import {
+  modelConfig,
+  type ModelConfig,
+  type ProviderSetup,
+} from "../agent/models";
+import { fakeModels } from "../fake/model";
 
-/**
- * The host's gateway model, or the scripted one when `scripted` is `1`. A
- * host with neither refuses to start rather than answer with a script.
- */
-export function chooseModel(
-  gateway: ModelChoice | undefined,
-  scripted: string | undefined,
+export interface ModelEnv {
+  /** The primary, as `provider/model`. Unset: the first provider's default. */
+  AGENT_MODEL?: string;
+  /** Answers when the primary fails before answering, as `provider/model`. */
+  AGENT_FALLBACK_MODEL?: string;
+}
+
+export function hostModels(
+  providers: ProviderSetup[],
+  env: ModelEnv,
   missing: string,
-): ModelChoice {
-  if (scripted === "1") return scriptedModel();
-  if (gateway) return gateway;
-  throw new Error(
-    `No model: set ${missing}, or SCRIPTED_MODEL=1 for the scripted one`,
+): ModelConfig {
+  const wantsFake = [env.AGENT_MODEL, env.AGENT_FALLBACK_MODEL].some((ref) =>
+    ref?.startsWith("fake/"),
+  );
+  return modelConfig(
+    wantsFake ? [...providers, fakeModels()] : providers,
+    env,
+    missing,
   );
 }

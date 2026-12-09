@@ -11,7 +11,7 @@ import {
   type ConnectTokenSubject,
 } from "@vercel/connect";
 import type { Principal } from "../agent/identity";
-import type { McpBinding } from "./client";
+import type { McpServer } from "./tools";
 
 export function connectAuthorization(
   connector: string,
@@ -48,7 +48,7 @@ export interface ConnectEnv {
  * With a connector configured, the agent calls the authenticated public hello
  * server through it; otherwise `fallback`, the host's own unauthenticated one.
  */
-export function helloMcp(env: ConnectEnv, fallback: McpBinding): McpBinding {
+export function helloMcp(env: ConnectEnv, fallback: McpServer): McpServer {
   if (!env.HELLO_MCP_CONNECTOR) return fallback;
   return {
     url: env.MCP_URL ?? PUBLIC_HELLO_MCP,

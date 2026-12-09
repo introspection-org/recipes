@@ -6,7 +6,8 @@ import { DurableObject } from "cloudflare:workers";
 import type { Harness, Wake } from "@earendil-works/pi-durable";
 import { openDurableObjectSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
 import { serveAgUi, type AgUiAgent } from "@introspection-ai/recipes/ag-ui";
-import { agentOn, openHarness, type AgentEnv } from "../agent/agent";
+import { createInlineCodemodeSandbox } from "@earendil-works/pi-codemode/cloudflare";
+import { agentOn, openHarness } from "../agent/agent";
 import {
   claimSession,
   threadKey,
@@ -21,13 +22,12 @@ import {
   cloudflareAIGateway,
   type CloudflareGatewayEnv,
 } from "../agent/models";
-import { chooseModel } from "./model";
+import { hostModels, type ModelEnv } from "./model";
+import { mcpMode, mcpServersFrom, type McpEnv } from "../mcp/config";
 import { serveMcp } from "../mcp/server";
 
-interface Env extends AgentEnv, IdentityEnv, CloudflareGatewayEnv {
-  /** `1` for the scripted model, for tests and for trying the example with no credential. */
-  SCRIPTED_MODEL?: string;
-  /** Anthropic directly, ahead of the gateway, for deployments that already set it. */
+interface Env extends IdentityEnv, CloudflareGatewayEnv, ModelEnv, McpEnv {
+  /** Anthropic directly, for deployments whose sessions already name it. */
   ANTHROPIC_API_KEY?: string;
   AGENT_THREAD: DurableObjectNamespace<AgentThread>;
   /** An MCP server elsewhere. Unset, the agent uses the one this Worker serves at `/mcp`. */
@@ -51,21 +51,33 @@ export class AgentThread extends DurableObject<Env> {
       const current = await ctx.storage.getAlarm();
       if (current === null || current > fallback)
         await ctx.storage.setAlarm(fallback);
+      const mode = mcpMode(env);
       this.#harness = await openHarness(
         await openDurableObjectSqliteStorage(ctx.storage),
-        env,
         {
-          model: chooseModel(
-            anthropicDirect(env.ANTHROPIC_API_KEY, env.AGENT_MODEL) ??
-              cloudflareAIGateway(env),
-            env.SCRIPTED_MODEL,
+          models: hostModels(
+            [
+              ...anthropicDirect(env.ANTHROPIC_API_KEY),
+              ...cloudflareAIGateway(env),
+            ],
+            env,
             "CLOUDFLARE_API_KEY, CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_GATEWAY_ID",
           ),
-          // A Worker's own server is reached through its handler, with no trip
-          // out to the network and back: the calls are MCP either way.
-          mcp: env.MCP_URL
-            ? { url: env.MCP_URL }
-            : { url: "https://hello.mcp/mcp", fetch: serveMcp },
+          mcp: {
+            servers: mcpServersFrom(
+              env,
+              // A Worker's own server is reached through its handler, with no trip
+              // out to the network and back: the calls are MCP either way.
+              env.MCP_URL
+                ? { url: env.MCP_URL }
+                : { url: "https://hello.mcp/mcp", fetch: serveMcp },
+            ),
+            mode,
+            // Scripts run on the object's thread; see pi-codemode's remote sandbox to move them off it.
+            sandbox:
+              mode === "codemode" ? createInlineCodemodeSandbox() : undefined,
+            delayMs: Number(env.TOOL_DELAY_MS ?? 0) || 0,
+          },
           // A failed alarm write resets the object; it arms again when it next starts.
           onWake: (wake) =>
             void this.#arm(wake).catch(() => ctx.abort("Alarm write failed")),

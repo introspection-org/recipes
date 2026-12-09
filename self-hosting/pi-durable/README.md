@@ -16,14 +16,18 @@ same way.
 
 Everything else is shared:
 
-- `agent/agent.ts` is the agent: its tool and `openHarness()`, which each host
-  calls with its own storage and model. `agent/models.ts` is each host's
-  gateway.
-- `fake/model.ts` is the fake: a scripted model that stands in for an LLM in
-  tests and when trying the example without a key. Nothing under `agent/`
-  imports it; `hosts/model.ts` picks it only when `SCRIPTED_MODEL=1`.
-- `mcp/server.ts` is the MCP server: `echo` and `get_greeting` over streamable
-  HTTP, stateless. `mcp/client.ts` is how the agent's tool calls it.
+- `agent/agent.ts` is the agent: `openHarness()`, which each host calls with
+  its own storage, models and MCP servers. `agent/models.ts` holds the
+  providers and the `router/auto` model that picks the primary or the
+  fallback for each request.
+- `mcp/tools.ts` turns each MCP server's tools into the agent's, through
+  `pi-mcp`, Pi's MCP client, and optionally puts them behind code mode.
+  `mcp/server.ts` is the `hello` server: `echo` and `get_greeting` over
+  streamable HTTP, stateless.
+- `fake/model.ts` is the fake: a `fake` provider whose `scripted` model stands
+  in for an LLM in tests and when trying the example without a key, selected
+  as any model is, with `AGENT_MODEL=fake/scripted`. Nothing under `agent/`
+  imports it.
 - `createDurableAgUiAgent` from `@introspection-ai/recipes/ag-ui` serves the
   conversation. `pi-durable` exposes committed state through a watch instead
   of emitting events, so the source reports the difference between one view
@@ -36,28 +40,28 @@ adapter makes possible.
 
 ## Run it locally
 
-No credential is needed with `SCRIPTED_MODEL=1`: the fake model in
-`fake/model.ts` answers every message by calling `echo` on the MCP server and
-reporting what came back. Without it, a host needs its gateway's key (see
+No credential is needed with `AGENT_MODEL=fake/scripted`: the fake model in
+`fake/model.ts` answers every message by calling the `hello` server's `echo`
+and reporting what came back. Otherwise a host needs a model credential (see
 [Choose a model](#choose-a-model)) and refuses to start without one.
 
 One command installs the example and starts a host. Pick one:
 
 ```bash
-SCRIPTED_MODEL=1 ./scripts/run.sh --node
+AGENT_MODEL=fake/scripted ./scripts/run.sh --node
 ```
 
 ```bash
-SCRIPTED_MODEL=1 ./scripts/run.sh --cloudflare
+AGENT_MODEL=fake/scripted ./scripts/run.sh --cloudflare
 ```
 
 ```bash
-SCRIPTED_MODEL=1 ./scripts/run.sh --vercel
+AGENT_MODEL=fake/scripted ./scripts/run.sh --vercel
 ```
 
 The script runs `pnpm install` and starts the host. It takes its settings from
-the environment, never from arguments: `SCRIPTED_MODEL` or a gateway key,
-`TOOL_DELAY_MS` and `MCP_URL` as described below. For Cloudflare it writes
+the environment, never from arguments: the model settings and keys,
+`MCP_SERVERS`, `MCP_MODE`, `TOOL_DELAY_MS` and `MCP_URL`, as described below. For Cloudflare it writes
 them to `.dev.vars`, which is where `wrangler dev` reads a Worker's variables.
 
 Then send a turn with a stock AG-UI client. The URL is `http://localhost:8787/`
@@ -87,8 +91,8 @@ It asks for N in a terminal, reads it from `NUMBER`, or picks one. It fails
 unless a different process answers the follow-up, and it checks each request
 body: the follow-up carries the one new user message and no history. Last, it
 asks the same follow-up on a session never asked, which must find no last
-answer. It runs the host with `SCRIPTED_MODEL=1`; the fake model reads `last
-answer` from the conversation, as a real model would.
+answer. It runs the host with `AGENT_MODEL=fake/scripted`; the fake model
+reads `last answer` from the conversation, as a real model would.
 
 `pnpm recall <url>` asks both questions against a host already running;
 `--first` asks only the first and prints the session id, and `pnpm recall
@@ -106,7 +110,7 @@ stop the host mid-run. `RUN_ID` names the run, so sending it again joins that
 run instead of starting another.
 
 ```bash
-SCRIPTED_MODEL=1 TOOL_DELAY_MS=6000 ./scripts/run.sh --node
+AGENT_MODEL=fake/scripted TOOL_DELAY_MS=6000 ./scripts/run.sh --node
 ```
 
 ```bash
@@ -124,32 +128,45 @@ minute later, whether or not a request arrives.
 
 ## Choose a model
 
-Each host calls its platform's own gateway, so the provider keys stay with the
-gateway and the host holds at most the gateway's credential:
+A host registers each provider it has a credential for. Each calls its
+platform's own gateway, so the provider keys stay with the gateway:
 
-| Host            | Gateway               | Credential                                                                     | Default model                 |
-| --------------- | --------------------- | ------------------------------------------------------------------------------ | ----------------------------- |
-| Vercel and Node | Vercel AI Gateway     | The deployment's OIDC token on Vercel, or `AI_GATEWAY_API_KEY`                 | `anthropic/claude-sonnet-5.5` |
-| Cloudflare      | Cloudflare AI Gateway | `CLOUDFLARE_API_KEY`, with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID` | `claude-sonnet-5-5`           |
+| Host            | Provider                | Credential                                                                     | Default model                 |
+| --------------- | ----------------------- | ------------------------------------------------------------------------------ | ----------------------------- |
+| Vercel and Node | `vercel-ai-gateway`     | The deployment's OIDC token on Vercel, or `AI_GATEWAY_API_KEY`                 | `anthropic/claude-sonnet-5.5` |
+| Cloudflare      | `cloudflare-ai-gateway` | `CLOUDFLARE_API_KEY`, with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID` | `claude-sonnet-5-5`           |
+| Any             | `anthropic`             | `ANTHROPIC_API_KEY`                                                            | `claude-sonnet-5-5`           |
+| Any             | `fake`                  | None: for tests and trying the example                                         | `scripted`                    |
 
-`AGENT_MODEL` picks another model from the gateway's catalog; through the
-Vercel AI Gateway that includes models it routes to OpenRouter and other
-providers. A session keeps the model it was created with.
+Two settings pick the models, each as `provider/model`:
+
+- `AGENT_MODEL`, the primary. Unset, it is the default model of the first
+  provider with a credential, Anthropic before the gateway.
+- `AGENT_FALLBACK_MODEL`, which answers when the primary fails before
+  answering, such as `vercel-ai-gateway/openai/gpt-5.6-sol` behind a Claude
+  primary.
+
+```bash
+AGENT_MODEL=vercel-ai-gateway/anthropic/claude-opus-5.5 \
+AGENT_FALLBACK_MODEL=vercel-ai-gateway/anthropic/claude-sonnet-5.5 \
+  ./scripts/run.sh --node
+```
+
+Every session records one model, `router/auto`, a virtual model in the manner
+of Pi's own (`registerVirtualModel` in the coding agent). Each request after a
+user message goes to the primary, and to the fallback if the primary fails
+before it answers; a tool follow-up stays on the model that handled the turn.
+Each response records the model that actually answered. Because a session
+names the router and not a model, changing either setting moves every session
+on the next request, and none is stranded on a model that is gone. Sessions
+created before the router name their own model, and still open while its
+provider is configured.
 
 **On Vercel no key is needed.** The host passes the deployment's own OIDC token
 to AI Gateway, so the deployment holds no provider key: the gateway holds the
 provider credentials, your own (BYOK) or Vercel's. Locally, `vercel env pull`
 writes a development `VERCEL_OIDC_TOKEN`, which the Node host uses the same
 way.
-
-A deployment made before the gateways set `ANTHROPIC_API_KEY`, and a session
-keeps the provider it was created with. So on any host, `ANTHROPIC_API_KEY`
-still calls Anthropic directly, ahead of the gateway: set it only where
-sessions already depend on it.
-
-`SCRIPTED_MODEL=1` swaps the gateway for the fake model, on any host. It is for
-tests and trying the example, never a fallback: a host with no gateway
-credential and no `SCRIPTED_MODEL` refuses to start.
 
 ## Identify the user
 
@@ -230,7 +247,7 @@ on the Sandbox's network policy, outside the VM, or stays in a tool of yours.
 With the fake model, `run: <command>` calls `bash`:
 
 ```bash
-SCRIPTED_MODEL=1 WORKSPACE=virtual pnpm vercel
+AGENT_MODEL=fake/scripted WORKSPACE=virtual pnpm vercel
 pnpm try http://localhost:3000/api/ag-ui thread-1 "run: echo hi > notes.txt && ls"
 ```
 
@@ -245,19 +262,36 @@ sessions in, and Cloudflare's Sandbox SDK has no pi-durable environment yet.
 or Cloudflare, with the managed Introspection platform, feature by feature, and
 says what moving between them takes, in either direction.
 
-## The MCP server
+## MCP servers
 
-The agent's `echo` tool is an MCP client call. Where it goes is a binding:
+The agent's tools are its MCP servers' tools. At start, the agent lists each
+server's tools through [`pi-mcp`](https://www.npmjs.com/package/@earendil-works/pi-mcp),
+Pi's MCP client, and names each one `mcp__<server>__<tool>`, as Pi does.
 
-- **Node and Vercel** call the host's own MCP route over HTTP, the way any
-  remote MCP server is reached. `MCP_URL` points the agent at another server.
-- **Cloudflare** hands the request to its own handler by default, since a
-  Worker need not leave the network to reach itself. Set `MCP_URL` to call a
-  server elsewhere, such as an MCP server deployed as its own Worker.
+- **`hello`** is always there. Node and Vercel call the host's own MCP route
+  over HTTP, the way any remote MCP server is reached; Cloudflare hands the
+  request to its own handler, since a Worker need not leave the network to
+  reach itself. `MCP_URL` points `hello` at another server.
+- **`MCP_SERVERS`** adds more, as JSON in the `mcpServers` shape of Pi's own
+  MCP configuration. Each entry is a streamable HTTP server, with optional
+  `headers` and, on the Vercel and Node hosts, a Vercel Connect `connector`
+  that issues each user's token:
 
-A call may run twice if the host restarts mid-call, so the tool is declared
-`replay: "safe"`. Declare a tool that changes something without it: a call
-cut off by a restart then ends as an error the model sees.
+  ```bash
+  MCP_SERVERS='{"docs": {"url": "https://mcp.example.com/mcp", "connector": "docs"}}'
+  ```
+
+**Code mode.** `MCP_MODE=codemode` puts the MCP tools behind one `codemode`
+tool: the model writes a script that calls `tools.mcp__<server>__<tool>(...)`,
+as many times as it needs, and gets back only what the script returns. It runs
+in a QuickJS sandbox from `pi-codemode`, on every host, and is durable: a
+script cut off by a restart replays its tool results and carries on. The model
+is not offered the MCP tools themselves in this mode.
+
+A tool call may run again if the host restarts mid-call. A tool its server
+annotates `readOnlyHint` or `idempotentHint` is replayed; any other is not,
+and a call cut off by a restart ends as an error the model sees. The `hello`
+server's tools change nothing and say so.
 
 ## Deploy
 
@@ -332,7 +366,9 @@ invariants on what the code did.
 
 - **`just-bash` and `@vercel/sandbox`** resolve to the 3.x versions
   `durable-harness` 0.0.2 declares as its peers; the lockfile holds them there.
-- **Pi 1.7.** The four `@earendil-works` packages move together.
+- **Pi 1.9.** The `@earendil-works` packages move together, those Recipes and
+  `durable-harness` install as peers included: the lockfile holds one copy of
+  each.
 - **`durable-harness` 0.0.2**, the Vercel integration, was built against the
   storage contract `pi-durable` had before 1.5. `hosts/vercel.ts` adapts its
   storage to the current one, in about twenty lines. Remove the adapter when a
@@ -352,11 +388,19 @@ invariants on what the code did.
 pnpm test
 ```
 
-runs `test/`, with `node:test`, on the fake model. It checks that the agent's
-tool reaches a hello MCP server that accepts only a signed request: with the
-session owner's signed JWT, the call is answered and the server sees that
-owner; without one, it is refused. It also checks that a session refuses a
-second user after it is reopened.
+runs `test/`, with `node:test`, on the fake model, end to end over AG-UI. It
+checks that:
+
+- an MCP call reaches a server that accepts only a signed request, with the
+  session owner's signed JWT, and the server sees that owner; an agent without
+  a credential cannot list the server's tools;
+- the router answers with the fallback when the primary fails, and without a
+  fallback the failure reaches the client;
+- the router calls each model with its own provider's stored credential;
+- in code mode the model reaches the MCP tool only through a `codemode`
+  script, and gets its answer;
+- each server's tools are named under that server;
+- a session refuses a second user, also after it is reopened.
 
 ## Checked, and not
 

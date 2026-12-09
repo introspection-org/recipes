@@ -1,11 +1,12 @@
 /**
  * The fake model: a script, not an LLM, for tests and for trying the example
- * with no credential. Hosts use it only when `SCRIPTED_MODEL=1` asks for it. It reads the
+ * with no credential: `AGENT_MODEL=fake/scripted` selects it, and a host
+ * registers the `fake` provider only when a model setting names it. It reads the
  * conversation, as a model does: a tool result gets the answer; `what is 2+2`
  * gets arithmetic, where `last answer` is the previous answer in the
  * conversation, so a later request shows what the session remembered;
  * `run: <command>` a call to `bash`, on a host with a workspace; anything else
- * a call to `echo` with the user's message. That keeps a run resumed in a new
+ * a call to the hello server's `echo`, or a code mode script that calls it. That keeps a run resumed in a new
  * process on the same path.
  */
 import {
@@ -13,9 +14,11 @@ import {
   fauxProvider,
   fauxText,
   fauxToolCall,
+  getCurrentTools,
   type FauxResponseStep,
+  type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import type { ModelChoice } from "../agent/models";
+import type { ProviderSetup } from "../agent/models";
 
 const textOf = (content: unknown): string =>
   typeof content === "string"
@@ -76,9 +79,35 @@ function arithmetic(
   }
 }
 
-export function scriptedModel(): ModelChoice {
-  const faux = fauxProvider({ tokensPerSecond: 40 });
-  const reply: FauxResponseStep = (conversation) => {
+/** The echo tool of the `hello` MCP server, or code mode when the model reaches it only from scripts. */
+function echoCall(conversation: TranscriptContext, message: string) {
+  const names = getCurrentTools(conversation.messages).map((tool) => tool.name);
+  const echo = names.find((name) => name.endsWith("__echo"));
+  if (echo) return fauxToolCall(echo, { message });
+  if (names.includes("codemode"))
+    return fauxToolCall("codemode", {
+      code: `return await tools.mcp__hello__echo({ message: ${JSON.stringify(message)} });`,
+    });
+  throw new Error("The scripted model found no echo tool to call");
+}
+
+/**
+ * The `fake` provider: `fake/scripted` answers with the script above, and
+ * `fake/failing` fails every request, to exercise the fallback. Select one
+ * with `AGENT_MODEL` or `AGENT_FALLBACK_MODEL`, as any other model.
+ */
+export function fakeModels(): ProviderSetup {
+  const faux = fauxProvider({
+    provider: "fake",
+    models: [{ id: "scripted" }, { id: "failing" }],
+    tokensPerSecond: 40,
+  });
+  const reply: FauxResponseStep = (conversation, _options, _state, model) => {
+    if (model.id === "failing")
+      return fauxAssistantMessage([], {
+        stopReason: "error",
+        errorMessage: "fake/failing fails every request",
+      });
     const last = conversation.messages.at(-1);
     if (last?.role === "toolResult") {
       return fauxAssistantMessage(
@@ -106,12 +135,12 @@ export function scriptedModel(): ModelChoice {
     return fauxAssistantMessage(
       [
         fauxText("Let me ask the hello MCP server."),
-        fauxToolCall("echo", { message: textOf(last?.content) }),
+        echoCall(conversation, textOf(last?.content)),
       ],
       { stopReason: "toolUse" },
     );
   };
   // The provider takes a finite script: one step per model call.
   faux.setResponses(Array.from({ length: 1000 }, () => reply));
-  return { provider: faux.provider, modelId: faux.getModel().id };
+  return { provider: faux.provider };
 }
