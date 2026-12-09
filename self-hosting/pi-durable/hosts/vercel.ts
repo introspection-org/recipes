@@ -8,6 +8,7 @@ import { getVercelOidcToken } from "@vercel/oidc";
 import { resumeWith } from "durable-harness/pi-durable";
 import { openHarness } from "../agent/agent";
 import { helloMcp } from "../mcp/connect";
+import { workspaceFrom } from "./workspace";
 
 type Storage = Parameters<typeof Harness.open>[0];
 type Commit = Storage["commit"];
@@ -76,10 +77,16 @@ const mcp = helloMcp(
   { url: process.env.MCP_URL ?? `${origin}/api/mcp` },
 );
 
+const workspace = workspaceFrom({
+  WORKSPACE: process.env.WORKSPACE,
+  SANDBOX_VM_SECONDS: process.env.SANDBOX_VM_SECONDS,
+  SANDBOX_ALLOW: process.env.SANDBOX_ALLOW,
+});
+
 export const open = resumeWith(async (storage) =>
   openHarness(
     batched(storage as unknown as SingleCommitStorage),
     await agentEnv(),
-    { mcp },
+    { mcp, workspace },
   ),
 );

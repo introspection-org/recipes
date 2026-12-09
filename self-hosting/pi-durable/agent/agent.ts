@@ -20,6 +20,7 @@ import {
   defineExtension,
   defineTool,
   Harness,
+  type Extension,
   type HarnessOptions,
 } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
@@ -127,6 +128,7 @@ function arithmetic(
  * conversation, as a model does: a tool result gets the answer; `what is 2+2`
  * gets arithmetic, where `last answer` is the previous answer in the
  * conversation, so a later request shows what the session remembered;
+ * `run: <command>` a call to `bash`, on a host with a workspace;
  * anything else a call to `echo` with the user's message. That keeps a run
  * resumed in a new process on the same path.
  */
@@ -136,7 +138,16 @@ function scriptedModel() {
     const last = conversation.messages.at(-1);
     if (last?.role === "toolResult") {
       return fauxAssistantMessage(
-        `The hello MCP server answered: ${textOf(last.content)}`,
+        last.toolName === "bash"
+          ? `The command printed: ${textOf(last.content)}`
+          : `The hello MCP server answered: ${textOf(last.content)}`,
+      );
+    }
+    const command = /^\s*run:\s*(.+)$/is.exec(textOf(last?.content))?.[1];
+    if (command) {
+      return fauxAssistantMessage(
+        [fauxText("Running it."), fauxToolCall("bash", { command })],
+        { stopReason: "toolUse" },
       );
     }
     const previous = conversation.messages
@@ -178,6 +189,11 @@ export interface AgentEnv {
 export interface AgentHost extends Pick<HarnessOptions, "onWake"> {
   /** Where the agent's MCP server is. */
   mcp: McpBinding;
+  /** A shell and files for the model: the tools, and the environment they run on. Unset, the agent has neither. */
+  workspace?: {
+    env: NonNullable<HarnessOptions["env"]>;
+    tools: Extension;
+  };
 }
 
 type Storage = Parameters<typeof Harness.open>[0];
@@ -233,9 +249,10 @@ export async function openHarness(
       tools: [echoTool(host.mcp, Number(env.TOOL_DELAY_MS ?? 0) || 0)],
     }),
   );
+  if (host.workspace) registry.install(host.workspace.tools);
   const harness = await Harness.open(
     storage,
-    { models, registry, onWake: host.onWake },
+    { models, registry, onWake: host.onWake, env: host.workspace?.env },
     context,
   );
   // `root()` records the agent's choices on first use and returns the same conversation after.

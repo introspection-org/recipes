@@ -7,6 +7,7 @@
 #   AI_GATEWAY_API_KEY, OPENROUTER_API_KEY, ANTHROPIC_API_KEY
 #                      use a real model, through the first one set; a scripted one answers without any
 #   AUTH_ISSUER        require a user's JWT from this issuer (AUTH_JWKS_URL, AUTH_AUDIENCE to override)
+#   WORKSPACE          give the model a shell on the Vercel host: virtual or sandbox
 #   HELLO_MCP_CONNECTOR call the authenticated public hello MCP through this Vercel Connect connector (Node, Vercel)
 #   TOOL_DELAY_MS      make the tool wait, to leave time to stop the host mid-run
 #   MCP_URL            call an MCP server other than the host's own

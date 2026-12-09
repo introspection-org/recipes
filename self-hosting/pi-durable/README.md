@@ -193,6 +193,54 @@ Vercel: the harness is your code, not the model's. Commands the model writes
 belong in a Vercel Sandbox, whose network policy can inject a credential at its
 firewall so that code never sees it.
 
+## Give the agent a shell
+
+On the Vercel host, `WORKSPACE` gives the model Pi's own `read`, `write`,
+`edit` and `bash` tools on a workspace of the session's own. Commands never run
+on the Function's disk, processes or environment.
+
+| `WORKSPACE` | What `bash` runs on                                                                                            | Files                                                                                      | What it costs                                                                      |
+| ----------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| unset       | Nothing: the agent has the `echo` tool only                                                                    | None                                                                                       | Nothing more                                                                       |
+| `virtual`   | just-bash, a bash interpreter in JavaScript: builtins and text tools, no network, no `git`, `node` or `python` | In the session's log: each call's changes commit with its result, so they survive restarts | Function time only                                                                 |
+| `sandbox`   | A Vercel Sandbox VM: a full Linux shell, with packages installed on demand                                     | On a Drive of the session's, which outlives every VM                                       | VM time, only once a command runs: a session that never uses the shell boots no VM |
+
+The sandbox is sized to keep its cost small: 1 vCPU, kept warm for a minute
+after a turn so a quick follow-up attaches without booting again, and
+`SANDBOX_VM_SECONDS` of VM time per session (default 900) before its calls
+fail. Its network reaches package registries and GitHub only; set
+`SANDBOX_ALLOW` to a comma-separated list of hosts to change that. The VM
+holds no credential: a command that needs one gets it from a header transform
+on the Sandbox's network policy, outside the VM, or stays in a tool of yours.
+
+With the scripted model, `run: <command>` calls `bash`:
+
+```bash
+WORKSPACE=virtual pnpm vercel
+pnpm try http://localhost:3000/api/ag-ui thread-1 "run: echo hi > notes.txt && ls"
+```
+
+The sandbox needs a linked Vercel project (`vercel link`); without one each
+call answers that it was not run and why. The Node and Cloudflare hosts have no
+workspace: the virtual one needs the Workflow World the Vercel host stores its
+sessions in, and Cloudflare's Sandbox SDK has no pi-durable environment yet.
+
+## When to move to the managed platform
+
+A shell is where self-hosting stops being the cheap option. Each piece is
+buildable on Vercel or Cloudflare, but together they are what the managed
+platform runs: a sandbox per task with the Recipe and its toolchain baked in,
+egress allowlists and credential injection per task, the identity behind those
+credentials, telemetry from inside the sandbox, and recovery when a sandbox
+stalls.
+
+| Your agent needs                                                                                    | Run it                                                  |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| Conversation, model calls, MCP tools                                                                | Self-hosted on a serverless host, as here: the cheapest |
+| Scratch files                                                                                       | Self-hosted, with `WORKSPACE=virtual`                   |
+| A real shell now and then: `git`, package installs, running code                                    | Self-hosted with `WORKSPACE=sandbox`, or managed        |
+| A shell as its working environment, isolation per customer, or improvement from production evidence | Managed                                                 |
+
 ## The MCP server
 
 The agent's `echo` tool is an MCP client call. Where it goes is a binding:
@@ -277,6 +325,8 @@ invariants on what the code did.
 
 ## Versions
 
+- **`just-bash` and `@vercel/sandbox` stay on their 3.x lines**, the major
+  versions `durable-harness` 0.0.2 declares as its peers.
 - **Pi 1.7.** The four `@earendil-works` packages move together.
 - **`durable-harness` 0.0.2**, the Vercel integration, was built against the
   storage contract `pi-durable` had before 1.5. `hosts/vercel.ts` adapts its
@@ -318,8 +368,14 @@ second user with `403`, also after it is reopened; and with
 `HELLO_MCP_CONNECTOR` set and no Vercel credential, the tool reports the
 missing OIDC token to the model.
 
+On the Vercel host under `next dev`, with `WORKSPACE=virtual`: `bash` runs,
+and a file it wrote is read back on the next turn and after the host restarts.
+With `WORKSPACE=sandbox` and no linked project, a call answers that it was not
+run and names the missing project.
+
 Not checked: a real model, a run resumed on a deployed host, and on Vercel a
 run resumed by the World's queue with no request. Nor, since they need a
 Vercel project: AI Gateway with the OIDC token or a key, OpenRouter with a key,
-a Vercel Connect connector for the hello MCP and its authorization link, a real
+a Vercel Connect connector for the hello MCP and its authorization link,
+a Vercel Sandbox VM, a real
 Supabase token, and identity on the Cloudflare and Vercel hosts.
