@@ -8,6 +8,7 @@
 #   CLOUDFLARE_API_KEY, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_GATEWAY_ID
 #                      a real model through Cloudflare AI Gateway (Cloudflare)
 #   SCRIPTED_MODEL=1   the scripted model instead, which needs no credential
+#   ANTHROPIC_API_KEY  Anthropic directly, ahead of the gateway, for sessions created with it (all hosts)
 #   AUTH_ISSUER        require a user's JWT from this issuer (AUTH_JWKS_URL, AUTH_AUDIENCE to override)
 #   WORKSPACE          give the model a shell on the Vercel host: virtual or sandbox
 #   HELLO_MCP_CONNECTOR call the authenticated public hello MCP through this Vercel Connect connector (Node, Vercel)
@@ -35,7 +36,7 @@ if [ "$host" = cloudflare ]; then
   (
     umask 077
     : >.dev.vars
-    for name in SCRIPTED_MODEL CLOUDFLARE_API_KEY CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_GATEWAY_ID AGENT_MODEL AUTH_ISSUER AUTH_JWKS_URL AUTH_AUDIENCE TOOL_DELAY_MS MCP_URL; do
+    for name in SCRIPTED_MODEL ANTHROPIC_API_KEY CLOUDFLARE_API_KEY CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_GATEWAY_ID AGENT_MODEL AUTH_ISSUER AUTH_JWKS_URL AUTH_AUDIENCE TOOL_DELAY_MS MCP_URL; do
       eval "value=\${$name-}"
       [ -z "$value" ] || printf '%s="%s"\n' "$name" "$value" >>.dev.vars
     done
