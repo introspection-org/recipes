@@ -6,7 +6,7 @@
  * gets arithmetic, where `last answer` is the previous answer in the
  * conversation, so a later request shows what the session remembered;
  * `run: <command>` a call to `bash`, on a host with a workspace; anything else
- * a call to the hello server's `echo`, or a code mode script that calls it. That keeps a run resumed in a new
+ * a call to the hello server's `echo`, or a code mode script that calls it, or for its link when it is not connected. That keeps a run resumed in a new
  * process on the same path.
  */
 import {
@@ -84,6 +84,9 @@ function echoCall(conversation: TranscriptContext, message: string) {
   const names = getCurrentTools(conversation.messages).map((tool) => tool.name);
   const echo = names.find((name) => name.endsWith("__echo"));
   if (echo) return fauxToolCall(echo, { message });
+  // A server the user has not connected offers only the tool that returns the link.
+  const connect = names.find((name) => name.endsWith("__connect"));
+  if (connect) return fauxToolCall(connect, {});
   if (names.includes("codemode"))
     return fauxToolCall("codemode", {
       code: `return await tools.mcp__hello__echo({ message: ${JSON.stringify(message)} });`,

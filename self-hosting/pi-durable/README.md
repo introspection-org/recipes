@@ -211,11 +211,13 @@ vercel connect create example-server.modelcontextprotocol.io --name hello-mcp
 vercel connect list   # the connector id to use below
 ```
 
-Set `HELLO_MCP_CONNECTOR` to that id. The `echo` tool then asks Connect for a
-token on each call, as the session's owner when it has one and as the app when
-it does not, and sends it as a bearer token. A user who has not connected yet
-gets a tool error carrying Connect's authorization link, which the model
-passes on. The deployment authenticates to Connect with its OIDC token, so
+Set `HELLO_MCP_CONNECTOR` to that id. The agent then asks Connect for a token
+as the session's owner when it has one and as the app when it does not, both to
+list the server's tools and on each call, and sends it as a bearer token, so a
+connector only users have granted needs no grant for the app. Until the owner
+has connected, the server offers one tool, `mcp__hello__connect`, that returns
+Connect's authorization link for the model to pass on; the next request lists
+the real tools. The deployment authenticates to Connect with its OIDC token, so
 this works on Vercel, and on Node after `vercel env pull`; the Cloudflare host
 keeps its own MCP server.
 

@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createRegistry } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { serveAgUi } from "@introspection-ai/recipes/ag-ui";
 import {
@@ -24,12 +25,17 @@ import { createModels, type Provider } from "@earendil-works/pi-ai/models";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import { generateKeyPair, jwtVerify, SignJWT } from "jose";
-import { agentOn, openHarness } from "../agent/agent";
+import { admit, agentOn, openHarness } from "../agent/agent";
 import { claimSession, Unauthorized, type Principal } from "../agent/identity";
 import { installModels, ROUTER } from "../agent/models";
 import { hostModels, type ModelEnv } from "../hosts/model";
 import { serveMcp } from "../mcp/server";
-import { mcpExtensions, type McpOptions, type McpServer } from "../mcp/tools";
+import {
+  AuthorizationRequired,
+  McpTools,
+  type McpOptions,
+  type McpServer,
+} from "../mcp/tools";
 
 const ISSUER = "https://issuer.test";
 const AUDIENCE = "https://hello.test/mcp";
@@ -80,7 +86,7 @@ async function openAgent(
     await openNodeSqliteStorage(join(dir, "thread.sqlite")),
     { models: hostModels([], options.models ?? scripted, "a model"), mcp },
   );
-  if (options.owner) await claimSession(harness, options.owner);
+  await admit(harness, options.owner);
   return { harness, agent: await agentOn(harness) };
 }
 
@@ -162,6 +168,61 @@ test("a server that requires a signed identity refuses an agent without one", as
   assert.deepEqual(seen, []);
 });
 
+test("a connector only users have granted lists its tools for the session's owner", async () => {
+  const seen: string[] = [];
+  const { harness, agent } = await openAgent(
+    {
+      servers: {
+        hello: {
+          url: AUDIENCE,
+          fetch: guardedServer(seen),
+          authorization: async (owner) => {
+            if (!owner)
+              throw new AuthorizationRequired(
+                "This app has not connected hello yet.",
+              );
+            return signedFor(owner);
+          },
+        },
+      },
+    },
+    { owner: alice },
+  );
+  const events = await turn(agent, "hello");
+  assert.match(events, /Echo: hello/);
+  assert.ok(
+    seen.includes("tools/list alice"),
+    "tools were not listed for alice",
+  );
+  assert.ok(
+    !seen.some((entry) => entry.endsWith(" app")),
+    "a request went as the app",
+  );
+  await harness.close(BACKGROUND_CONTEXT);
+});
+
+test("a user who has not connected a server gets the link from the agent", async () => {
+  const { harness, agent } = await openAgent(
+    {
+      servers: {
+        hello: {
+          url: AUDIENCE,
+          authorization: async () => {
+            throw new AuthorizationRequired(
+              "The user has not connected hello yet. Ask them to open https://connect.test/hello, then try again.",
+            );
+          },
+        },
+      },
+    },
+    { owner: alice },
+  );
+  const events = await turn(agent, "hello");
+  assert.match(events, /"toolCallName":"mcp__hello__connect"/);
+  assert.match(textIn(events), /https:\/\/connect\.test\/hello/);
+  await harness.close(BACKGROUND_CONTEXT);
+});
+
 test("the router answers with the fallback when the primary fails", async () => {
   const { harness, agent } = await openAgent(
     { servers: { hello } },
@@ -233,12 +294,20 @@ test("in code mode the model calls MCP tools from a script", async () => {
 });
 
 test("each MCP server's tools are listed under its own name", async () => {
-  const extensions = await mcpExtensions({
-    servers: { hello, docs: { url: "https://docs.test/mcp", fetch: serveMcp } },
-  });
-  const names = extensions.flatMap((extension) =>
-    (extension.tools ?? []).map((tool) => tool.name),
-  );
+  const registry = createRegistry();
+  await new McpTools(
+    {
+      servers: {
+        hello,
+        docs: { url: "https://docs.test/mcp", fetch: serveMcp },
+      },
+    },
+    registry,
+  ).list(undefined);
+  const names = registry
+    .snapshot()
+    .tools()
+    .map(({ tool }) => tool.name);
   assert.deepEqual(names.sort(), [
     "mcp__docs__echo",
     "mcp__docs__get_greeting",

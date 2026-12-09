@@ -7,9 +7,8 @@ import type { Harness, Wake } from "@earendil-works/pi-durable";
 import { openDurableObjectSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
 import { serveAgUi, type AgUiAgent } from "@introspection-ai/recipes/ag-ui";
 import { createInlineCodemodeSandbox } from "@earendil-works/pi-codemode/cloudflare";
-import { agentOn, openHarness } from "../agent/agent";
+import { admit, agentOn, openHarness } from "../agent/agent";
 import {
-  claimSession,
   threadKey,
   Unauthorized,
   unauthorizedResponse,
@@ -95,13 +94,14 @@ export class AgentThread extends DurableObject<Env> {
 
   override async fetch(request: Request): Promise<Response> {
     const sent = request.headers.get(PRINCIPAL_HEADER);
-    if (sent) {
-      try {
-        await claimSession(this.#harness, JSON.parse(sent) as Principal);
-      } catch (error) {
-        if (error instanceof Unauthorized) return unauthorizedResponse(error);
-        throw error;
-      }
+    try {
+      await admit(
+        this.#harness,
+        sent ? (JSON.parse(sent) as Principal) : undefined,
+      );
+    } catch (error) {
+      if (error instanceof Unauthorized) return unauthorizedResponse(error);
+      throw error;
     }
     return serveAgUi(this.#agent, request);
   }

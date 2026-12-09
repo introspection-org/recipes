@@ -11,7 +11,7 @@ import {
   type ConnectTokenSubject,
 } from "@vercel/connect";
 import type { Principal } from "../agent/identity";
-import type { McpServer } from "./tools";
+import { AuthorizationRequired, type McpServer } from "./tools";
 
 export function connectAuthorization(
   connector: string,
@@ -24,10 +24,10 @@ export function connectAuthorization(
       return await getToken(connector, { subject });
     } catch (error) {
       if (!(error instanceof UserAuthorizationRequiredError)) throw error;
-      // The tool's error reaches the model, which passes the link on to the user.
+      // The model gets this as a tool's result and passes the link on to the user.
       const { url } = await startAuthorization(connector, { subject });
-      throw new Error(
-        `The user has not connected ${connector} yet. Ask them to open ${url}, then try again.`,
+      throw new AuthorizationRequired(
+        `${owner ? "The user has" : "This app has"} not connected ${connector} yet. Ask them to open ${url}, then try again.`,
         { cause: error },
       );
     }

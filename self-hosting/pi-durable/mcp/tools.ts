@@ -22,6 +22,7 @@ import {
   defineExtension,
   defineTool,
   type Extension,
+  type Registry,
   type ToolExecutionApi,
 } from "@earendil-works/pi-durable";
 import { unsafe } from "@earendil-works/pi-schema";
@@ -135,18 +136,81 @@ function mcpTool(
   });
 }
 
-/** One extension per server, from its `tools/list`, and code mode over them when asked. */
-export async function mcpExtensions(options: McpOptions): Promise<Extension[]> {
-  if (options.mode === "codemode" && !options.sandbox)
-    throw new Error("MCP code mode needs a sandbox to run scripts");
-  const taken = new Set<string>();
-  const extensions: Extension[] = [];
-  for (const [serverName, server] of Object.entries(options.servers)) {
-    // Listing is the app's, before any user: a server that lists only for a user needs `tools` declared otherwise.
-    const client = await connect(
-      server,
-      await server.authorization?.(undefined),
-    );
+/**
+ * Thrown by `McpServer.authorization` when the session's owner, or the app,
+ * has not connected the server yet. The message is for the user, with the link
+ * they open to connect it.
+ */
+export class AuthorizationRequired extends Error {}
+
+/** Whom a server's tools were listed for, and whether it let them list. */
+interface Listing {
+  owner: string;
+  connected: boolean;
+  names: string[];
+}
+
+/**
+ * The MCP servers' tools in one session's registry. A server whose calls carry
+ * a token is listed for the session's owner once there is one, so a connector
+ * only users have granted needs no grant for the app; one the owner has not
+ * connected offers a single tool that returns the link to connect it.
+ */
+export class McpTools {
+  readonly #listings = new Map<string, Listing>();
+
+  constructor(
+    readonly options: McpOptions,
+    readonly registry: Registry,
+  ) {
+    if (options.mode === "codemode") {
+      if (!options.sandbox)
+        throw new Error("MCP code mode needs a sandbox to run scripts");
+      registry.install(createCodemodeExtension({ sandbox: options.sandbox }));
+    }
+  }
+
+  /** List what can have changed since the last call: a server listed for no owner, or one not yet connected. */
+  async list(owner: Principal | undefined): Promise<void> {
+    for (const [serverName, server] of Object.entries(this.options.servers)) {
+      const key =
+        server.authorization && owner ? `${owner.issuer}|${owner.subject}` : "";
+      const listed = this.#listings.get(serverName);
+      if (listed?.connected && listed.owner === key) continue;
+      this.registry.install(
+        await this.#extension(serverName, server, owner, key),
+      );
+    }
+  }
+
+  async #extension(
+    serverName: string,
+    server: McpServer,
+    owner: Principal | undefined,
+    key: string,
+  ): Promise<Extension> {
+    const taken = (candidate: string) =>
+      [...this.#listings].some(
+        ([name, listing]) =>
+          name !== serverName && listing.names.includes(candidate),
+      );
+    let token: string | undefined;
+    try {
+      token = await server.authorization?.(owner);
+    } catch (error) {
+      if (!(error instanceof AuthorizationRequired)) throw error;
+      const name = createMcpToolName(serverName, "connect", taken);
+      this.#listings.set(serverName, {
+        owner: key,
+        connected: false,
+        names: [name],
+      });
+      return defineExtension({
+        name: `mcp-${serverName}`,
+        tools: [connectTool(name, serverName, error.message)],
+      });
+    }
+    const client = await connect(server, token);
     let tools: Tool[];
     let instructions: string | undefined;
     try {
@@ -155,24 +219,36 @@ export async function mcpExtensions(options: McpOptions): Promise<Extension[]> {
     } finally {
       await client.close();
     }
-    extensions.push(
-      defineExtension({
-        name: `mcp-${serverName}`,
-        namespace: {
-          name: mcpNamespace(serverName),
-          description: mcpServerSummary(server.description, instructions),
-        },
-        tools: tools.map((tool) => {
-          const name = createMcpToolName(serverName, tool.name, (candidate) =>
-            taken.has(candidate),
-          );
-          taken.add(name);
-          return mcpTool(name, server, serverName, tool, options);
-        }),
-      }),
+    const names = tools.map((tool) =>
+      createMcpToolName(serverName, tool.name, taken),
     );
+    this.#listings.set(serverName, { owner: key, connected: true, names });
+    return defineExtension({
+      name: `mcp-${serverName}`,
+      namespace: {
+        name: mcpNamespace(serverName),
+        description: mcpServerSummary(server.description, instructions),
+      },
+      tools: tools.map((tool, at) =>
+        mcpTool(names[at]!, server, serverName, tool, this.options),
+      ),
+    });
   }
-  if (options.mode === "codemode")
-    extensions.push(createCodemodeExtension({ sandbox: options.sandbox! }));
-  return extensions;
+}
+
+/** Offered in place of a server's tools until it is connected: the link, for the model to pass on. */
+function connectTool(name: string, serverName: string, message: string) {
+  return defineTool({
+    name,
+    description: `The ${serverName} MCP server is not connected. Call this for the link the user opens to connect it.`,
+    parameters: unsafe<Record<string, unknown>>({
+      type: "object",
+      properties: {},
+    }),
+    replay: "safe",
+    execute: async () => ({
+      output: [{ type: "text" as const, text: message }],
+      isError: true,
+    }),
+  });
 }

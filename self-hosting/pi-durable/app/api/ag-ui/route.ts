@@ -1,9 +1,8 @@
 import { EventType } from "@ag-ui/core";
 import { acquireHarness } from "durable-harness/pi-durable";
 import { serveAgUi, type AgUiAgent } from "@introspection-ai/recipes/ag-ui";
-import { agentOn } from "../../../agent/agent";
+import { admit, agentOn } from "../../../agent/agent";
 import {
-  claimSession,
   threadKey,
   Unauthorized,
   unauthorizedResponse,
@@ -43,7 +42,7 @@ async function run(request: Request): Promise<Response> {
     typeof body?.threadId === "string" && body.threadId
       ? body.threadId
       : "default";
-  // A session id reaches the session directly; claimSession below refuses one another user owns.
+  // A session id reaches the session directly; admit below refuses one another user owns.
   const key = threadKey(principal, threadId);
   const known = threadId.startsWith(SESSION_PREFIX)
     ? threadId
@@ -52,7 +51,7 @@ async function run(request: Request): Promise<Response> {
   const sessionId = lease.storage.sessionId;
   let started = false;
   try {
-    if (principal) await claimSession(lease.harness, principal);
+    await admit(lease.harness, principal);
     sessions.set(key, sessionId);
     const agent = await agentOn(lease.harness);
     const leased: AgUiAgent = {

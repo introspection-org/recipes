@@ -99,6 +99,17 @@ export async function claimSession(
     throw new Unauthorized(403, "This session belongs to another user");
 }
 
+/** The session's owner, once a verified request has claimed it. */
+export async function sessionOwner(
+  harness: Harness,
+): Promise<Principal | undefined> {
+  const { issuer, subject } = await harness.commit(
+    async (tx) => ({ ...(await tx.doc(owner)) }),
+    BACKGROUND_CONTEXT,
+  );
+  return subject ? { issuer, subject } : undefined;
+}
+
 /** A stable storage name for one user's thread, so two users' thread ids never meet. */
 export function threadKey(
   principal: Principal | undefined,

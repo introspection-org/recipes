@@ -6,9 +6,8 @@ import { join } from "node:path";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import type { Harness } from "@earendil-works/pi-durable";
 import { serveAgUi, type AgUiAgent } from "@introspection-ai/recipes/ag-ui";
-import { agentOn, openHarness } from "../agent/agent";
+import { admit, agentOn, openHarness } from "../agent/agent";
 import {
-  claimSession,
   threadKey,
   Unauthorized,
   unauthorizedResponse,
@@ -100,7 +99,7 @@ async function serveRun(request: Request, body: Buffer): Promise<Response> {
         ? createHash("sha256").update(key).digest("hex")
         : encodeURIComponent(threadId),
     );
-    if (principal) await claimSession(harness, principal);
+    await admit(harness, principal);
     return await serveAgUi(agent, request);
   } catch (error) {
     if (error instanceof Unauthorized) return unauthorizedResponse(error);
