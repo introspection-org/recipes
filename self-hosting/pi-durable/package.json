@@ -14,7 +14,8 @@
     "recall": "node scripts/recall.mjs",
     "recall:restart": "./scripts/recall-restart.sh",
     "assumptions": "node scripts/assumptions.mjs",
-    "conformance": "node scripts/conformance.mjs"
+    "conformance": "node scripts/conformance.mjs",
+    "test": "tsx --test test/*.test.ts"
   },
   "dependencies": {
     "@ag-ui/core": ">=1.0.5",

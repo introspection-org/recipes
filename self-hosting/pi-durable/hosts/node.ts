@@ -15,18 +15,21 @@ import {
   verifyRequest,
   type Principal,
 } from "../agent/identity";
+import { vercelAIGateway } from "../agent/models";
+import { chooseModel } from "./model";
 import { helloMcp } from "../mcp/connect";
 import { serveMcp } from "../mcp/server";
 
-const agentEnv = {
-  // `vercel env pull` writes a development OIDC token, which AI Gateway accepts in place of a key.
-  AI_GATEWAY_API_KEY:
+const agentEnv = { TOOL_DELAY_MS: process.env.TOOL_DELAY_MS };
+// `vercel env pull` writes a development OIDC token, which AI Gateway accepts in place of a key.
+const model = chooseModel(
+  vercelAIGateway(
     process.env.AI_GATEWAY_API_KEY ?? process.env.VERCEL_OIDC_TOKEN,
-  OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
-  ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
-  AGENT_MODEL: process.env.AGENT_MODEL,
-  TOOL_DELAY_MS: process.env.TOOL_DELAY_MS,
-};
+    process.env.AGENT_MODEL,
+  ),
+  process.env.SCRIPTED_MODEL,
+  "AI_GATEWAY_API_KEY (or run `vercel env pull`)",
+);
 const port = Number(process.env.PORT ?? 8787);
 // Over the network, as any MCP server is reached: this one happens to be served below.
 const identityEnv = {
@@ -56,7 +59,7 @@ function threadFor(key: string) {
     // Hashed: a user's issuer and subject are not file names.
     const file = createHash("sha256").update(key).digest("hex");
     thread = openNodeSqliteStorage(join(dataDir, `${file}.sqlite`))
-      .then((storage) => openHarness(storage, agentEnv, { mcp }))
+      .then((storage) => openHarness(storage, agentEnv, { model, mcp }))
       .then(async (harness) => {
         // Continue a run the last process left unfinished.
         harness.resume();

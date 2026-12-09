@@ -7,6 +7,8 @@ import type { Harness } from "@earendil-works/pi-durable";
 import { getVercelOidcToken } from "@vercel/oidc";
 import { resumeWith } from "durable-harness/pi-durable";
 import { openHarness } from "../agent/agent";
+import { vercelAIGateway } from "../agent/models";
+import { chooseModel } from "./model";
 import { helloMcp } from "../mcp/connect";
 import { workspaceFrom } from "./workspace";
 
@@ -49,20 +51,22 @@ function batched(storage: SingleCommitStorage): Storage {
   });
 }
 
+const agentEnv = { TOOL_DELAY_MS: process.env.TOOL_DELAY_MS };
+
 /**
  * Read at each open: on Vercel the gateway credential is the deployment's OIDC
  * token, which is short-lived and arrives with the request being served.
  */
-async function agentEnv() {
-  return {
-    AI_GATEWAY_API_KEY:
+async function model() {
+  return chooseModel(
+    vercelAIGateway(
       process.env.AI_GATEWAY_API_KEY ??
-      (process.env.VERCEL ? await getVercelOidcToken() : undefined),
-    OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
-    ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
-    AGENT_MODEL: process.env.AGENT_MODEL,
-    TOOL_DELAY_MS: process.env.TOOL_DELAY_MS,
-  };
+        (process.env.VERCEL ? await getVercelOidcToken() : undefined),
+      process.env.AGENT_MODEL,
+    ),
+    process.env.SCRIPTED_MODEL,
+    "AI_GATEWAY_API_KEY, or deploy to Vercel",
+  );
 }
 
 // The MCP server is the route beside the agent's, reached over the network as any other is.
@@ -84,9 +88,9 @@ const workspace = workspaceFrom({
 });
 
 export const open = resumeWith(async (storage) =>
-  openHarness(
-    batched(storage as unknown as SingleCommitStorage),
-    await agentEnv(),
-    { mcp, workspace },
-  ),
+  openHarness(batched(storage as unknown as SingleCommitStorage), agentEnv, {
+    model: await model(),
+    mcp,
+    workspace,
+  }),
 );

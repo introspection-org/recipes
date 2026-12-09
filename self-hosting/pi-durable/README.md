@@ -16,8 +16,12 @@ same way.
 
 Everything else is shared:
 
-- `agent/agent.ts` is the agent: its tool, its model, and `openHarness()`,
-  which each host calls with its own storage.
+- `agent/agent.ts` is the agent: its tool and `openHarness()`, which each host
+  calls with its own storage and model. `agent/models.ts` is each host's
+  gateway.
+- `fake/model.ts` is the fake: a scripted model that stands in for an LLM in
+  tests and when trying the example without a key. Nothing under `agent/`
+  imports it; `hosts/model.ts` picks it only when `SCRIPTED_MODEL=1`.
 - `mcp/server.ts` is the MCP server: `echo` and `get_greeting` over streamable
   HTTP, stateless. `mcp/client.ts` is how the agent's tool calls it.
 - `createDurableAgUiAgent` from `@introspection-ai/recipes/ag-ui` serves the
@@ -32,26 +36,27 @@ adapter makes possible.
 
 ## Run it locally
 
-No credential is needed: without `ANTHROPIC_API_KEY`, a scripted model answers
-every message by calling `echo` on the MCP server and reporting what came
-back.
+No credential is needed with `SCRIPTED_MODEL=1`: the fake model in
+`fake/model.ts` answers every message by calling `echo` on the MCP server and
+reporting what came back. Without it, a host needs its gateway's key (see
+[Choose a model](#choose-a-model)) and refuses to start without one.
 
 One command installs the example and starts a host. Pick one:
 
 ```bash
-./scripts/run.sh --node
+SCRIPTED_MODEL=1 ./scripts/run.sh --node
 ```
 
 ```bash
-./scripts/run.sh --cloudflare
+SCRIPTED_MODEL=1 ./scripts/run.sh --cloudflare
 ```
 
 ```bash
-./scripts/run.sh --vercel
+SCRIPTED_MODEL=1 ./scripts/run.sh --vercel
 ```
 
 The script runs `pnpm install` and starts the host. It takes its settings from
-the environment, never from arguments: `ANTHROPIC_API_KEY` for a real model,
+the environment, never from arguments: `SCRIPTED_MODEL` or a gateway key,
 `TOOL_DELAY_MS` and `MCP_URL` as described below. For Cloudflare it writes
 them to `.dev.vars`, which is where `wrangler dev` reads a Worker's variables.
 
@@ -82,8 +87,8 @@ It asks for N in a terminal, reads it from `NUMBER`, or picks one. It fails
 unless a different process answers the follow-up, and it checks each request
 body: the follow-up carries the one new user message and no history. Last, it
 asks the same follow-up on a session never asked, which must find no last
-answer. The scripted model reads `last answer` from the conversation, as a
-real model would, so `ANTHROPIC_API_KEY` is ignored here.
+answer. It runs the host with `SCRIPTED_MODEL=1`; the fake model reads `last
+answer` from the conversation, as a real model would.
 
 `pnpm recall <url>` asks both questions against a host already running;
 `--first` asks only the first and prints the session id, and `pnpm recall
@@ -101,7 +106,7 @@ stop the host mid-run. `RUN_ID` names the run, so sending it again joins that
 run instead of starting another.
 
 ```bash
-TOOL_DELAY_MS=6000 ./scripts/run.sh --node
+SCRIPTED_MODEL=1 TOOL_DELAY_MS=6000 ./scripts/run.sh --node
 ```
 
 ```bash
@@ -119,23 +124,27 @@ minute later, whether or not a request arrives.
 
 ## Choose a model
 
-With no key the scripted model answers. Set one key and the agent uses that
-provider, taking the first of these that is set:
+Each host calls its platform's own gateway, so the provider keys stay with the
+gateway and the host holds at most the gateway's credential:
 
-| Variable             | Provider          | Default model                 |
-| -------------------- | ----------------- | ----------------------------- |
-| `AI_GATEWAY_API_KEY` | Vercel AI Gateway | `anthropic/claude-sonnet-5.5` |
-| `OPENROUTER_API_KEY` | OpenRouter        | `anthropic/claude-sonnet-5.5` |
-| `ANTHROPIC_API_KEY`  | Anthropic         | `claude-sonnet-5-5`           |
+| Host            | Gateway               | Credential                                                                     | Default model                 |
+| --------------- | --------------------- | ------------------------------------------------------------------------------ | ----------------------------- |
+| Vercel and Node | Vercel AI Gateway     | The deployment's OIDC token on Vercel, or `AI_GATEWAY_API_KEY`                 | `anthropic/claude-sonnet-5.5` |
+| Cloudflare      | Cloudflare AI Gateway | `CLOUDFLARE_API_KEY`, with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID` | `claude-sonnet-5-5`           |
 
-`AGENT_MODEL` picks another model from the provider's catalog. A session keeps
-the model it was created with.
+`AGENT_MODEL` picks another model from the gateway's catalog; through the
+Vercel AI Gateway that includes models it routes to OpenRouter and other
+providers. A session keeps the model it was created with.
 
 **On Vercel no key is needed.** The host passes the deployment's own OIDC token
 to AI Gateway, so the deployment holds no provider key: the gateway holds the
 provider credentials, your own (BYOK) or Vercel's. Locally, `vercel env pull`
 writes a development `VERCEL_OIDC_TOKEN`, which the Node host uses the same
 way.
+
+`SCRIPTED_MODEL=1` swaps the gateway for the fake model, on any host. It is for
+tests and trying the example, never a fallback: a host with no gateway
+credential and no `SCRIPTED_MODEL` refuses to start.
 
 ## Identify the user
 
@@ -213,10 +222,10 @@ fail. Its network reaches package registries and GitHub only; set
 holds no credential: a command that needs one gets it from a header transform
 on the Sandbox's network policy, outside the VM, or stays in a tool of yours.
 
-With the scripted model, `run: <command>` calls `bash`:
+With the fake model, `run: <command>` calls `bash`:
 
 ```bash
-WORKSPACE=virtual pnpm vercel
+SCRIPTED_MODEL=1 WORKSPACE=virtual pnpm vercel
 pnpm try http://localhost:3000/api/ag-ui thread-1 "run: echo hi > notes.txt && ls"
 ```
 
@@ -227,19 +236,9 @@ sessions in, and Cloudflare's Sandbox SDK has no pi-durable environment yet.
 
 ## When to move to the managed platform
 
-A shell is where self-hosting stops being the cheap option. Each piece is
-buildable on Vercel or Cloudflare, but together they are what the managed
-platform runs: a sandbox per task with the Recipe and its toolchain baked in,
-egress allowlists and credential injection per task, the identity behind those
-credentials, telemetry from inside the sandbox, and recovery when a sandbox
-stalls.
-
-| Your agent needs                                                                                    | Run it                                                  |
-| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| Conversation, model calls, MCP tools                                                                | Self-hosted on a serverless host, as here: the cheapest |
-| Scratch files                                                                                       | Self-hosted, with `WORKSPACE=virtual`                   |
-| A real shell now and then: `git`, package installs, running code                                    | Self-hosted with `WORKSPACE=sandbox`, or managed        |
-| A shell as its working environment, isolation per customer, or improvement from production evidence | Managed                                                 |
+[`../PLATFORM.md`](../PLATFORM.md) compares this example, built out on Vercel
+or Cloudflare, with the managed Introspection platform, feature by feature, and
+says what moving between them takes, in either direction.
 
 ## The MCP server
 
@@ -258,14 +257,15 @@ cut off by a restart then ends as an error the model sees.
 ## Deploy
 
 **Cloudflare.** `pnpm cloudflare:deploy`. Set the model key with
-`wrangler secret put ANTHROPIC_API_KEY`. A first deployment to a new
+`wrangler secret put CLOUDFLARE_API_KEY`, and the account and gateway ids as
+variables. A first deployment to a new
 `workers.dev` subdomain refuses TLS connections for a few minutes, until its
 certificate is issued.
 
 **Vercel.** From this folder, `vercel deploy` (or `vercel build` then
 `vercel deploy --prebuilt`, as `.github/workflows/deploy-pi-durable.yml`
 does) deploys it; the project needs no Git connection and no Root Directory.
-Set `ANTHROPIC_API_KEY` in its environment for a real model. The committed
+It calls AI Gateway with the deployment's OIDC token, so it needs no model key. The committed
 `pnpm-lock.yaml` is what makes Vercel install with pnpm, which the pinned
 `@workflow/*` versions and the `durable-harness` patch depend on. The agent
 reaches the MCP route at `https://$VERCEL_URL/api/mcp`, a deployment's own
@@ -341,9 +341,21 @@ invariants on what the code did.
   failed with `start-hook-id-reserved`. The patch gives that Hook its own id;
   replay finds it by token. Drop the patch with the adapter above.
 
+## Test it
+
+```bash
+pnpm test
+```
+
+runs `test/`, with `node:test`, on the fake model. It checks that the agent's
+tool reaches a hello MCP server that accepts only a signed request: with the
+session owner's signed JWT, the call is answered and the server sees that
+owner; without one, it is refused. It also checks that a session refuses a
+second user after it is reopened.
+
 ## Checked, and not
 
-Checked locally on all three hosts, with the scripted model and a stock
+Checked locally on all three hosts, with the fake model and a stock
 `@ag-ui/client` `HttpAgent`:
 
 - The reply streams, and the tool's MCP call reaches the server and comes back.
@@ -375,7 +387,8 @@ run and names the missing project.
 
 Not checked: a real model, a run resumed on a deployed host, and on Vercel a
 run resumed by the World's queue with no request. Nor, since they need a
-Vercel project: AI Gateway with the OIDC token or a key, OpenRouter with a key,
+Vercel project: AI Gateway with the OIDC token or a key, the Cloudflare AI
+Gateway,
 a Vercel Connect connector for the hello MCP and its authorization link,
 a Vercel Sandbox VM, a real
 Supabase token, and identity on the Cloudflare and Vercel hosts.

@@ -28,6 +28,7 @@ export function connectAuthorization(
       const { url } = await startAuthorization(connector, { subject });
       throw new Error(
         `The user has not connected ${connector} yet. Ask them to open ${url}, then try again.`,
+        { cause: error },
       );
     }
   };
