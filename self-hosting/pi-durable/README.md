@@ -117,6 +117,82 @@ once.
 On Cloudflare, a restarted Worker resumes the run from its alarm, about a
 minute later, whether or not a request arrives.
 
+## Choose a model
+
+With no key the scripted model answers. Set one key and the agent uses that
+provider, taking the first of these that is set:
+
+| Variable             | Provider          | Default model                 |
+| -------------------- | ----------------- | ----------------------------- |
+| `AI_GATEWAY_API_KEY` | Vercel AI Gateway | `anthropic/claude-sonnet-5.5` |
+| `OPENROUTER_API_KEY` | OpenRouter        | `anthropic/claude-sonnet-5.5` |
+| `ANTHROPIC_API_KEY`  | Anthropic         | `claude-sonnet-5-5`           |
+
+`AGENT_MODEL` picks another model from the provider's catalog. A session keeps
+the model it was created with.
+
+**On Vercel no key is needed.** The host passes the deployment's own OIDC token
+to AI Gateway, so the deployment holds no provider key: the gateway holds the
+provider credentials, your own (BYOK) or Vercel's. Locally, `vercel env pull`
+writes a development `VERCEL_OIDC_TOKEN`, which the Node host uses the same
+way.
+
+## Identify the user
+
+Set `AUTH_ISSUER` and every request must carry the user's JWT as
+`Authorization: Bearer <token>`. The host verifies it against the issuer's
+JWKS before the run starts: the signature, `iss`, `exp`, and `aud`, which
+defaults to `authenticated`.
+
+- **Supabase:** `AUTH_ISSUER=https://<project-ref>.supabase.co/auth/v1`, and the
+  client sends the session's access token. The keys are read from
+  `<issuer>/.well-known/jwks.json`, so the project must sign with asymmetric
+  keys: a project still on the legacy shared secret has no JWKS to verify
+  against.
+- **Another issuer:** set `AUTH_JWKS_URL` when its keys are elsewhere, and
+  `AUTH_AUDIENCE` to the audience its tokens carry.
+
+A stock AG-UI client sends the header with `new HttpAgent({ url, headers: {
+authorization: `Bearer ${token}` } })`; `AUTH_TOKEN=<jwt> pnpm try ...` does so.
+
+The first verified request records its user on the session, in the session's
+own storage, and a request from any other user is refused with `403`. On Node
+and Cloudflare each user's thread ids are also their own, so two users sending
+`thread-1` reach two sessions. On Vercel a session id (`wrun_...`) reaches the
+session from anywhere, so the recorded owner is what keeps it to its user.
+A run resumed with no request, after a restart or by the World's queue, still
+knows whose it is: the tool reads the owner from the session, never from the
+request.
+
+Unset, requests are not authenticated, as before.
+
+## Connect the authenticated hello MCP
+
+The host's own MCP server needs no credential. The public hello server,
+`https://example-server.modelcontextprotocol.io/mcp`, requires OAuth, as the
+[`hello-mcp` connector](https://github.com/introspection-org/recipe-harbor-mcp-agent)
+does on Introspection. On Vercel, [Vercel Connect](https://vercel.com/docs/connect/quickstart)
+holds that grant, so neither the deployment nor the agent holds a token:
+
+```bash
+vercel link
+vercel connect create example-server.modelcontextprotocol.io --name hello-mcp
+vercel connect list   # the connector id to use below
+```
+
+Set `HELLO_MCP_CONNECTOR` to that id. The `echo` tool then asks Connect for a
+token on each call, as the session's owner when it has one and as the app when
+it does not, and sends it as a bearer token. A user who has not connected yet
+gets a tool error carrying Connect's authorization link, which the model
+passes on. The deployment authenticates to Connect with its OIDC token, so
+this works on Vercel, and on Node after `vercel env pull`; the Cloudflare host
+keeps its own MCP server.
+
+The token is in the Function's memory for the call. That is the trust point on
+Vercel: the harness is your code, not the model's. Commands the model writes
+belong in a Vercel Sandbox, whose network policy can inject a credential at its
+firewall so that code never sees it.
+
 ## The MCP server
 
 The agent's `echo` tool is an MCP client call. Where it goes is a binding:
@@ -235,5 +311,15 @@ deployment to Vercel has answered a turn, including the tool's MCP call over
 the public domain, and recalled a session's last answer on a production
 deployment made after the session's first turn.
 
+On the Node host, against a local issuer's JWKS: a request with no token, or
+with a token for another audience, is refused with `401`; two users sending the
+same thread id reach two sessions; a session records its owner and refuses a
+second user with `403`, also after it is reopened; and with
+`HELLO_MCP_CONNECTOR` set and no Vercel credential, the tool reports the
+missing OIDC token to the model.
+
 Not checked: a real model, a run resumed on a deployed host, and on Vercel a
-run resumed by the World's queue with no request.
+run resumed by the World's queue with no request. Nor, since they need a
+Vercel project: AI Gateway with the OIDC token or a key, OpenRouter with a key,
+a Vercel Connect connector for the hello MCP and its authorization link, a real
+Supabase token, and identity on the Cloudflare and Vercel hosts.

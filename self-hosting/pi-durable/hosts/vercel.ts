@@ -4,8 +4,10 @@
  * call and loads this module in the route that consumes the queue.
  */
 import type { Harness } from "@earendil-works/pi-durable";
+import { getVercelOidcToken } from "@vercel/oidc";
 import { resumeWith } from "durable-harness/pi-durable";
 import { openHarness } from "../agent/agent";
+import { helloMcp } from "../mcp/connect";
 
 type Storage = Parameters<typeof Harness.open>[0];
 type Commit = Storage["commit"];
@@ -46,20 +48,38 @@ function batched(storage: SingleCommitStorage): Storage {
   });
 }
 
-const agentEnv = {
-  ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
-  AGENT_MODEL: process.env.AGENT_MODEL,
-  TOOL_DELAY_MS: process.env.TOOL_DELAY_MS,
-};
+/**
+ * Read at each open: on Vercel the gateway credential is the deployment's OIDC
+ * token, which is short-lived and arrives with the request being served.
+ */
+async function agentEnv() {
+  return {
+    AI_GATEWAY_API_KEY:
+      process.env.AI_GATEWAY_API_KEY ??
+      (process.env.VERCEL ? await getVercelOidcToken() : undefined),
+    OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
+    ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
+    AGENT_MODEL: process.env.AGENT_MODEL,
+    TOOL_DELAY_MS: process.env.TOOL_DELAY_MS,
+  };
+}
 
 // The MCP server is the route beside the agent's, reached over the network as any other is.
 const origin = process.env.VERCEL_URL
   ? `https://${process.env.VERCEL_URL}`
   : `http://localhost:${process.env.PORT ?? 3000}`;
-const mcp = { url: process.env.MCP_URL ?? `${origin}/api/mcp` };
+const mcp = helloMcp(
+  {
+    HELLO_MCP_CONNECTOR: process.env.HELLO_MCP_CONNECTOR,
+    MCP_URL: process.env.MCP_URL,
+  },
+  { url: process.env.MCP_URL ?? `${origin}/api/mcp` },
+);
 
-export const open = resumeWith((storage) =>
-  openHarness(batched(storage as unknown as SingleCommitStorage), agentEnv, {
-    mcp,
-  }),
+export const open = resumeWith(async (storage) =>
+  openHarness(
+    batched(storage as unknown as SingleCommitStorage),
+    await agentEnv(),
+    { mcp },
+  ),
 );

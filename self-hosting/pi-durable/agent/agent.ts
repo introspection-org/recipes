@@ -13,6 +13,8 @@ import {
 } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import { vercelAIGatewayProvider } from "@earendil-works/pi-ai/providers/vercel-ai-gateway";
 import {
   createRegistry,
   defineExtension,
@@ -27,6 +29,7 @@ import {
   type DurableAgUiAgentOptions,
 } from "@introspection-ai/recipes/ag-ui";
 import { callMcpTool, type McpBinding } from "../mcp/client";
+import { owner } from "./identity";
 
 export const context = BACKGROUND_CONTEXT;
 
@@ -41,11 +44,20 @@ function echoTool(mcp: McpBinding, delayMs: number) {
     parameters: obj({ message: str() }),
     // The call changes nothing on the server, so one cut off by a restart may run again.
     replay: "safe",
-    execute: async (args, api) => {
+    execute: async (args, api, context) => {
       api.output(`Calling the hello MCP server at ${mcp.url}...\n`);
       if (delayMs > 0)
         await new Promise((resolve) => setTimeout(resolve, delayMs));
-      const text = await callMcpTool(mcp, "echo", { message: args.message });
+      // Read from the session, not the request: a run resumed with no request still acts for its owner.
+      const claimed = await api.snapshot(owner, context);
+      const text = await callMcpTool(
+        mcp,
+        "echo",
+        { message: args.message },
+        claimed?.subject
+          ? { issuer: claimed.issuer, subject: claimed.subject }
+          : undefined,
+      );
       return { output: [{ type: "text", text }] };
     },
   });
@@ -150,8 +162,14 @@ function scriptedModel() {
 }
 
 export interface AgentEnv {
-  /** Set to run a real model; unset, the scripted one answers. */
+  /**
+   * Vercel AI Gateway: an API key, or on Vercel the deployment's OIDC token,
+   * which the host passes here so the deployment holds no provider key.
+   */
+  AI_GATEWAY_API_KEY?: string;
+  OPENROUTER_API_KEY?: string;
   ANTHROPIC_API_KEY?: string;
+  /** The model id in the chosen provider's catalog. With no key set, the scripted model answers. */
   AGENT_MODEL?: string;
   /** Milliseconds the tool waits before its MCP call, so a run can be interrupted mid-call. */
   TOOL_DELAY_MS?: string;
@@ -174,16 +192,34 @@ export async function openHarness(
   const credentials = new InMemoryCredentialStore();
   const models = createModels({ credentials });
   let model: { provider: string; modelId: string };
-  if (env.ANTHROPIC_API_KEY) {
-    const key = env.ANTHROPIC_API_KEY;
-    await credentials.modify("anthropic", async () => ({
+  // The first key set picks the provider; each gateway names models `<vendor>/<model>`.
+  const hosted = [
+    {
+      key: env.AI_GATEWAY_API_KEY,
+      provider: vercelAIGatewayProvider(),
+      modelId: "anthropic/claude-sonnet-5.5",
+    },
+    {
+      key: env.OPENROUTER_API_KEY,
+      provider: openrouterProvider(),
+      modelId: "anthropic/claude-sonnet-5.5",
+    },
+    {
+      key: env.ANTHROPIC_API_KEY,
+      provider: anthropicProvider(),
+      modelId: "claude-sonnet-5-5",
+    },
+  ].find((candidate) => candidate.key);
+  if (hosted?.key) {
+    const key = hosted.key;
+    await credentials.modify(hosted.provider.id, async () => ({
       type: "api_key",
       key,
     }));
-    models.setProvider(anthropicProvider());
+    models.setProvider(hosted.provider);
     model = {
-      provider: "anthropic",
-      modelId: env.AGENT_MODEL ?? "claude-sonnet-5-5",
+      provider: hosted.provider.id,
+      modelId: env.AGENT_MODEL ?? hosted.modelId,
     };
   } else {
     const scripted = scriptedModel();

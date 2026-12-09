@@ -1,6 +1,7 @@
 // Send one turn to a host with a stock AG-UI client and print what came back.
 //   node scripts/try.mjs <url> [threadId] [message]
 //   RUN_ID=<id> node scripts/try.mjs ...   retry or rejoin the run with that id
+//   AUTH_TOKEN=<jwt> node scripts/try.mjs ...   send the user's JWT, e.g. a Supabase access token
 import { HttpAgent } from "@ag-ui/client";
 
 const [url, threadId = "thread-1", text = "Do I need an umbrella in Paris?"] =
@@ -8,7 +9,13 @@ const [url, threadId = "thread-1", text = "Do I need an umbrella in Paris?"] =
 if (!url)
   throw new Error("usage: node scripts/try.mjs <url> [threadId] [message]");
 
-const client = new HttpAgent({ url, threadId });
+const client = new HttpAgent({
+  url,
+  threadId,
+  ...(process.env.AUTH_TOKEN
+    ? { headers: { authorization: `Bearer ${process.env.AUTH_TOKEN}` } }
+    : {}),
+});
 client.messages.push({ id: `user-${Date.now()}`, role: "user", content: text });
 const started = Date.now();
 // A run id sent again joins the run it started, so RUN_ID retries one after a restart.

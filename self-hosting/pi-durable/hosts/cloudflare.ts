@@ -7,15 +7,27 @@ import type { Harness, Wake } from "@earendil-works/pi-durable";
 import { openDurableObjectSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
 import { serveAgUi, type AgUiAgent } from "@introspection-ai/recipes/ag-ui";
 import { agentOn, openHarness, type AgentEnv } from "../agent/agent";
+import {
+  claimSession,
+  threadKey,
+  Unauthorized,
+  unauthorizedResponse,
+  verifyRequest,
+  type IdentityEnv,
+  type Principal,
+} from "../agent/identity";
 import { serveMcp } from "../mcp/server";
 
-interface Env extends AgentEnv {
+interface Env extends AgentEnv, IdentityEnv {
   AGENT_THREAD: DurableObjectNamespace<AgentThread>;
   /** An MCP server elsewhere. Unset, the agent uses the one this Worker serves at `/mcp`. */
   MCP_URL?: string;
 }
 
 const RECOVERY_HEARTBEAT_MS = 60_000;
+
+/** The verified user, from the Worker to its object. Only the Worker reaches an object, so the header cannot be forged. */
+const PRINCIPAL_HEADER = "x-example-principal";
 
 export class AgentThread extends DurableObject<Env> {
   #agent!: AgUiAgent;
@@ -53,7 +65,16 @@ export class AgentThread extends DurableObject<Env> {
     });
   }
 
-  override fetch(request: Request): Promise<Response> {
+  override async fetch(request: Request): Promise<Response> {
+    const sent = request.headers.get(PRINCIPAL_HEADER);
+    if (sent) {
+      try {
+        await claimSession(this.#harness, JSON.parse(sent) as Principal);
+      } catch (error) {
+        if (error instanceof Unauthorized) return unauthorizedResponse(error);
+        throw error;
+      }
+    }
     return serveAgUi(this.#agent, request);
   }
 
@@ -79,6 +100,13 @@ export class AgentThread extends DurableObject<Env> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (new URL(request.url).pathname === "/mcp") return serveMcp(request);
+    let principal: Principal | undefined;
+    try {
+      principal = await verifyRequest(request, env);
+    } catch (error) {
+      if (error instanceof Unauthorized) return unauthorizedResponse(error);
+      throw error;
+    }
     // The thread picks the object. A body that is not a run still reaches one, which refuses it.
     const body = (await request
       .clone()
@@ -88,8 +116,12 @@ export default {
       typeof body?.threadId === "string" && body.threadId
         ? body.threadId
         : "default";
-    return env.AGENT_THREAD.get(env.AGENT_THREAD.idFromName(threadId)).fetch(
-      request,
-    );
+    const forwarded = new Request(request);
+    forwarded.headers.delete(PRINCIPAL_HEADER);
+    if (principal)
+      forwarded.headers.set(PRINCIPAL_HEADER, JSON.stringify(principal));
+    return env.AGENT_THREAD.get(
+      env.AGENT_THREAD.idFromName(threadKey(principal, threadId)),
+    ).fetch(forwarded);
   },
 } satisfies ExportedHandler<Env>;
