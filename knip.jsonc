@@ -39,6 +39,8 @@
       // Loaded from the Recipe's install first, then from Pi's own copy
       // (src/recipe/extensions.ts::loadJiti), so the host never pins it.
       "ignoreDependencies": ["jiti"],
+      // Its own package and lockfile, checked by its own scripts.
+      "ignore": ["self-hosting/**"],
     },
     "packages/*/*": {
       "project": ["src/**/*.ts!"],
