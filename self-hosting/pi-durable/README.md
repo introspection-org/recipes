@@ -142,6 +142,11 @@ provider credentials, your own (BYOK) or Vercel's. Locally, `vercel env pull`
 writes a development `VERCEL_OIDC_TOKEN`, which the Node host uses the same
 way.
 
+A deployment made before the gateways set `ANTHROPIC_API_KEY`, and a session
+keeps the provider it was created with. So on any host, `ANTHROPIC_API_KEY`
+still calls Anthropic directly, ahead of the gateway: set it only where
+sessions already depend on it.
+
 `SCRIPTED_MODEL=1` swaps the gateway for the fake model, on any host. It is for
 tests and trying the example, never a fallback: a host with no gateway
 credential and no `SCRIPTED_MODEL` refuses to start.
@@ -325,8 +330,8 @@ invariants on what the code did.
 
 ## Versions
 
-- **`just-bash` and `@vercel/sandbox` stay on their 3.x lines**, the major
-  versions `durable-harness` 0.0.2 declares as its peers.
+- **`just-bash` and `@vercel/sandbox`** resolve to the 3.x versions
+  `durable-harness` 0.0.2 declares as its peers; the lockfile holds them there.
 - **Pi 1.7.** The four `@earendil-works` packages move together.
 - **`durable-harness` 0.0.2**, the Vercel integration, was built against the
   storage contract `pi-durable` had before 1.5. `hosts/vercel.ts` adapts its

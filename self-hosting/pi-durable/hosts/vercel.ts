@@ -7,7 +7,7 @@ import type { Harness } from "@earendil-works/pi-durable";
 import { getVercelOidcToken } from "@vercel/oidc";
 import { resumeWith } from "durable-harness/pi-durable";
 import { openHarness } from "../agent/agent";
-import { vercelAIGateway } from "../agent/models";
+import { anthropicDirect, vercelAIGateway } from "../agent/models";
 import { chooseModel } from "./model";
 import { helloMcp } from "../mcp/connect";
 import { workspaceFrom } from "./workspace";
@@ -59,11 +59,12 @@ const agentEnv = { TOOL_DELAY_MS: process.env.TOOL_DELAY_MS };
  */
 async function model() {
   return chooseModel(
-    vercelAIGateway(
-      process.env.AI_GATEWAY_API_KEY ??
-        (process.env.VERCEL ? await getVercelOidcToken() : undefined),
-      process.env.AGENT_MODEL,
-    ),
+    anthropicDirect(process.env.ANTHROPIC_API_KEY, process.env.AGENT_MODEL) ??
+      vercelAIGateway(
+        process.env.AI_GATEWAY_API_KEY ??
+          (process.env.VERCEL ? await getVercelOidcToken() : undefined),
+        process.env.AGENT_MODEL,
+      ),
     process.env.SCRIPTED_MODEL,
     "AI_GATEWAY_API_KEY, or deploy to Vercel",
   );

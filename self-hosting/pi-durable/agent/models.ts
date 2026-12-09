@@ -3,6 +3,7 @@
  */
 import type { ApiKeyCredential } from "@earendil-works/pi-ai";
 import type { Provider } from "@earendil-works/pi-ai/models";
+import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { cloudflareAIGatewayProvider } from "@earendil-works/pi-ai/providers/cloudflare-ai-gateway";
 import { vercelAIGatewayProvider } from "@earendil-works/pi-ai/providers/vercel-ai-gateway";
 
@@ -11,6 +12,23 @@ export interface ModelChoice {
   modelId: string;
   /** Unset for a provider that needs none, such as the fake one in ../fake. */
   credential?: ApiKeyCredential;
+}
+
+/**
+ * Anthropic directly, when `ANTHROPIC_API_KEY` is set. It is how this example
+ * chose its model before the gateways, and a session keeps the provider it was
+ * created with, so a deployment that set the key keeps it ahead of its gateway.
+ */
+export function anthropicDirect(
+  key: string | undefined,
+  modelId: string | undefined,
+): ModelChoice | undefined {
+  if (!key) return undefined;
+  return {
+    provider: anthropicProvider(),
+    modelId: modelId ?? "claude-sonnet-5-5",
+    credential: { type: "api_key", key },
+  };
 }
 
 /**

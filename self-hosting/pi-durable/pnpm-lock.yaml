@@ -50,7 +50,7 @@ importers:
         specifier: '>=5.0.2'
         version: 5.0.2
       '@vercel/sandbox':
-        specifier: '>=3.9.1 <4'
+        specifier: '>=3.9.1'
         version: 3.9.1
       durable-harness:
         specifier: 0.0.2
@@ -59,7 +59,7 @@ importers:
         specifier: '>=6.3.1'
         version: 6.3.1
       just-bash:
-        specifier: '>=3.6.3 <4'
+        specifier: '>=3.6.3'
         version: 3.6.3
       next:
         specifier: '>=16.3.8'

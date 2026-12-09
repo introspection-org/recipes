@@ -17,6 +17,7 @@ import {
   type Principal,
 } from "../agent/identity";
 import {
+  anthropicDirect,
   cloudflareAIGateway,
   type CloudflareGatewayEnv,
 } from "../agent/models";
@@ -26,6 +27,8 @@ import { serveMcp } from "../mcp/server";
 interface Env extends AgentEnv, IdentityEnv, CloudflareGatewayEnv {
   /** `1` for the scripted model, for tests and for trying the example with no credential. */
   SCRIPTED_MODEL?: string;
+  /** Anthropic directly, ahead of the gateway, for deployments that already set it. */
+  ANTHROPIC_API_KEY?: string;
   AGENT_THREAD: DurableObjectNamespace<AgentThread>;
   /** An MCP server elsewhere. Unset, the agent uses the one this Worker serves at `/mcp`. */
   MCP_URL?: string;
@@ -53,7 +56,8 @@ export class AgentThread extends DurableObject<Env> {
         env,
         {
           model: chooseModel(
-            cloudflareAIGateway(env),
+            anthropicDirect(env.ANTHROPIC_API_KEY, env.AGENT_MODEL) ??
+              cloudflareAIGateway(env),
             env.SCRIPTED_MODEL,
             "CLOUDFLARE_API_KEY, CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_GATEWAY_ID",
           ),

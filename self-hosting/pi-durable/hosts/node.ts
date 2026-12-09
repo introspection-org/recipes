@@ -15,7 +15,7 @@ import {
   verifyRequest,
   type Principal,
 } from "../agent/identity";
-import { vercelAIGateway } from "../agent/models";
+import { anthropicDirect, vercelAIGateway } from "../agent/models";
 import { chooseModel } from "./model";
 import { helloMcp } from "../mcp/connect";
 import { serveMcp } from "../mcp/server";
@@ -23,10 +23,11 @@ import { serveMcp } from "../mcp/server";
 const agentEnv = { TOOL_DELAY_MS: process.env.TOOL_DELAY_MS };
 // `vercel env pull` writes a development OIDC token, which AI Gateway accepts in place of a key.
 const model = chooseModel(
-  vercelAIGateway(
-    process.env.AI_GATEWAY_API_KEY ?? process.env.VERCEL_OIDC_TOKEN,
-    process.env.AGENT_MODEL,
-  ),
+  anthropicDirect(process.env.ANTHROPIC_API_KEY, process.env.AGENT_MODEL) ??
+    vercelAIGateway(
+      process.env.AI_GATEWAY_API_KEY ?? process.env.VERCEL_OIDC_TOKEN,
+      process.env.AGENT_MODEL,
+    ),
   process.env.SCRIPTED_MODEL,
   "AI_GATEWAY_API_KEY (or run `vercel env pull`)",
 );
@@ -53,11 +54,9 @@ const threads = new Map<
   Promise<{ harness: Harness; agent: AgUiAgent }>
 >();
 
-function threadFor(key: string) {
+function threadFor(key: string, file: string) {
   let thread = threads.get(key);
   if (!thread) {
-    // Hashed: a user's issuer and subject are not file names.
-    const file = createHash("sha256").update(key).digest("hex");
     thread = openNodeSqliteStorage(join(dataDir, `${file}.sqlite`))
       .then((storage) => openHarness(storage, agentEnv, { model, mcp }))
       .then(async (harness) => {
@@ -74,8 +73,15 @@ async function serveRun(request: Request, body: Buffer): Promise<Response> {
   let principal: Principal | undefined;
   try {
     principal = await verifyRequest(request, identityEnv);
+    const threadId = threadOf(body);
+    const key = threadKey(principal, threadId);
+    // An anonymous thread keeps the file it always had; a user's is hashed,
+    // since an issuer and a subject are not file names.
     const { harness, agent } = await threadFor(
-      threadKey(principal, threadOf(body)),
+      key,
+      principal
+        ? createHash("sha256").update(key).digest("hex")
+        : encodeURIComponent(threadId),
     );
     if (principal) await claimSession(harness, principal);
     return await serveAgUi(agent, request);
