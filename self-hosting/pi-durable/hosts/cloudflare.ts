@@ -6,16 +6,37 @@ import { DurableObject } from "cloudflare:workers";
 import type { Harness, Wake } from "@earendil-works/pi-durable";
 import { openDurableObjectSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
 import { serveAgUi, type AgUiAgent } from "@introspection-ai/recipes/ag-ui";
-import { agentOn, openHarness, type AgentEnv } from "../agent/agent";
+import { createInlineCodemodeSandbox } from "@earendil-works/pi-codemode/cloudflare";
+import { admit, agentOn, openHarness } from "../agent/agent";
+import {
+  threadKey,
+  Unauthorized,
+  unauthorizedResponse,
+  verifyRequest,
+  type IdentityEnv,
+  type Principal,
+} from "../agent/identity";
+import {
+  anthropicDirect,
+  cloudflareAIGateway,
+  type CloudflareGatewayEnv,
+} from "../agent/models";
+import { hostModels, type ModelEnv } from "./model";
+import { mcpMode, mcpServersFrom, type McpEnv } from "../mcp/config";
 import { serveMcp } from "../mcp/server";
 
-interface Env extends AgentEnv {
+interface Env extends IdentityEnv, CloudflareGatewayEnv, ModelEnv, McpEnv {
+  /** Anthropic directly, for deployments whose sessions already name it. */
+  ANTHROPIC_API_KEY?: string;
   AGENT_THREAD: DurableObjectNamespace<AgentThread>;
   /** An MCP server elsewhere. Unset, the agent uses the one this Worker serves at `/mcp`. */
   MCP_URL?: string;
 }
 
 const RECOVERY_HEARTBEAT_MS = 60_000;
+
+/** The verified user, from the Worker to its object. Only the Worker reaches an object, so the header cannot be forged. */
+const PRINCIPAL_HEADER = "x-example-principal";
 
 export class AgentThread extends DurableObject<Env> {
   #agent!: AgUiAgent;
@@ -29,15 +50,33 @@ export class AgentThread extends DurableObject<Env> {
       const current = await ctx.storage.getAlarm();
       if (current === null || current > fallback)
         await ctx.storage.setAlarm(fallback);
+      const mode = mcpMode(env);
       this.#harness = await openHarness(
         await openDurableObjectSqliteStorage(ctx.storage),
-        env,
         {
-          // A Worker's own server is reached through its handler, with no trip
-          // out to the network and back: the calls are MCP either way.
-          mcp: env.MCP_URL
-            ? { url: env.MCP_URL }
-            : { url: "https://hello.mcp/mcp", fetch: serveMcp },
+          models: hostModels(
+            [
+              ...anthropicDirect(env.ANTHROPIC_API_KEY),
+              ...cloudflareAIGateway(env),
+            ],
+            env,
+            "CLOUDFLARE_API_KEY, CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_GATEWAY_ID",
+          ),
+          mcp: {
+            servers: mcpServersFrom(
+              env,
+              // A Worker's own server is reached through its handler, with no trip
+              // out to the network and back: the calls are MCP either way.
+              env.MCP_URL
+                ? { url: env.MCP_URL }
+                : { url: "https://hello.mcp/mcp", fetch: serveMcp },
+            ),
+            mode,
+            // Scripts run on the object's thread; see pi-codemode's remote sandbox to move them off it.
+            sandbox:
+              mode === "codemode" ? createInlineCodemodeSandbox() : undefined,
+            delayMs: Number(env.TOOL_DELAY_MS ?? 0) || 0,
+          },
           // A failed alarm write resets the object; it arms again when it next starts.
           onWake: (wake) =>
             void this.#arm(wake).catch(() => ctx.abort("Alarm write failed")),
@@ -53,7 +92,17 @@ export class AgentThread extends DurableObject<Env> {
     });
   }
 
-  override fetch(request: Request): Promise<Response> {
+  override async fetch(request: Request): Promise<Response> {
+    const sent = request.headers.get(PRINCIPAL_HEADER);
+    try {
+      await admit(
+        this.#harness,
+        sent ? (JSON.parse(sent) as Principal) : undefined,
+      );
+    } catch (error) {
+      if (error instanceof Unauthorized) return unauthorizedResponse(error);
+      throw error;
+    }
     return serveAgUi(this.#agent, request);
   }
 
@@ -79,6 +128,13 @@ export class AgentThread extends DurableObject<Env> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (new URL(request.url).pathname === "/mcp") return serveMcp(request);
+    let principal: Principal | undefined;
+    try {
+      principal = await verifyRequest(request, env);
+    } catch (error) {
+      if (error instanceof Unauthorized) return unauthorizedResponse(error);
+      throw error;
+    }
     // The thread picks the object. A body that is not a run still reaches one, which refuses it.
     const body = (await request
       .clone()
@@ -88,8 +144,12 @@ export default {
       typeof body?.threadId === "string" && body.threadId
         ? body.threadId
         : "default";
-    return env.AGENT_THREAD.get(env.AGENT_THREAD.idFromName(threadId)).fetch(
-      request,
-    );
+    const forwarded = new Request(request);
+    forwarded.headers.delete(PRINCIPAL_HEADER);
+    if (principal)
+      forwarded.headers.set(PRINCIPAL_HEADER, JSON.stringify(principal));
+    return env.AGENT_THREAD.get(
+      env.AGENT_THREAD.idFromName(threadKey(principal, threadId)),
+    ).fetch(forwarded);
   },
 } satisfies ExportedHandler<Env>;

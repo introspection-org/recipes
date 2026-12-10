@@ -1,7 +1,13 @@
 import { EventType } from "@ag-ui/core";
 import { acquireHarness } from "durable-harness/pi-durable";
 import { serveAgUi, type AgUiAgent } from "@introspection-ai/recipes/ag-ui";
-import { agentOn } from "../../../agent/agent";
+import { admit, agentOn } from "../../../agent/agent";
+import {
+  threadKey,
+  Unauthorized,
+  unauthorizedResponse,
+  verifyRequest,
+} from "../../../agent/identity";
 import { open } from "../../../hosts/vercel";
 
 const SESSION_PREFIX = "wrun_";
@@ -11,7 +17,23 @@ const SESSION_PREFIX = "wrun_";
 // adopt the session id it is told below.
 const sessions = new Map<string, string>();
 
+const identityEnv = {
+  AUTH_ISSUER: process.env.AUTH_ISSUER,
+  AUTH_JWKS_URL: process.env.AUTH_JWKS_URL,
+  AUTH_AUDIENCE: process.env.AUTH_AUDIENCE,
+};
+
 export async function POST(request: Request): Promise<Response> {
+  try {
+    return await run(request);
+  } catch (error) {
+    if (error instanceof Unauthorized) return unauthorizedResponse(error);
+    throw error;
+  }
+}
+
+async function run(request: Request): Promise<Response> {
+  const principal = await verifyRequest(request, identityEnv);
   const body = (await request
     .clone()
     .json()
@@ -20,14 +42,17 @@ export async function POST(request: Request): Promise<Response> {
     typeof body?.threadId === "string" && body.threadId
       ? body.threadId
       : "default";
+  // A session id reaches the session directly; admit below refuses one another user owns.
+  const key = threadKey(principal, threadId);
   const known = threadId.startsWith(SESSION_PREFIX)
     ? threadId
-    : sessions.get(threadId);
+    : sessions.get(key);
   const lease = await acquireHarness(known, open);
   const sessionId = lease.storage.sessionId;
-  sessions.set(threadId, sessionId);
   let started = false;
   try {
+    await admit(lease.harness, principal);
+    sessions.set(key, sessionId);
     const agent = await agentOn(lease.harness);
     const leased: AgUiAgent = {
       async *run(input, signal) {

@@ -16,10 +16,18 @@ same way.
 
 Everything else is shared:
 
-- `agent/agent.ts` is the agent: its tool, its model, and `openHarness()`,
-  which each host calls with its own storage.
-- `mcp/server.ts` is the MCP server: `echo` and `get_greeting` over streamable
-  HTTP, stateless. `mcp/client.ts` is how the agent's tool calls it.
+- `agent/agent.ts` is the agent: `openHarness()`, which each host calls with
+  its own storage, models and MCP servers. `agent/models.ts` holds the
+  providers and the `router/auto` model that picks the primary or the
+  fallback for each request.
+- `mcp/tools.ts` turns each MCP server's tools into the agent's, through
+  `pi-mcp`, Pi's MCP client, and optionally puts them behind code mode.
+  `mcp/server.ts` is the `hello` server: `echo` and `get_greeting` over
+  streamable HTTP, stateless.
+- `fake/model.ts` is the fake: a `fake` provider whose `scripted` model stands
+  in for an LLM in tests and when trying the example without a key, selected
+  as any model is, with `AGENT_MODEL=fake/scripted`. Nothing under `agent/`
+  imports it.
 - `createDurableAgUiAgent` from `@introspection-ai/recipes/ag-ui` serves the
   conversation. `pi-durable` exposes committed state through a watch instead
   of emitting events, so the source reports the difference between one view
@@ -32,27 +40,28 @@ adapter makes possible.
 
 ## Run it locally
 
-No credential is needed: without `ANTHROPIC_API_KEY`, a scripted model answers
-every message by calling `echo` on the MCP server and reporting what came
-back.
+No credential is needed with `AGENT_MODEL=fake/scripted`: the fake model in
+`fake/model.ts` answers every message by calling the `hello` server's `echo`
+and reporting what came back. Otherwise a host needs a model credential (see
+[Choose a model](#choose-a-model)) and refuses to start without one.
 
 One command installs the example and starts a host. Pick one:
 
 ```bash
-./scripts/run.sh --node
+AGENT_MODEL=fake/scripted ./scripts/run.sh --node
 ```
 
 ```bash
-./scripts/run.sh --cloudflare
+AGENT_MODEL=fake/scripted ./scripts/run.sh --cloudflare
 ```
 
 ```bash
-./scripts/run.sh --vercel
+AGENT_MODEL=fake/scripted ./scripts/run.sh --vercel
 ```
 
 The script runs `pnpm install` and starts the host. It takes its settings from
-the environment, never from arguments: `ANTHROPIC_API_KEY` for a real model,
-`TOOL_DELAY_MS` and `MCP_URL` as described below. For Cloudflare it writes
+the environment, never from arguments: the model settings and keys,
+`MCP_SERVERS`, `MCP_MODE`, `TOOL_DELAY_MS` and `MCP_URL`, as described below. For Cloudflare it writes
 them to `.dev.vars`, which is where `wrangler dev` reads a Worker's variables.
 
 Then send a turn with a stock AG-UI client. The URL is `http://localhost:8787/`
@@ -82,8 +91,8 @@ It asks for N in a terminal, reads it from `NUMBER`, or picks one. It fails
 unless a different process answers the follow-up, and it checks each request
 body: the follow-up carries the one new user message and no history. Last, it
 asks the same follow-up on a session never asked, which must find no last
-answer. The scripted model reads `last answer` from the conversation, as a
-real model would, so `ANTHROPIC_API_KEY` is ignored here.
+answer. It runs the host with `AGENT_MODEL=fake/scripted`; the fake model
+reads `last answer` from the conversation, as a real model would.
 
 `pnpm recall <url>` asks both questions against a host already running;
 `--first` asks only the first and prints the session id, and `pnpm recall
@@ -101,7 +110,7 @@ stop the host mid-run. `RUN_ID` names the run, so sending it again joins that
 run instead of starting another.
 
 ```bash
-TOOL_DELAY_MS=6000 ./scripts/run.sh --node
+AGENT_MODEL=fake/scripted TOOL_DELAY_MS=6000 ./scripts/run.sh --node
 ```
 
 ```bash
@@ -117,36 +126,208 @@ once.
 On Cloudflare, a restarted Worker resumes the run from its alarm, about a
 minute later, whether or not a request arrives.
 
-## The MCP server
+## Choose a model
 
-The agent's `echo` tool is an MCP client call. Where it goes is a binding:
+A host registers each provider it has a credential for. Each calls its
+platform's own gateway, so the provider keys stay with the gateway:
 
-- **Node and Vercel** call the host's own MCP route over HTTP, the way any
-  remote MCP server is reached. `MCP_URL` points the agent at another server.
-- **Cloudflare** hands the request to its own handler by default, since a
-  Worker need not leave the network to reach itself. Set `MCP_URL` to call a
-  server elsewhere, such as an MCP server deployed as its own Worker.
+| Host            | Provider                | Credential                                                                     | Default model                 |
+| --------------- | ----------------------- | ------------------------------------------------------------------------------ | ----------------------------- |
+| Vercel and Node | `vercel-ai-gateway`     | The deployment's OIDC token on Vercel, or `AI_GATEWAY_API_KEY`                 | `anthropic/claude-sonnet-5.5` |
+| Cloudflare      | `cloudflare-ai-gateway` | `CLOUDFLARE_API_KEY`, with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID` | `claude-sonnet-5-5`           |
+| Any             | `anthropic`             | `ANTHROPIC_API_KEY`                                                            | `claude-sonnet-5-5`           |
+| Any             | `fake`                  | None: for tests and trying the example                                         | `scripted`                    |
 
-A call may run twice if the host restarts mid-call, so the tool is declared
-`replay: "safe"`. Declare a tool that changes something without it: a call
-cut off by a restart then ends as an error the model sees.
+Two settings pick the models, each as `provider/model`:
+
+- `AGENT_MODEL`, the primary. Unset, it is the default model of the first
+  provider with a credential, Anthropic before the gateway.
+- `AGENT_FALLBACK_MODEL`, which answers when the primary fails before
+  answering, such as `vercel-ai-gateway/openai/gpt-5.6-sol` behind a Claude
+  primary.
+
+```bash
+AGENT_MODEL=vercel-ai-gateway/anthropic/claude-opus-5.5 \
+AGENT_FALLBACK_MODEL=vercel-ai-gateway/anthropic/claude-sonnet-5.5 \
+  ./scripts/run.sh --node
+```
+
+Every session records one model, `router/auto`, a virtual model in the manner
+of Pi's own (`registerVirtualModel` in the coding agent). Each request after a
+user message goes to the primary, and to the fallback if the primary fails
+before it answers; a tool follow-up stays on the model that handled the turn.
+Each response records the model that actually answered. Because a session
+names the router and not a model, changing either setting moves every session
+on the next request, and none is stranded on a model that is gone. Sessions
+created before the router name their own model, and still open while its
+provider is configured.
+
+**On Vercel no key is needed.** The host passes the deployment's own OIDC token
+to AI Gateway, so the deployment holds no provider key: the gateway holds the
+provider credentials, your own (BYOK) or Vercel's. Locally, `vercel env pull`
+writes a development `VERCEL_OIDC_TOKEN`, which the Node host uses the same
+way.
+
+## Identify the user
+
+Set `AUTH_ISSUER` and every request must carry the user's JWT as
+`Authorization: Bearer <token>`. The host verifies it against the issuer's
+JWKS before the run starts: the signature, `iss`, `exp`, and `aud`, which
+defaults to `authenticated`.
+
+- **Supabase:** `AUTH_ISSUER=https://<project-ref>.supabase.co/auth/v1`, and the
+  client sends the session's access token. The keys are read from
+  `<issuer>/.well-known/jwks.json`, so the project must sign with asymmetric
+  keys: a project still on the legacy shared secret has no JWKS to verify
+  against.
+- **Another issuer:** set `AUTH_JWKS_URL` when its keys are elsewhere, and
+  `AUTH_AUDIENCE` to the audience its tokens carry.
+
+A stock AG-UI client sends the header with `new HttpAgent({ url, headers: {
+authorization: `Bearer ${token}` } })`; `AUTH_TOKEN=<jwt> pnpm try ...` does so.
+
+The first verified request records its user on the session, in the session's
+own storage, and a request from any other user is refused with `403`. On Node
+and Cloudflare each user's thread ids are also their own, so two users sending
+`thread-1` reach two sessions. On Vercel a session id (`wrun_...`) reaches the
+session from anywhere, so the recorded owner is what keeps it to its user.
+A run resumed with no request, after a restart or by the World's queue, still
+knows whose it is: the tool reads the owner from the session, never from the
+request.
+
+Unset, requests are not authenticated, as before.
+
+## Connect the authenticated hello MCP
+
+The host's own MCP server needs no credential. The public hello server,
+`https://example-server.modelcontextprotocol.io/mcp`, requires OAuth, as the
+[`hello-mcp` connector](https://github.com/introspection-org/recipe-harbor-mcp-agent)
+does on Introspection. On Vercel, [Vercel Connect](https://vercel.com/docs/connect/quickstart)
+holds that grant, so neither the deployment nor the agent holds a token:
+
+```bash
+vercel link
+vercel connect create example-server.modelcontextprotocol.io --name hello-mcp
+vercel connect list   # the connector id to use below
+```
+
+Set `HELLO_MCP_CONNECTOR` to that id. The agent then asks Connect for a token
+as the session's owner when it has one and as the app when it does not, both to
+list the server's tools and on each call, and sends it as a bearer token, so a
+connector only users have granted needs no grant for the app. Until the owner
+has connected, the server offers one tool, `mcp__hello__connect`, that returns
+Connect's authorization link for the model to pass on; the next request lists
+the real tools. The deployment authenticates to Connect with its OIDC token, so
+this works on Vercel, and on Node after `vercel env pull`; the Cloudflare host
+keeps its own MCP server.
+
+The token is in the Function's memory for the call. That is the trust point on
+Vercel: the harness is your code, not the model's. Commands the model writes
+belong in a Vercel Sandbox, whose network policy can inject a credential at its
+firewall so that code never sees it.
+
+## Give the agent a shell
+
+On the Vercel host, `WORKSPACE` gives the model Pi's own `read`, `write`,
+`edit` and `bash` tools on a workspace of the session's own. Commands never run
+on the Function's disk, processes or environment.
+
+| `WORKSPACE` | What `bash` runs on                                                                                            | Files                                                                                      | What it costs                                                                      |
+| ----------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| unset       | Nothing: the agent has the `echo` tool only                                                                    | None                                                                                       | Nothing more                                                                       |
+| `virtual`   | just-bash, a bash interpreter in JavaScript: builtins and text tools, no network, no `git`, `node` or `python` | In the session's log: each call's changes commit with its result, so they survive restarts | Function time only                                                                 |
+| `sandbox`   | A Vercel Sandbox VM: a full Linux shell, with packages installed on demand                                     | On a Drive of the session's, which outlives every VM                                       | VM time, only once a command runs: a session that never uses the shell boots no VM |
+
+The sandbox is sized to keep its cost small: 1 vCPU, kept warm for a minute
+after a turn so a quick follow-up attaches without booting again, and
+`SANDBOX_VM_SECONDS` of VM time per session (default 900) before its calls
+fail. Its network reaches package registries and GitHub only; set
+`SANDBOX_ALLOW` to a comma-separated list of hosts to change that. The VM
+holds no credential: a command that needs one gets it from a header transform
+on the Sandbox's network policy, outside the VM, or stays in a tool of yours.
+
+With the fake model, `run: <command>` calls `bash`:
+
+```bash
+AGENT_MODEL=fake/scripted WORKSPACE=virtual pnpm vercel
+pnpm try http://localhost:3000/api/ag-ui thread-1 "run: echo hi > notes.txt && ls"
+```
+
+The sandbox needs a linked Vercel project (`vercel link`); without one each
+call answers that it was not run and why. The Node and Cloudflare hosts have no
+workspace: the virtual one needs the Workflow World the Vercel host stores its
+sessions in, and Cloudflare's Sandbox SDK has no pi-durable environment yet.
+
+## When to move to the managed platform
+
+[`../PLATFORM.md`](../PLATFORM.md) compares this example, built out on Vercel
+or Cloudflare, with the managed Introspection platform, feature by feature, and
+says what moving between them takes, in either direction.
+
+## MCP servers
+
+The agent's tools are its MCP servers' tools. At start, the agent lists each
+server's tools through [`pi-mcp`](https://www.npmjs.com/package/@earendil-works/pi-mcp),
+Pi's MCP client, and names each one `mcp__<server>__<tool>`, as Pi does.
+
+- **`hello`** is always there. Node and Vercel call the host's own MCP route
+  over HTTP, the way any remote MCP server is reached; Cloudflare hands the
+  request to its own handler, since a Worker need not leave the network to
+  reach itself. `MCP_URL` points `hello` at another server.
+- **`MCP_SERVERS`** adds more, as JSON in the `mcpServers` shape of Pi's own
+  MCP configuration. Each entry is a streamable HTTP server, with optional
+  `headers` and, on the Vercel and Node hosts, a Vercel Connect `connector`
+  that issues each user's token:
+
+  ```bash
+  MCP_SERVERS='{"docs": {"url": "https://mcp.example.com/mcp", "connector": "docs"}}'
+  ```
+
+**Code mode.** `MCP_MODE=codemode` puts the MCP tools behind one `codemode`
+tool: the model writes a script that calls `tools.mcp__<server>__<tool>(...)`,
+as many times as it needs, and gets back only what the script returns. It runs
+in a QuickJS sandbox from `pi-codemode`, on every host, and is durable: a
+script cut off by a restart replays its tool results and carries on. The model
+is not offered the MCP tools themselves in this mode.
+
+A tool call may run again if the host restarts mid-call. A tool its server
+annotates `readOnlyHint` or `idempotentHint` is replayed; any other is not,
+and a call cut off by a restart ends as an error the model sees. The `hello`
+server's tools change nothing and say so.
 
 ## Deploy
 
 **Cloudflare.** `pnpm cloudflare:deploy`. Set the model key with
-`wrangler secret put ANTHROPIC_API_KEY`. A first deployment to a new
+`wrangler secret put CLOUDFLARE_API_KEY`, and the account and gateway ids as
+variables. A first deployment to a new
 `workers.dev` subdomain refuses TLS connections for a few minutes, until its
 certificate is issued.
 
 **Vercel.** From this folder, `vercel deploy` (or `vercel build` then
 `vercel deploy --prebuilt`, as `.github/workflows/deploy-pi-durable.yml`
 does) deploys it; the project needs no Git connection and no Root Directory.
-Set `ANTHROPIC_API_KEY` in its environment for a real model. The committed
+It calls AI Gateway with the deployment's OIDC token, so it needs no model key. The committed
 `pnpm-lock.yaml` is what makes Vercel install with pnpm, which the pinned
-`@workflow/*` versions and the `durable-harness` patch depend on. The agent
-reaches the MCP route at `https://$VERCEL_URL/api/mcp`, a deployment's own
-address, which Vercel Authentication protects; set `MCP_URL` to a public
-domain's `/api/mcp` for each environment that has one.
+`@workflow/*` versions and the `durable-harness` patch depend on.
+
+Vercel Authentication protects a deployment's own address, which both you and
+the agent call: the agent reaches its MCP route at `https://$VERCEL_URL/api/mcp`.
+Create a secret under the project's Settings → Deployment Protection →
+Protection Bypass for Automation, then redeploy. Vercel sets it in the
+deployment as `VERCEL_AUTOMATION_BYPASS_SECRET`, and the agent sends it to its
+own MCP route. Set the same variable where you run `pnpm try` or
+`pnpm recall`, and they send it too:
+
+```bash
+VERCEL_AUTOMATION_BYPASS_SECRET=<secret> pnpm try https://<deployment> thread-1 hello
+```
+
+Without a secret, set `MCP_URL` to a public domain's `/api/mcp`, and call the
+agent on that domain.
+
+`pnpm vercel:check`, with that variable set, deploys a preview on the scripted
+model and checks it: the agent's call to its hello MCP server, then
+`pnpm recall`. `pnpm vercel:check <url>` checks a deployment already made.
 
 ## Things to know
 
@@ -201,7 +382,11 @@ invariants on what the code did.
 
 ## Versions
 
-- **Pi 1.7.** The four `@earendil-works` packages move together.
+- **`just-bash` and `@vercel/sandbox`** resolve to the 3.x versions
+  `durable-harness` 0.0.2 declares as its peers; the lockfile holds them there.
+- **Pi 1.9.** The `@earendil-works` packages move together, those Recipes and
+  `durable-harness` install as peers included: the lockfile holds one copy of
+  each.
 - **`durable-harness` 0.0.2**, the Vercel integration, was built against the
   storage contract `pi-durable` had before 1.5. `hosts/vercel.ts` adapts its
   storage to the current one, in about twenty lines. Remove the adapter when a
@@ -215,9 +400,29 @@ invariants on what the code did.
   failed with `start-hook-id-reserved`. The patch gives that Hook its own id;
   replay finds it by token. Drop the patch with the adapter above.
 
+## Test it
+
+```bash
+pnpm test
+```
+
+runs `test/`, with `node:test`, on the fake model, end to end over AG-UI. It
+checks that:
+
+- an MCP call reaches a server that accepts only a signed request, with the
+  session owner's signed JWT, and the server sees that owner; an agent without
+  a credential cannot list the server's tools;
+- the router answers with the fallback when the primary fails, and without a
+  fallback the failure reaches the client;
+- the router calls each model with its own provider's stored credential;
+- in code mode the model reaches the MCP tool only through a `codemode`
+  script, and gets its answer;
+- each server's tools are named under that server;
+- a session refuses a second user, also after it is reopened.
+
 ## Checked, and not
 
-Checked locally on all three hosts, with the scripted model and a stock
+Checked locally on all three hosts, with the fake model and a stock
 `@ag-ui/client` `HttpAgent`:
 
 - The reply streams, and the tool's MCP call reaches the server and comes back.
@@ -235,5 +440,22 @@ deployment to Vercel has answered a turn, including the tool's MCP call over
 the public domain, and recalled a session's last answer on a production
 deployment made after the session's first turn.
 
+On the Node host, against a local issuer's JWKS: a request with no token, or
+with a token for another audience, is refused with `401`; two users sending the
+same thread id reach two sessions; a session records its owner and refuses a
+second user with `403`, also after it is reopened; and with
+`HELLO_MCP_CONNECTOR` set and no Vercel credential, the tool reports the
+missing OIDC token to the model.
+
+On the Vercel host under `next dev`, with `WORKSPACE=virtual`: `bash` runs,
+and a file it wrote is read back on the next turn and after the host restarts.
+With `WORKSPACE=sandbox` and no linked project, a call answers that it was not
+run and names the missing project.
+
 Not checked: a real model, a run resumed on a deployed host, and on Vercel a
-run resumed by the World's queue with no request.
+run resumed by the World's queue with no request. Nor, since they need a
+Vercel project: AI Gateway with the OIDC token or a key, the Cloudflare AI
+Gateway,
+a Vercel Connect connector for the hello MCP and its authorization link,
+a Vercel Sandbox VM, a real
+Supabase token, and identity on the Cloudflare and Vercel hosts.
