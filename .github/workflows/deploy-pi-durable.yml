@@ -118,16 +118,16 @@ jobs:
     environment: build
     env:
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-      CLOUDFLARE_GATEWAY_ID: ${{ vars.CLOUDFLARE_PI_DURABLE_GATEWAY_ID }}
+      CLOUDFLARE_GATEWAY_ID: ${{ vars.CLOUDFLARE_PI_DURABLE_GATEWAY_ID || 'default' }}
     defaults:
       run:
         working-directory: self-hosting/pi-durable
     steps:
       - name: Require the Cloudflare settings
-        if: vars.CLOUDFLARE_ACCOUNT_ID == '' || vars.CLOUDFLARE_PI_DURABLE_GATEWAY_ID == ''
+        if: vars.CLOUDFLARE_ACCOUNT_ID == ''
         working-directory: .
         run: |
-          echo "::error::Set vars.CLOUDFLARE_ACCOUNT_ID and vars.CLOUDFLARE_PI_DURABLE_GATEWAY_ID (and the build environment's CLOUDFLARE_API_TOKEN) to deploy."
+          echo "::error::Set vars.CLOUDFLARE_ACCOUNT_ID (and the build environment's CLOUDFLARE_API_TOKEN) to deploy."
           exit 1
 
       - uses: actions/checkout@v7

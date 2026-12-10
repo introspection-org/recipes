@@ -131,12 +131,12 @@ minute later, whether or not a request arrives.
 A host registers each provider it has a credential for. Each calls its
 platform's own gateway, so the provider keys stay with the gateway:
 
-| Host            | Provider                | Credential                                                                     | Default model                                                                           |
-| --------------- | ----------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
-| Vercel and Node | `vercel-ai-gateway`     | The deployment's OIDC token on Vercel, or `AI_GATEWAY_API_KEY`                 | `nvidia/nemotron-3.5-lightning-free`, falling back to `recursive/flint-v1.1`, both free |
-| Cloudflare      | `cloudflare-ai-gateway` | `CLOUDFLARE_API_KEY`, with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID` | `gpt-5.4-nano`, falling back to `claude-haiku-5-5`                                      |
-| Any             | `anthropic`             | `ANTHROPIC_API_KEY`                                                            | `claude-sonnet-5-5`                                                                     |
-| Any             | `fake`                  | None: for tests and trying the example                                         | `scripted`                                                                              |
+| Host            | Provider                | Credential                                                                                          | Default model                                                                           |
+| --------------- | ----------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Vercel and Node | `vercel-ai-gateway`     | The deployment's OIDC token on Vercel, or `AI_GATEWAY_API_KEY`                                      | `nvidia/nemotron-3.5-lightning-free`, falling back to `recursive/flint-v1.1`, both free |
+| Cloudflare      | `cloudflare-ai-gateway` | `CLOUDFLARE_API_KEY`, with `CLOUDFLARE_ACCOUNT_ID`; `CLOUDFLARE_GATEWAY_ID` is `default` unless set | `gpt-5.4-nano`, falling back to `claude-haiku-5-5`                                      |
+| Any             | `anthropic`             | `ANTHROPIC_API_KEY`                                                                                 | `claude-sonnet-5-5`                                                                     |
+| Any             | `fake`                  | None: for tests and trying the example                                                              | `scripted`                                                                              |
 
 Two settings pick the models, each as `provider/model`:
 
@@ -308,9 +308,10 @@ The deploy workflow deploys the Worker too. A push to main deploys
 `ag-ui-pi-durable-staging` (`wrangler.jsonc`'s `staging` environment) on the
 scripted model and checks it, then on its own model and checks that; a manual
 run with `production` deploys `ag-ui-pi-durable` and checks it. It needs the
-`build` environment's `CLOUDFLARE_API_TOKEN` (Workers Scripts: Edit), and the
-variables `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_PI_DURABLE_GATEWAY_ID`, which
-it passes to each Worker on every deploy. Put each Worker's gateway key once:
+`build` environment's `CLOUDFLARE_API_TOKEN` (Workers Scripts: Edit) and the
+variable `CLOUDFLARE_ACCOUNT_ID`, which it passes to each Worker on every
+deploy, with `CLOUDFLARE_PI_DURABLE_GATEWAY_ID` if set; the gateway is
+otherwise the account's `default`. Put each Worker's gateway key once:
 
 ```bash
 pnpm wrangler secret put CLOUDFLARE_API_KEY --env staging

@@ -436,7 +436,6 @@ test("each gateway defaults to cheap models, and a model you name gets no fallba
     cloudflareAIGateway({
       CLOUDFLARE_API_KEY: "key",
       CLOUDFLARE_ACCOUNT_ID: "account",
-      CLOUDFLARE_GATEWAY_ID: "gateway",
     }),
     {},
     "a key",
@@ -444,5 +443,12 @@ test("each gateway defaults to cheap models, and a model you name gets no fallba
   assert.deepEqual(
     [cloudflare.primary.modelId, cloudflare.fallback?.modelId],
     ["gpt-5.4-nano", "claude-haiku-5-5"],
+  );
+  assert.equal(
+    cloudflareAIGateway({
+      CLOUDFLARE_API_KEY: "key",
+      CLOUDFLARE_ACCOUNT_ID: "a",
+    })[0]?.credential?.env?.CLOUDFLARE_GATEWAY_ID,
+    "default",
   );
 });

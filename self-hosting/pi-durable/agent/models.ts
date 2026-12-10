@@ -145,12 +145,7 @@ export interface CloudflareGatewayEnv {
 export function cloudflareAIGateway(
   env: CloudflareGatewayEnv,
 ): ProviderSetup[] {
-  if (
-    !env.CLOUDFLARE_API_KEY ||
-    !env.CLOUDFLARE_ACCOUNT_ID ||
-    !env.CLOUDFLARE_GATEWAY_ID
-  )
-    return [];
+  if (!env.CLOUDFLARE_API_KEY || !env.CLOUDFLARE_ACCOUNT_ID) return [];
   return [
     {
       provider: cloudflareAIGatewayProvider(),
@@ -162,7 +157,8 @@ export function cloudflareAIGateway(
         key: env.CLOUDFLARE_API_KEY,
         env: {
           CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID,
-          CLOUDFLARE_GATEWAY_ID: env.CLOUDFLARE_GATEWAY_ID,
+          // Cloudflare gives every account a gateway named `default`.
+          CLOUDFLARE_GATEWAY_ID: env.CLOUDFLARE_GATEWAY_ID || "default",
         },
       },
     },

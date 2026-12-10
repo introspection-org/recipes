@@ -5,7 +5,7 @@
 #
 # Read from the environment, never from arguments:
 #   AI_GATEWAY_API_KEY a real model through Vercel AI Gateway (Node, Vercel; on Vercel the OIDC token)
-#   CLOUDFLARE_API_KEY, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_GATEWAY_ID
+#   CLOUDFLARE_API_KEY, CLOUDFLARE_ACCOUNT_ID (CLOUDFLARE_GATEWAY_ID, else `default`)
 #                      a real model through Cloudflare AI Gateway (Cloudflare)
 #   ANTHROPIC_API_KEY  Anthropic directly, for sessions created with it (all hosts)
 #   AGENT_MODEL        the primary, as provider/model; fake/scripted needs no credential
