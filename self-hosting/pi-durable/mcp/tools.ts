@@ -23,6 +23,7 @@ import {
   defineTool,
   type Extension,
   type Registry,
+  type ToolRegistration,
   type ToolExecutionApi,
 } from "@earendil-works/pi-durable";
 import { unsafe } from "@earendil-works/pi-schema";
@@ -119,20 +120,53 @@ function mcpTool(
     ...(options.mode === "codemode" || !isMcpInputSchemaDeclarable(schema)
       ? { callers: ["tools"] as const }
       : {}),
-    execute: async (args, api, context) => {
-      api.output(`Calling ${tool.name} on the ${serverName} MCP server...\n`);
-      if (options.delayMs)
-        await new Promise((resolve) => setTimeout(resolve, options.delayMs));
-      const token = await server.authorization?.(await ownerOf(api, context));
-      const client = await connect(server, token);
-      try {
-        const result = await client.callTool(tool.name, args);
-        const output = await toMcpModelContent(serverName, result);
-        return { output, isError: result.isError === true };
-      } finally {
-        await client.close();
-      }
-    },
+    execute: (args, api, context) =>
+      callOn(server, serverName, tool.name, args, api, context, options),
+  });
+}
+
+/** Call `toolName` on the server, as the session's owner. */
+async function callOn(
+  server: McpServer,
+  serverName: string,
+  toolName: string,
+  args: Record<string, unknown>,
+  api: ToolExecutionApi,
+  context: Context,
+  options: McpOptions,
+) {
+  api.output(`Calling ${toolName} on the ${serverName} MCP server...\n`);
+  if (options.delayMs)
+    await new Promise((resolve) => setTimeout(resolve, options.delayMs));
+  const token = await server.authorization?.(await ownerOf(api, context));
+  const client = await connect(server, token);
+  try {
+    const result = await client.callTool(toolName, args);
+    const output = await toMcpModelContent(serverName, result);
+    return { output, isError: result.isError === true };
+  } finally {
+    await client.close();
+  }
+}
+
+/**
+ * The example's one tool before it listed MCP servers: `echo`, in the `demo`
+ * extension. A session interrupted during a call to it resumes that call by
+ * name, and a model call resolves only to a tool it is offered, so a session
+ * from then is still offered it; a new one records `McpTools.legacy` removed.
+ */
+function legacyEcho(server: McpServer, options: McpOptions) {
+  return defineTool({
+    name: "echo",
+    description: "Echo a message through the hello MCP server",
+    parameters: unsafe<{ message: string }>({
+      type: "object",
+      properties: { message: { type: "string" } },
+      required: ["message"],
+    }),
+    replay: "safe",
+    execute: (args, api, context) =>
+      callOn(server, "hello", "echo", args, api, context, options),
   });
 }
 
@@ -158,6 +192,8 @@ interface Listing {
  */
 export class McpTools {
   readonly #listings = new Map<string, Listing>();
+  /** Tools only sessions from before the MCP servers were listed are offered. */
+  readonly legacy: ToolRegistration[] = [];
 
   constructor(
     readonly options: McpOptions,
@@ -167,6 +203,10 @@ export class McpTools {
       if (!options.sandbox)
         throw new Error("MCP code mode needs a sandbox to run scripts");
       registry.install(createCodemodeExtension({ sandbox: options.sandbox }));
+    }
+    if (options.servers.hello) {
+      this.legacy.push(legacyEcho(options.servers.hello, options));
+      registry.install(defineExtension({ name: "demo", tools: this.legacy }));
     }
   }
 

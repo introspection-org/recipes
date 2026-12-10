@@ -13,12 +13,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { createRegistry } from "@earendil-works/pi-durable";
+import { createRegistry, Harness } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { serveAgUi } from "@introspection-ai/recipes/ag-ui";
 import {
   fauxAssistantMessage,
   fauxProvider,
+  fauxToolCall,
+  getCurrentTools,
   InMemoryCredentialStore,
 } from "@earendil-works/pi-ai";
 import { createModels, type Provider } from "@earendil-works/pi-ai/models";
@@ -280,6 +282,78 @@ test("the router calls each model with its own provider's credential", async () 
   assert.deepEqual(keys, ["secret"]);
 });
 
+/** A faux provider that records the tools each request offers, then answers with `steps`. */
+function recording(
+  steps: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0],
+) {
+  const faux = fauxProvider({ provider: "legacy", models: [{ id: "model" }] });
+  const offered: string[][] = [];
+  faux.setResponses(
+    steps.map((step) =>
+      typeof step === "function"
+        ? step
+        : (conversation) => {
+            offered.push(
+              getCurrentTools(conversation.messages).map((tool) => tool.name),
+            );
+            return step;
+          },
+    ),
+  );
+  const models = {
+    providers: [{ provider: faux.provider }],
+    primary: { provider: "legacy", modelId: "model" },
+  };
+  return { models, offered };
+}
+
+test("a session from before the MCP servers were listed can still call echo", async () => {
+  const { models, offered } = recording([
+    fauxAssistantMessage(fauxToolCall("echo", { message: "hi" }), {
+      stopReason: "toolUse",
+    }),
+    fauxAssistantMessage("done"),
+  ]);
+  const file = join(
+    mkdtempSync(join(tmpdir(), "pi-durable-test-")),
+    "thread.sqlite",
+  );
+  // The session as the example created it then: its model recorded, and no tool choices.
+  const before = await Harness.open(
+    await openNodeSqliteStorage(file),
+    {
+      models: createModels({ credentials: new InMemoryCredentialStore() }),
+      registry: createRegistry(),
+    },
+    BACKGROUND_CONTEXT,
+  );
+  await before.root(BACKGROUND_CONTEXT, { agent: { model: models.primary } });
+  await before.close(BACKGROUND_CONTEXT);
+  const harness = await openHarness(await openNodeSqliteStorage(file), {
+    models,
+    mcp: { servers: { hello } },
+  });
+  await admit(harness, undefined);
+  const events = await turn(await agentOn(harness), "hello");
+  assert.ok(offered[0]?.includes("echo"), "the session lost echo");
+  assert.match(events, /"toolCallName":"echo"/);
+  assert.match(events, /Echo: hi/);
+  await harness.close(BACKGROUND_CONTEXT);
+});
+
+test("a new session is not offered the original echo", async () => {
+  const { models, offered } = recording([fauxAssistantMessage("hi")]);
+  const dir = mkdtempSync(join(tmpdir(), "pi-durable-test-"));
+  const harness = await openHarness(
+    await openNodeSqliteStorage(join(dir, "thread.sqlite")),
+    { models, mcp: { servers: { hello } } },
+  );
+  await turn(await agentOn(harness), "hello");
+  assert.ok(offered[0]?.includes("mcp__hello__echo"));
+  assert.ok(!offered[0]?.includes("echo"), "a new session was offered echo");
+  await harness.close(BACKGROUND_CONTEXT);
+});
+
 test("in code mode the model calls MCP tools from a script", async () => {
   const { harness, agent } = await openAgent({
     servers: { hello },
@@ -307,6 +381,7 @@ test("each MCP server's tools are listed under its own name", async () => {
   const names = registry
     .snapshot()
     .tools()
+    .filter(({ tool }) => tool.name !== "echo")
     .map(({ tool }) => tool.name);
   assert.deepEqual(names.sort(), [
     "mcp__docs__echo",

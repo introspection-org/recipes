@@ -59,7 +59,9 @@ export async function openHarness(
   mcpTools.set(harness, tools);
   // `root()` records the agent's choices on first use and returns the same conversation after.
   // A session records the router, so primary and fallback can change without stranding it.
-  await harness.root(context, { agent: { model: ROUTER } });
+  await harness.root(context, {
+    agent: { model: ROUTER, modelTools: { remove: tools.legacy } },
+  });
   return harness;
 }
 
