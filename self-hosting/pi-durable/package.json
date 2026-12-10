@@ -9,6 +9,7 @@
     "cloudflare:deploy": "wrangler deploy",
     "vercel": "next dev",
     "vercel:build": "next build",
+    "vercel:check": "./scripts/vercel-check.sh",
     "typecheck": "tsc --noEmit",
     "try": "node scripts/try.mjs",
     "recall": "node scripts/recall.mjs",

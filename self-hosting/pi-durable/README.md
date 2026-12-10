@@ -325,6 +325,10 @@ VERCEL_AUTOMATION_BYPASS_SECRET=<secret> pnpm try https://<deployment> thread-1 
 Without a secret, set `MCP_URL` to a public domain's `/api/mcp`, and call the
 agent on that domain.
 
+`pnpm vercel:check`, with that variable set, deploys a preview on the scripted
+model and checks it: the agent's call to its hello MCP server, then
+`pnpm recall`. `pnpm vercel:check <url>` checks a deployment already made.
+
 ## Things to know
 
 - **A closed connection does not stop the run.** The run is durable, so it
