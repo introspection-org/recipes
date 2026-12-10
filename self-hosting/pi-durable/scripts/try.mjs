@@ -30,9 +30,10 @@ const started = Date.now();
 // A run id sent again joins the run it started, so RUN_ID retries one after a restart.
 await client.runAgent(process.env.RUN_ID ? { runId: process.env.RUN_ID } : {}, {
   onEvent: ({ event }) => {
-    const detail = event.delta ?? event.toolCallName ?? event.name ?? "";
+    const detail =
+      event.delta ?? event.toolCallName ?? event.name ?? event.message ?? "";
     console.log(
-      `${String(Date.now() - started).padStart(5)}ms ${event.type} ${JSON.stringify(detail).slice(0, 60)}`,
+      `${String(Date.now() - started).padStart(5)}ms ${event.type} ${JSON.stringify(detail).slice(0, event.type === "RUN_ERROR" ? undefined : 60)}`,
     );
     if (event.type === "CUSTOM" && event.name === "session") {
       console.log(`       session id: ${event.value.sessionId}`);
