@@ -304,6 +304,19 @@ variables. A first deployment to a new
 `workers.dev` subdomain refuses TLS connections for a few minutes, until its
 certificate is issued.
 
+The deploy workflow deploys the Worker too. A push to main deploys
+`ag-ui-pi-durable-staging` (`wrangler.jsonc`'s `staging` environment) on the
+scripted model and checks it, then on its own model and checks that; a manual
+run with `production` deploys `ag-ui-pi-durable` and checks it. It needs the
+`build` environment's `CLOUDFLARE_API_TOKEN` (Workers Scripts: Edit), and the
+variables `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_PI_DURABLE_GATEWAY_ID`, which
+it passes to each Worker on every deploy. Put each Worker's gateway key once:
+
+```bash
+pnpm wrangler secret put CLOUDFLARE_API_KEY --env staging
+pnpm wrangler secret put CLOUDFLARE_API_KEY
+```
+
 **Vercel.** From this folder, `vercel deploy` (or `vercel build` then
 `vercel deploy --prebuilt`, as `.github/workflows/deploy-pi-durable.yml`
 does) deploys it; the project needs no Git connection and no Root Directory.
@@ -329,7 +342,7 @@ agent on that domain.
 `pnpm vercel:check`, with that variable set, deploys a preview on the scripted
 model and checks it: the agent's call to its hello MCP server, then
 `pnpm recall`. `pnpm vercel:check <url>` checks a deployment already made on
-the scripted model, and `pnpm vercel:check --real <url>` one on a real model,
+the scripted model, and `pnpm vercel:check --real <url>` one on a real model, a `*.workers.dev` URL included,
 where only the MCP call is checked. The deploy workflow runs both on each
 preview before it moves the staging domain, and the real one after a
 production deploy; it reads the secret from the `build` environment's

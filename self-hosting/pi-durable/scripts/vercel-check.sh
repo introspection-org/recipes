@@ -1,5 +1,5 @@
 #!/bin/sh
-# Check a Vercel deployment end to end, through Vercel Authentication: the
+# Check a deployment end to end, through Vercel Authentication on Vercel: the
 # agent answers, and calls its hello MCP server; on the scripted model, a
 # session also remembers across requests.
 #
@@ -10,8 +10,8 @@
 # A *.workers.dev URL is checked as the Cloudflare host. Elsewhere, set
 # AGUI_PATH to the agent's path when it is not Vercel's /api/ag-ui.
 #
-# Needs `vercel login` and `vercel link` to deploy, and the project's
-# Protection Bypass for Automation secret in VERCEL_AUTOMATION_BYPASS_SECRET,
+# Needs `vercel login` and `vercel link` to deploy and, for a Vercel URL, the
+# project's Protection Bypass for Automation secret in VERCEL_AUTOMATION_BYPASS_SECRET,
 # in the shell or in .env.local (Settings, Deployment Protection), created
 # before the deployment so Vercel sets it in it too.
 set -eu
@@ -21,12 +21,6 @@ cd "$(dirname "$0")/.."
 if [ -z "${VERCEL_AUTOMATION_BYPASS_SECRET:-}" ] && [ -f .env.local ]; then
   VERCEL_AUTOMATION_BYPASS_SECRET=$(sed -n 's/^VERCEL_AUTOMATION_BYPASS_SECRET=//p' .env.local | tr -d '"')
   export VERCEL_AUTOMATION_BYPASS_SECRET
-fi
-
-if [ -z "${VERCEL_AUTOMATION_BYPASS_SECRET:-}" ]; then
-  echo "Set VERCEL_AUTOMATION_BYPASS_SECRET, in the shell or in .env.local, to the secret under" >&2
-  echo "the project's Settings > Deployment Protection > Protection Bypass for Automation." >&2
-  exit 2
 fi
 
 real=false
@@ -43,6 +37,18 @@ if [ -z "$url" ]; then
   # The scripted model answers in the words recall checks, and costs nothing.
   url=$(vercel deploy --yes --env AGENT_MODEL=fake/scripted)
 fi
+# A Worker has no Vercel Authentication; any other URL may.
+case $url in
+  *.workers.dev | *.workers.dev/) ;;
+  *)
+    if [ -z "${VERCEL_AUTOMATION_BYPASS_SECRET:-}" ]; then
+      echo "Set VERCEL_AUTOMATION_BYPASS_SECRET, in the shell or in .env.local, to the secret under" >&2
+      echo "the project's Settings > Deployment Protection > Protection Bypass for Automation." >&2
+      exit 2
+    fi
+    ;;
+esac
+
 # Vercel serves the agent at /api/ag-ui, a Worker at its root; AGUI_PATH overrides.
 case $url in
   *.workers.dev | *.workers.dev/) path=${AGUI_PATH-} ;;
