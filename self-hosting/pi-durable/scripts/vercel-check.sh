@@ -7,13 +7,21 @@
 #   ./scripts/vercel-check.sh <url>    check a deployment already made
 #
 # Needs `vercel login`, `vercel link`, and the project's Protection Bypass for
-# Automation secret in VERCEL_AUTOMATION_BYPASS_SECRET (Settings, Deployment
-# Protection), created before the deployment so Vercel sets it in it too.
+# Automation secret in VERCEL_AUTOMATION_BYPASS_SECRET, in the shell or in
+# .env.local (Settings, Deployment Protection), created before the deployment
+# so Vercel sets it in it too.
 set -eu
 cd "$(dirname "$0")/.."
 
+# `vercel link` writes .env.local; the secret can live there beside its token.
+if [ -z "${VERCEL_AUTOMATION_BYPASS_SECRET:-}" ] && [ -f .env.local ]; then
+  VERCEL_AUTOMATION_BYPASS_SECRET=$(sed -n 's/^VERCEL_AUTOMATION_BYPASS_SECRET=//p' .env.local | tr -d '"')
+  export VERCEL_AUTOMATION_BYPASS_SECRET
+fi
+
 if [ -z "${VERCEL_AUTOMATION_BYPASS_SECRET:-}" ]; then
-  echo "Set VERCEL_AUTOMATION_BYPASS_SECRET to the project's Protection Bypass for Automation secret." >&2
+  echo "Set VERCEL_AUTOMATION_BYPASS_SECRET, in the shell or in .env.local, to the secret under" >&2
+  echo "the project's Settings > Deployment Protection > Protection Bypass for Automation." >&2
   exit 2
 fi
 
