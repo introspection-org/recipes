@@ -29,7 +29,12 @@ import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import { generateKeyPair, jwtVerify, SignJWT } from "jose";
 import { admit, agentOn, openHarness } from "../agent/agent";
 import { claimSession, Unauthorized, type Principal } from "../agent/identity";
-import { installModels, ROUTER } from "../agent/models";
+import {
+  installModels,
+  modelConfig,
+  ROUTER,
+  vercelAIGateway,
+} from "../agent/models";
 import { hostModels, type ModelEnv } from "../hosts/model";
 import { serveMcp } from "../mcp/server";
 import {
@@ -407,4 +412,23 @@ test("a session refuses a second user, also after it is reopened", async () => {
     );
     await harness.close(BACKGROUND_CONTEXT);
   }
+});
+
+test("AI Gateway defaults to free models, and a model you name gets no fallback you did not", () => {
+  const gateway = vercelAIGateway("key");
+  const defaults = modelConfig(gateway, {}, "a key");
+  assert.deepEqual(defaults.primary, {
+    provider: "vercel-ai-gateway",
+    modelId: "nvidia/nemotron-3.5-lightning-free",
+  });
+  assert.deepEqual(defaults.fallback, {
+    provider: "vercel-ai-gateway",
+    modelId: "recursive/flint-v1.1",
+  });
+  const named = modelConfig(
+    gateway,
+    { AGENT_MODEL: "vercel-ai-gateway/anthropic/claude-sonnet-5.5" },
+    "a key",
+  );
+  assert.equal(named.fallback, undefined);
 });

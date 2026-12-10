@@ -131,12 +131,12 @@ minute later, whether or not a request arrives.
 A host registers each provider it has a credential for. Each calls its
 platform's own gateway, so the provider keys stay with the gateway:
 
-| Host            | Provider                | Credential                                                                     | Default model                 |
-| --------------- | ----------------------- | ------------------------------------------------------------------------------ | ----------------------------- |
-| Vercel and Node | `vercel-ai-gateway`     | The deployment's OIDC token on Vercel, or `AI_GATEWAY_API_KEY`                 | `anthropic/claude-sonnet-5.5` |
-| Cloudflare      | `cloudflare-ai-gateway` | `CLOUDFLARE_API_KEY`, with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID` | `claude-sonnet-5-5`           |
-| Any             | `anthropic`             | `ANTHROPIC_API_KEY`                                                            | `claude-sonnet-5-5`           |
-| Any             | `fake`                  | None: for tests and trying the example                                         | `scripted`                    |
+| Host            | Provider                | Credential                                                                     | Default model                                                                           |
+| --------------- | ----------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| Vercel and Node | `vercel-ai-gateway`     | The deployment's OIDC token on Vercel, or `AI_GATEWAY_API_KEY`                 | `nvidia/nemotron-3.5-lightning-free`, falling back to `recursive/flint-v1.1`, both free |
+| Cloudflare      | `cloudflare-ai-gateway` | `CLOUDFLARE_API_KEY`, with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID` | `claude-sonnet-5-5`                                                                     |
+| Any             | `anthropic`             | `ANTHROPIC_API_KEY`                                                            | `claude-sonnet-5-5`                                                                     |
+| Any             | `fake`                  | None: for tests and trying the example                                         | `scripted`                                                                              |
 
 Two settings pick the models, each as `provider/model`:
 
@@ -144,7 +144,8 @@ Two settings pick the models, each as `provider/model`:
   provider with a credential, Anthropic before the gateway.
 - `AGENT_FALLBACK_MODEL`, which answers when the primary fails before
   answering, such as `vercel-ai-gateway/openai/gpt-5.6-sol` behind a Claude
-  primary.
+  primary. Unset, it is the provider's default fallback when the primary is
+  its default too, and none otherwise.
 
 ```bash
 AGENT_MODEL=vercel-ai-gateway/anthropic/claude-opus-5.5 \
@@ -334,10 +335,10 @@ preview before it moves the staging domain, and the real one after a
 production deploy; it reads the secret from the `build` environment's
 `VERCEL_AUTOMATION_BYPASS_SECRET`.
 
-A deployment with no `AGENT_MODEL` uses AI Gateway's default here,
-`anthropic/claude-sonnet-5.5`, which AI Gateway's free tier does not serve. On
-the free tier, set `AGENT_MODEL` in the project's environment to
-`vercel-ai-gateway/<model>` for a model the free tier lists.
+A deployment with no `AGENT_MODEL` answers with two models AI Gateway's free
+tier serves at no cost, `nvidia/nemotron-3.5-lightning-free` and, when it
+fails, `recursive/flint-v1.1`. Set `AGENT_MODEL`, and `AGENT_FALLBACK_MODEL` if
+you want one, to a stronger model on a paid plan.
 
 ## Things to know
 

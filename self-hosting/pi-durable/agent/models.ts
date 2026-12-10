@@ -40,6 +40,8 @@ export interface ProviderSetup {
   credential?: ApiKeyCredential;
   /** The model this provider answers with when `AGENT_MODEL` names none. */
   defaultModel?: string;
+  /** The fallback beside `defaultModel`, when `AGENT_FALLBACK_MODEL` names none. */
+  defaultFallback?: string;
 }
 
 export interface ModelConfig {
@@ -73,7 +75,7 @@ export function modelConfig(
   env: { AGENT_MODEL?: string; AGENT_FALLBACK_MODEL?: string },
   missing: string,
 ): ModelConfig {
-  const fallback = env.AGENT_FALLBACK_MODEL
+  let fallback = env.AGENT_FALLBACK_MODEL
     ? parseModelRef(env.AGENT_FALLBACK_MODEL)
     : undefined;
   let primary: ModelRef | undefined;
@@ -82,6 +84,12 @@ export function modelConfig(
     const first = providers.find((setup) => setup.defaultModel);
     if (first?.defaultModel)
       primary = { provider: first.provider.id, modelId: first.defaultModel };
+    // A provider's own fallback goes with its own default, never with a model you named.
+    if (first?.defaultFallback && !fallback)
+      fallback = {
+        provider: first.provider.id,
+        modelId: first.defaultFallback,
+      };
   }
   if (!primary) throw new Error(`No model: set ${missing}, or AGENT_MODEL`);
   for (const ref of [primary, fallback]) {
@@ -116,7 +124,9 @@ export function vercelAIGateway(key: string | undefined): ProviderSetup[] {
     {
       provider: vercelAIGatewayProvider(),
       credential: { type: "api_key", key },
-      defaultModel: "anthropic/claude-sonnet-5.5",
+      // Both free on AI Gateway's free tier; set AGENT_MODEL for a stronger model.
+      defaultModel: "nvidia/nemotron-3.5-lightning-free",
+      defaultFallback: "recursive/flint-v1.1",
     },
   ];
 }
