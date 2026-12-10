@@ -304,10 +304,14 @@ variables. A first deployment to a new
 `workers.dev` subdomain refuses TLS connections for a few minutes, until its
 certificate is issued.
 
-The deploy workflow deploys the Worker too. A push to main deploys
+The deploy workflow deploys the Worker too, when run by hand with
+`cloudflare` checked, or on a push to main once the repository variable
+`PI_DURABLE_DEPLOY_CLOUDFLARE` is `true`; it is off by default. It deploys
 `ag-ui-pi-durable-staging` (`wrangler.jsonc`'s `staging` environment) on the
-scripted model and checks it, then on its own model and checks that; a manual
-run with `production` deploys `ag-ui-pi-durable` and checks it. It needs the
+scripted model and checks it, then on its own model and checks that; with
+`production` it deploys `ag-ui-pi-durable` and checks it. A gateway model
+needs AI Gateway unified billing credits or provider keys stored on the
+gateway. It needs the
 `build` environment's `CLOUDFLARE_API_TOKEN` (Workers Scripts: Edit) and the
 variable `CLOUDFLARE_ACCOUNT_ID`, which it passes to each Worker on every
 deploy, with `CLOUDFLARE_PI_DURABLE_GATEWAY_ID` if set; the gateway is
@@ -344,9 +348,10 @@ agent on that domain.
 model and checks it: the agent's call to its hello MCP server, then
 `pnpm recall`. `pnpm vercel:check <url>` checks a deployment already made on
 the scripted model, and `pnpm vercel:check --real <url>` one on a real model, a `*.workers.dev` URL included,
-where only the MCP call is checked. The deploy workflow runs both on each
-preview before it moves the staging domain, and the real one after a
-production deploy; it reads the secret from the `build` environment's
+where only the MCP call is checked. The deploy workflow, run by hand with
+`vercel` checked, or on a push to main once the repository variable
+`PI_DURABLE_DEPLOY_VERCEL` is `true`, runs both on each preview before it
+moves the staging domain, and the real one after a production deploy; it reads the secret from the `build` environment's
 `VERCEL_AUTOMATION_BYPASS_SECRET`.
 
 A deployment with no `AGENT_MODEL` answers with two models AI Gateway's free

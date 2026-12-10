@@ -1,9 +1,12 @@
 name: Deploy pi-durable
 
-# The durable self-hosting example on Vercel and Cloudflare. A push to main
-# deploys a Vercel preview, checks it end to end, and aliases it to the staging
-# domain, and deploys and checks the staging Worker; a manual run with
-# `production` deploys each host's production and checks it there. The Vercel project needs no Git connection and no Root Directory:
+# The durable self-hosting example on Vercel and Cloudflare. Each host is off
+# until turned on: a manual run with `vercel` or `cloudflare` deploys that host
+# and checks it end to end, and a push to main does so only for a host whose
+# repository variable PI_DURABLE_DEPLOY_VERCEL or PI_DURABLE_DEPLOY_CLOUDFLARE
+# is `true`. A preview is aliased to the staging domain and the Worker deployed
+# to `ag-ui-pi-durable-staging`; `production` deploys each host's production
+# instead. The Vercel project needs no Git connection and no Root Directory:
 # the CLI builds the example here and uploads only its prebuilt output.
 
 on:
@@ -14,6 +17,14 @@ on:
       - ".github/workflows/deploy-pi-durable.yml"
   workflow_dispatch:
     inputs:
+      vercel:
+        description: "Deploy and check on Vercel"
+        type: boolean
+        default: false
+      cloudflare:
+        description: "Deploy and check on Cloudflare"
+        type: boolean
+        default: false
       production:
         description: "Deploy to production (pi-durable-xi.vercel.app)"
         type: boolean
@@ -29,6 +40,7 @@ permissions:
 jobs:
   deploy:
     name: Deploy ${{ inputs.production && 'Production' || 'Preview' }}
+    if: inputs.vercel || (github.event_name == 'push' && vars.PI_DURABLE_DEPLOY_VERCEL == 'true')
     runs-on: ubuntu-latest
     environment: build
     env:
@@ -114,6 +126,7 @@ jobs:
 
   cloudflare:
     name: Deploy Cloudflare ${{ inputs.production && 'Production' || 'Staging' }}
+    if: inputs.cloudflare || (github.event_name == 'push' && vars.PI_DURABLE_DEPLOY_CLOUDFLARE == 'true')
     runs-on: ubuntu-latest
     environment: build
     env:
