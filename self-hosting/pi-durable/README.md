@@ -134,7 +134,7 @@ platform's own gateway, so the provider keys stay with the gateway:
 | Host            | Provider                | Credential                                                                     | Default model                                                                           |
 | --------------- | ----------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
 | Vercel and Node | `vercel-ai-gateway`     | The deployment's OIDC token on Vercel, or `AI_GATEWAY_API_KEY`                 | `nvidia/nemotron-3.5-lightning-free`, falling back to `recursive/flint-v1.1`, both free |
-| Cloudflare      | `cloudflare-ai-gateway` | `CLOUDFLARE_API_KEY`, with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID` | `claude-sonnet-5-5`                                                                     |
+| Cloudflare      | `cloudflare-ai-gateway` | `CLOUDFLARE_API_KEY`, with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID` | `gpt-5.4-nano`, falling back to `claude-haiku-5-5`                                      |
 | Any             | `anthropic`             | `ANTHROPIC_API_KEY`                                                            | `claude-sonnet-5-5`                                                                     |
 | Any             | `fake`                  | None: for tests and trying the example                                         | `scripted`                                                                              |
 

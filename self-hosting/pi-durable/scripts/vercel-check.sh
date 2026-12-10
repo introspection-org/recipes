@@ -7,6 +7,9 @@
 #   ./scripts/vercel-check.sh <url>          check a deployment on the scripted model
 #   ./scripts/vercel-check.sh --real <url>   check a deployment on a real model
 #
+# A *.workers.dev URL is checked as the Cloudflare host. Elsewhere, set
+# AGUI_PATH to the agent's path when it is not Vercel's /api/ag-ui.
+#
 # Needs `vercel login` and `vercel link` to deploy, and the project's
 # Protection Bypass for Automation secret in VERCEL_AUTOMATION_BYPASS_SECRET,
 # in the shell or in .env.local (Settings, Deployment Protection), created
@@ -40,7 +43,12 @@ if [ -z "$url" ]; then
   # The scripted model answers in the words recall checks, and costs nothing.
   url=$(vercel deploy --yes --env AGENT_MODEL=fake/scripted)
 fi
-endpoint="${url%/}/api/ag-ui"
+# Vercel serves the agent at /api/ag-ui, a Worker at its root; AGUI_PATH overrides.
+case $url in
+  *.workers.dev | *.workers.dev/) path=${AGUI_PATH-} ;;
+  *) path=${AGUI_PATH-/api/ag-ui} ;;
+esac
+endpoint="${url%/}${path}"
 echo "checking $endpoint"
 
 # A real model is asked for the call; the scripted one makes it for any message.

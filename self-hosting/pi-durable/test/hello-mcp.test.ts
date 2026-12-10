@@ -30,6 +30,7 @@ import { generateKeyPair, jwtVerify, SignJWT } from "jose";
 import { admit, agentOn, openHarness } from "../agent/agent";
 import { claimSession, Unauthorized, type Principal } from "../agent/identity";
 import {
+  cloudflareAIGateway,
   installModels,
   modelConfig,
   ROUTER,
@@ -414,7 +415,7 @@ test("a session refuses a second user, also after it is reopened", async () => {
   }
 });
 
-test("AI Gateway defaults to free models, and a model you name gets no fallback you did not", () => {
+test("each gateway defaults to cheap models, and a model you name gets no fallback you did not", () => {
   const gateway = vercelAIGateway("key");
   const defaults = modelConfig(gateway, {}, "a key");
   assert.deepEqual(defaults.primary, {
@@ -431,4 +432,17 @@ test("AI Gateway defaults to free models, and a model you name gets no fallback 
     "a key",
   );
   assert.equal(named.fallback, undefined);
+  const cloudflare = modelConfig(
+    cloudflareAIGateway({
+      CLOUDFLARE_API_KEY: "key",
+      CLOUDFLARE_ACCOUNT_ID: "account",
+      CLOUDFLARE_GATEWAY_ID: "gateway",
+    }),
+    {},
+    "a key",
+  );
+  assert.deepEqual(
+    [cloudflare.primary.modelId, cloudflare.fallback?.modelId],
+    ["gpt-5.4-nano", "claude-haiku-5-5"],
+  );
 });

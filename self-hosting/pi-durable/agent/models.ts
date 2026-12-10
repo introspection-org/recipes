@@ -154,7 +154,9 @@ export function cloudflareAIGateway(
   return [
     {
       provider: cloudflareAIGatewayProvider(),
-      defaultModel: "claude-sonnet-5-5",
+      // Cheap, from two vendors, so one outage does not take both; set AGENT_MODEL for a stronger model.
+      defaultModel: "gpt-5.4-nano",
+      defaultFallback: "claude-haiku-5-5",
       credential: {
         type: "api_key",
         key: env.CLOUDFLARE_API_KEY,
