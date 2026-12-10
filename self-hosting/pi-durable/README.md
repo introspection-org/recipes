@@ -327,7 +327,17 @@ agent on that domain.
 
 `pnpm vercel:check`, with that variable set, deploys a preview on the scripted
 model and checks it: the agent's call to its hello MCP server, then
-`pnpm recall`. `pnpm vercel:check <url>` checks a deployment already made.
+`pnpm recall`. `pnpm vercel:check <url>` checks a deployment already made on
+the scripted model, and `pnpm vercel:check --real <url>` one on a real model,
+where only the MCP call is checked. The deploy workflow runs both on each
+preview before it moves the staging domain, and the real one after a
+production deploy; it reads the secret from the `build` environment's
+`VERCEL_AUTOMATION_BYPASS_SECRET`.
+
+A deployment with no `AGENT_MODEL` uses AI Gateway's default here,
+`anthropic/claude-sonnet-5.5`, which AI Gateway's free tier does not serve. On
+the free tier, set `AGENT_MODEL` in the project's environment to
+`vercel-ai-gateway/<model>` for a model the free tier lists.
 
 ## Things to know
 

@@ -1,8 +1,8 @@
 name: Deploy pi-durable
 
-# The durable self-hosting example on Vercel. A push to main deploys a preview
-# aliased to the staging domain; a manual run with `production` deploys to
-# production. The Vercel project needs no Git connection and no Root Directory:
+# The durable self-hosting example on Vercel. A push to main deploys a preview,
+# checks it end to end, and aliases it to the staging domain; a manual run with
+# `production` deploys to production and checks it there. The Vercel project needs no Git connection and no Root Directory:
 # the CLI builds the example here and uploads only its prebuilt output.
 
 on:
@@ -43,7 +43,7 @@ jobs:
         if: vars.VERCEL_ORG_ID == '' || vars.VERCEL_PI_DURABLE_PROJECT_ID == ''
         working-directory: .
         run: |
-          echo "::error::Set vars.VERCEL_ORG_ID and vars.VERCEL_PI_DURABLE_PROJECT_ID (and the build environment's VERCEL_API_TOKEN) to deploy."
+          echo "::error::Set vars.VERCEL_ORG_ID and vars.VERCEL_PI_DURABLE_PROJECT_ID (and the build environment's VERCEL_API_TOKEN and VERCEL_AUTOMATION_BYPASS_SECRET) to deploy."
           exit 1
 
       - uses: actions/checkout@v7
@@ -76,13 +76,37 @@ jobs:
       - name: Build project artifacts
         run: vercel build ${{ inputs.production && '--prod' || '' }}
 
+      # A preview is deployed twice from one build: on the scripted model, to
+      # check the host itself, and on the project's model, which is what the
+      # staging domain gets once both pass.
       - name: Deploy to Vercel
+        id: deploy
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_API_TOKEN }}
         run: |
           if [ "${{ inputs.production }}" = "true" ]; then
-            vercel deploy --prebuilt --prod
+            echo "url=$(vercel deploy --prebuilt --prod)" >> "$GITHUB_OUTPUT"
           else
-            url="$(vercel deploy --prebuilt)"
-            vercel alias set "${url}" "${PREVIEW_DOMAIN}" --scope "${VERCEL_SCOPE}"
+            echo "scripted=$(vercel deploy --prebuilt --env AGENT_MODEL=fake/scripted)" >> "$GITHUB_OUTPUT"
+            echo "url=$(vercel deploy --prebuilt)" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Check the host on the scripted model
+        if: ${{ !inputs.production }}
+        env:
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+          URL: ${{ steps.deploy.outputs.scripted }}
+        run: ./scripts/vercel-check.sh "$URL"
+
+      - name: Check the deployment on its own model
+        env:
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+          URL: ${{ steps.deploy.outputs.url }}
+        run: ./scripts/vercel-check.sh --real "$URL"
+
+      - name: Point the staging domain at it
+        if: ${{ !inputs.production }}
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_API_TOKEN }}
+          URL: ${{ steps.deploy.outputs.url }}
+        run: vercel alias set "$URL" "${PREVIEW_DOMAIN}" --scope "${VERCEL_SCOPE}"

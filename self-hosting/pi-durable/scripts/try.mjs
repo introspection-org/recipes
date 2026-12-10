@@ -35,6 +35,8 @@ await client.runAgent(process.env.RUN_ID ? { runId: process.env.RUN_ID } : {}, {
     console.log(
       `${String(Date.now() - started).padStart(5)}ms ${event.type} ${JSON.stringify(detail).slice(0, event.type === "RUN_ERROR" ? undefined : 60)}`,
     );
+    // A failed run fails the command, so a script can check a deployment with it.
+    if (event.type === "RUN_ERROR") process.exitCode = 1;
     if (event.type === "CUSTOM" && event.name === "session") {
       console.log(`       session id: ${event.value.sessionId}`);
     }

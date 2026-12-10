@@ -1,15 +1,16 @@
 #!/bin/sh
-# Deploy a Vercel preview on the scripted model and check it end to end,
-# through Vercel Authentication: the agent calls its hello MCP server, and a
-# session remembers across requests.
+# Check a Vercel deployment end to end, through Vercel Authentication: the
+# agent answers, and calls its hello MCP server; on the scripted model, a
+# session also remembers across requests.
 #
-#   ./scripts/vercel-check.sh          deploy a preview, then check it
-#   ./scripts/vercel-check.sh <url>    check a deployment already made
+#   ./scripts/vercel-check.sh                deploy a preview on the scripted model, then check it
+#   ./scripts/vercel-check.sh <url>          check a deployment on the scripted model
+#   ./scripts/vercel-check.sh --real <url>   check a deployment on a real model
 #
-# Needs `vercel login`, `vercel link`, and the project's Protection Bypass for
-# Automation secret in VERCEL_AUTOMATION_BYPASS_SECRET, in the shell or in
-# .env.local (Settings, Deployment Protection), created before the deployment
-# so Vercel sets it in it too.
+# Needs `vercel login` and `vercel link` to deploy, and the project's
+# Protection Bypass for Automation secret in VERCEL_AUTOMATION_BYPASS_SECRET,
+# in the shell or in .env.local (Settings, Deployment Protection), created
+# before the deployment so Vercel sets it in it too.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -25,22 +26,40 @@ if [ -z "${VERCEL_AUTOMATION_BYPASS_SECRET:-}" ]; then
   exit 2
 fi
 
+real=false
+if [ "${1:-}" = "--real" ]; then
+  real=true
+  shift
+fi
 url=${1:-}
 if [ -z "$url" ]; then
+  if $real; then
+    echo "--real checks a deployment already made: give its URL" >&2
+    exit 2
+  fi
   # The scripted model answers in the words recall checks, and costs nothing.
   url=$(vercel deploy --yes --env AGENT_MODEL=fake/scripted)
 fi
 endpoint="${url%/}/api/ag-ui"
 echo "checking $endpoint"
 
-out=$(node scripts/try.mjs "$endpoint" "check-$(date +%s)" hello)
+# A real model is asked for the call; the scripted one makes it for any message.
+if ! out=$(node scripts/try.mjs "$endpoint" "check-$(date +%s)" \
+  "Call the echo tool with the message ping, then tell me what it returned."); then
+  echo "$out"
+  echo "FAIL  the run ended in an error" >&2
+  exit 1
+fi
 echo "$out"
 case $out in
-  *"Echo: hello"*) echo "ok    the agent called its hello MCP server" ;;
+  *"tool      Echo: "*) echo "ok    the agent called its hello MCP server" ;;
   *)
     echo "FAIL  no echo from the hello MCP server" >&2
     exit 1
     ;;
 esac
 
-node scripts/recall.mjs "$endpoint"
+# Recall reads the scripted model's own words; a real model's vary.
+if ! $real; then
+  node scripts/recall.mjs "$endpoint"
+fi
