@@ -60,7 +60,7 @@ export class AgentThread extends DurableObject<Env> {
               ...cloudflareAIGateway(env),
             ],
             env,
-            "CLOUDFLARE_API_KEY, CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_GATEWAY_ID",
+            "CLOUDFLARE_API_KEY and CLOUDFLARE_ACCOUNT_ID",
           ),
           mcp: {
             servers: mcpServersFrom(

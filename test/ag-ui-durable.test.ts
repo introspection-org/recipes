@@ -352,6 +352,30 @@ describe("createDurableAgUiAgent", () => {
     });
   });
 
+  it("says why the run went unanswered when the harness recorded it", async () => {
+    const { conversation } = fakeConversation({
+      initial: view([]),
+      outcome: {
+        status: "unanswered",
+        reason: "model_error",
+        detail: "401 Unauthorized",
+      },
+    });
+    const response = await serveAgUi(
+      createDurableAgUiAgent(conversation, { context: null }),
+      new Request("http://agent.test/", {
+        method: "POST",
+        body: JSON.stringify(runInput()),
+      }),
+    );
+    const frames = (await response.text()).split("\n\n").filter(Boolean);
+    expect(JSON.parse(frames.at(-1)?.slice("data: ".length) ?? "{}")).toEqual({
+      type: "RUN_ERROR",
+      message: "model_error: 401 Unauthorized",
+      code: "unanswered",
+    });
+  });
+
   it.each([
     ["empty_input", runInput({ messages: [] })],
     [
