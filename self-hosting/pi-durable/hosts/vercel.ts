@@ -86,6 +86,8 @@ async function models() {
 const origin = process.env.VERCEL_URL
   ? `https://${process.env.VERCEL_URL}`
   : `http://localhost:${process.env.PORT ?? 3000}`;
+// Vercel Authentication protects that address; the project's bypass secret, when it has one, passes it.
+const bypass = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
 const mode = mcpMode(env);
 const mcp: McpOptions = {
   servers: mcpServersFrom(
@@ -95,7 +97,14 @@ const mcp: McpOptions = {
         HELLO_MCP_CONNECTOR: process.env.HELLO_MCP_CONNECTOR,
         MCP_URL: process.env.MCP_URL,
       },
-      { url: process.env.MCP_URL ?? `${origin}/api/mcp` },
+      process.env.MCP_URL
+        ? { url: process.env.MCP_URL }
+        : {
+            url: `${origin}/api/mcp`,
+            ...(bypass
+              ? { headers: { "x-vercel-protection-bypass": bypass } }
+              : {}),
+          },
     ),
     connectAuthorization,
   ),

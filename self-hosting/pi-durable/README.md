@@ -308,10 +308,22 @@ certificate is issued.
 does) deploys it; the project needs no Git connection and no Root Directory.
 It calls AI Gateway with the deployment's OIDC token, so it needs no model key. The committed
 `pnpm-lock.yaml` is what makes Vercel install with pnpm, which the pinned
-`@workflow/*` versions and the `durable-harness` patch depend on. The agent
-reaches the MCP route at `https://$VERCEL_URL/api/mcp`, a deployment's own
-address, which Vercel Authentication protects; set `MCP_URL` to a public
-domain's `/api/mcp` for each environment that has one.
+`@workflow/*` versions and the `durable-harness` patch depend on.
+
+Vercel Authentication protects a deployment's own address, which both you and
+the agent call: the agent reaches its MCP route at `https://$VERCEL_URL/api/mcp`.
+Create a secret under the project's Settings → Deployment Protection →
+Protection Bypass for Automation, then redeploy. Vercel sets it in the
+deployment as `VERCEL_AUTOMATION_BYPASS_SECRET`, and the agent sends it to its
+own MCP route. Set the same variable where you run `pnpm try` or
+`pnpm recall`, and they send it too:
+
+```bash
+VERCEL_AUTOMATION_BYPASS_SECRET=<secret> pnpm try https://<deployment> thread-1 hello
+```
+
+Without a secret, set `MCP_URL` to a public domain's `/api/mcp`, and call the
+agent on that domain.
 
 ## Things to know
 

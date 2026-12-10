@@ -2,6 +2,7 @@
 //   node scripts/try.mjs <url> [threadId] [message]
 //   RUN_ID=<id> node scripts/try.mjs ...   retry or rejoin the run with that id
 //   AUTH_TOKEN=<jwt> node scripts/try.mjs ...   send the user's JWT, e.g. a Supabase access token
+//   VERCEL_AUTOMATION_BYPASS_SECRET=<secret> node scripts/try.mjs ...   pass Vercel Deployment Protection
 import { HttpAgent } from "@ag-ui/client";
 
 const [url, threadId = "thread-1", text = "Do I need an umbrella in Paris?"] =
@@ -12,9 +13,17 @@ if (!url)
 const client = new HttpAgent({
   url,
   threadId,
-  ...(process.env.AUTH_TOKEN
-    ? { headers: { authorization: `Bearer ${process.env.AUTH_TOKEN}` } }
-    : {}),
+  headers: {
+    ...(process.env.AUTH_TOKEN
+      ? { authorization: `Bearer ${process.env.AUTH_TOKEN}` }
+      : {}),
+    ...(process.env.VERCEL_AUTOMATION_BYPASS_SECRET
+      ? {
+          "x-vercel-protection-bypass":
+            process.env.VERCEL_AUTOMATION_BYPASS_SECRET,
+        }
+      : {}),
+  },
 });
 client.messages.push({ id: `user-${Date.now()}`, role: "user", content: text });
 const started = Date.now();
