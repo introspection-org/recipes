@@ -296,7 +296,7 @@ describe("Google tools per tool mode, on a real model (recorded)", () => {
               agentPath,
               readFileSync(agentPath, "utf8")
                 .replace(
-                  "anthropic/claude-sonnet-4-5",
+                  "anthropic/claude-haiku-5-5",
                   `${model.provider}/${model.id}`,
                 )
                 .replace(

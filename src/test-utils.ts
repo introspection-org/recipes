@@ -79,7 +79,7 @@ export function writeFixtureRecipe(options: FixtureOptions = {}): {
     [
       "name: agent",
       "model:",
-      "  name: anthropic/claude-sonnet-4-5",
+      "  name: anthropic/claude-haiku-5-5",
       "  thinking_level: low",
       ...(options.toolsBlock ?? [
         `tools: [${(options.tools ?? ["read"]).join(", ")}]`,
@@ -100,7 +100,7 @@ export function writeFixtureRecipe(options: FixtureOptions = {}): {
       [
         `name: ${name}`,
         "model:",
-        "  name: anthropic/claude-sonnet-4-5",
+        "  name: anthropic/claude-haiku-5-5",
         "  thinking_level: low",
         "tools: [read]",
         "system_instructions:",

@@ -22,6 +22,15 @@ as an environment Recipes does not change, checked by TLC.
   environment. It stands apart because that conversation is not Pi's session: its assumptions
   (D1 to D4, listed in the module) are about `pi-durable`, and
   `self-hosting/pi-durable/scripts/assumptions.mjs` checks them against a real one.
+- `Startup.tla`: a session starting with a required MCP server that Pi's MCP support connects
+  (`mcp.mode: codemode`, or a server behind a tool). Pi awaits each extension's `session_start` in
+  turn, and its CLI loads Recipes before its built-in MCP extension, which connects only the servers
+  registered when its own `session_start` runs. Recipes checks the server in `before_agent_start`,
+  once every `session_start` has run, so a session never fails before Pi began to connect it
+  (`noFailBeforePiConnects`), whatever the load order; `Startup_wait_bug.cfg` waits inside
+  `session_start`, as the code did before Pi 1.10 changed the order. The first run starts only
+  with the server connected (`failClosed`); `Startup_nocheck_bug.cfg` leaves the server to Pi.
+  `test/pi-cli-spawn-mcp-codemode.test.ts` runs the real `pi` CLI in its load order.
 - `today/`: a model of the inbox as it was before this machine (`InboxToday.tla`, `RuntimeToday.tla`),
   which the counterexamples below were found against. It is expected to fail where the inventory says.
 
