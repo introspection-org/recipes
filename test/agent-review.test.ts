@@ -192,12 +192,12 @@ describe("agent review", () => {
     await agent({
       action: "review",
       prompt: "review",
-      model: "anthropic/claude-sonnet-4-5",
+      model: "anthropic/claude-haiku-5-5",
       thinking_level: "high",
       wait: true,
     });
     const reviewer = selected(sessions[0]!);
-    expect(reviewer.modelSpec).toBe("anthropic/claude-sonnet-4-5");
+    expect(reviewer.modelSpec).toBe("anthropic/claude-haiku-5-5");
     expect(reviewer.thinkingLevel).toBe("high");
   });
 
@@ -404,14 +404,14 @@ describe("agent review", () => {
       const result = await session.agent({
         action: "review",
         prompt: "review",
-        model: "anthropic/claude-sonnet-4-5",
+        model: "anthropic/claude-haiku-5-5",
         wait: true,
       });
       expect(text(result)).toMatch(/^run \S+ \(reviewer: /);
       const opts = session.createChildAgentRunner.mock.calls[0]![0] as any;
       expect(opts.agentName).toBe("reviewer");
       const reviewer = opts.recipe.selectAgent(opts.agentName);
-      expect(reviewer.modelSpec).toBe("anthropic/claude-sonnet-4-5");
+      expect(reviewer.modelSpec).toBe("anthropic/claude-haiku-5-5");
       expect(reviewer.thinkingLevel).toBe("medium");
       expect(reviewer.tools).toEqual(tools);
       expect(reviewer.subagents.size).toBe(0);

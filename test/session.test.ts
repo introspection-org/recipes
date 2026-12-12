@@ -386,7 +386,7 @@ describe("createAgentSession", () => {
     const handle = await open({ recipeDir, cwd: workspaceDir });
 
     expect(handle.agent.name).toBe("agent");
-    expect(handle.session.model?.id).toBe("claude-sonnet-4-5");
+    expect(handle.session.model?.id).toBe("claude-haiku-5-5");
     expect(handle.session.systemPrompt).toContain("conformance fixture");
     expect(handle.session.systemPrompt).toContain("Conformance agent");
   });
@@ -671,7 +671,7 @@ describe("createAgentSession", () => {
       [
         "name: agent",
         "ai:",
-        "  model: anthropic/claude-sonnet-4-5",
+        "  model: anthropic/claude-haiku-5-5",
         "session:",
         "  steering_mode: all",
         "  follow_up_mode: all",
@@ -845,7 +845,7 @@ describe("createAgentSession", () => {
     },
     {
       provider: "anthropic",
-      model: "claude-sonnet-4-5",
+      model: "claude-haiku-5-5",
       maxTokensPath: ["max_tokens"],
     },
     {
@@ -855,7 +855,7 @@ describe("createAgentSession", () => {
     },
     {
       provider: "google-vertex",
-      model: "gemini-2.5-flash",
+      model: "gemini-3.5-flash",
       maxTokensPath: ["config", "maxOutputTokens"],
     },
     {
@@ -1176,7 +1176,7 @@ describe("createAgentSession", () => {
 
   it("accepts host model wiring and reports construction diagnostics", async () => {
     const { recipeDir, workspaceDir } = fixture();
-    const base = getModel("anthropic", "claude-sonnet-4-5");
+    const base = getModel("anthropic", "claude-haiku-5-5");
     expect(base).toBeDefined();
     const modelOverride = {
       ...base!,
@@ -1199,7 +1199,7 @@ describe("createAgentSession", () => {
 
   it("accepts gateway-authenticated model wiring without provider credentials", async () => {
     const { recipeDir, workspaceDir } = fixture();
-    const base = getModel("anthropic", "claude-sonnet-4-5");
+    const base = getModel("anthropic", "claude-haiku-5-5");
     expect(base).toBeDefined();
 
     const handle = await createAgentSession({
@@ -1243,7 +1243,7 @@ describe("createAgentSession", () => {
         "",
       ].join("\n"),
     );
-    const base = getModel("anthropic", "claude-sonnet-4-5");
+    const base = getModel("anthropic", "claude-haiku-5-5");
     expect(base).toBeDefined();
     const parameters = Type.Object({
       nested: Type.Object({}, { additionalProperties: false }),
@@ -1904,7 +1904,7 @@ describe("nested delegation", () => {
         [
           `name: ${name}`,
           "model:",
-          "  name: anthropic/claude-sonnet-4-5",
+          "  name: anthropic/claude-haiku-5-5",
           "tools: [read]",
           `subagents: [${subagents.join(", ")}]`,
           "",

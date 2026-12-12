@@ -54,7 +54,17 @@ globalThis.fetch = (input, init = {}) => {
 
 /** One turn from a fresh client holding only `text`; returns the session id and the reply. */
 async function ask(threadId, text) {
-  const client = new HttpAgent({ url, threadId });
+  const client = new HttpAgent({
+    url,
+    threadId,
+    // Passes Vercel Deployment Protection, when the project has a bypass secret.
+    headers: process.env.VERCEL_AUTOMATION_BYPASS_SECRET
+      ? {
+          "x-vercel-protection-bypass":
+            process.env.VERCEL_AUTOMATION_BYPASS_SECRET,
+        }
+      : {},
+  });
   client.messages.push({
     id: `user-${Date.now()}`,
     role: "user",

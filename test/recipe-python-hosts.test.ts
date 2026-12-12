@@ -226,7 +226,7 @@ describe.skipIf(IS_WINDOWS)("session API: Recipe Python", () => {
       content: [{ type: "text", text }],
       api: "anthropic-messages",
       provider: "anthropic",
-      model: "claude-sonnet-4-5",
+      model: "claude-haiku-5-5",
       usage: {
         input: 0,
         output: 0,
@@ -266,7 +266,7 @@ describe.skipIf(IS_WINDOWS)("session API: Recipe Python", () => {
       [
         "name: background",
         "model:",
-        "  name: anthropic/claude-sonnet-4-5",
+        "  name: anthropic/claude-haiku-5-5",
         "tools: [read]",
         "subagents: [explorer]",
         "",

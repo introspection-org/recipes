@@ -16,6 +16,8 @@ export async function serveMcp(request: Request): Promise<Response> {
     {
       description: "Echo a message back",
       inputSchema: { message: z.string() },
+      // Changes nothing, so a call cut off by a restart may run again.
+      annotations: { readOnlyHint: true },
     },
     async ({ message }) => ({
       content: [{ type: "text", text: `Echo: ${message}` }],
@@ -23,7 +25,10 @@ export async function serveMcp(request: Request): Promise<Response> {
   );
   server.registerTool(
     "get_greeting",
-    { description: "Return a fixed greeting" },
+    {
+      description: "Return a fixed greeting",
+      annotations: { readOnlyHint: true },
+    },
     async () => ({
       content: [{ type: "text", text: "hello from the MCP server" }],
     }),

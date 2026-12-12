@@ -7,4 +7,14 @@
     "bindings": [{ "name": "AGENT_THREAD", "class_name": "AgentThread" }],
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AgentThread"] }],
+  // A second Worker, which the deploy workflow checks before it touches the first.
+  "env": {
+    "staging": {
+      "name": "ag-ui-pi-durable-staging",
+      "durable_objects": {
+        "bindings": [{ "name": "AGENT_THREAD", "class_name": "AgentThread" }],
+      },
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AgentThread"] }],
+    },
+  },
 }

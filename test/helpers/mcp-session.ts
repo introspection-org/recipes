@@ -83,7 +83,7 @@ function useFauxModel(recipeDir: string): void {
   writeFileSync(
     agentPath,
     readFileSync(agentPath, "utf8").replace(
-      "anthropic/claude-sonnet-4-5",
+      "anthropic/claude-haiku-5-5",
       "faux/faux-1",
     ),
   );
@@ -175,11 +175,13 @@ export async function openPiCliSession(options: {
     cwd: options.workspaceDir,
     agentDir,
     noExtensions: true,
+    // The Pi CLI loads package extensions, Recipes among them, before its built-in ones, so the
+    // Recipes extension's `session_start` runs before the MCP extension's.
     extensionFactories: [
+      createRecipesExtension({ env }),
       createCodemodeExtension({ models: false }),
       createToolSearchExtension(),
       createMcpExtension({ loadConfig: () => ({ servers: [], errors: [] }) }),
-      createRecipesExtension({ env }),
     ],
   });
   await resourceLoader.reload();

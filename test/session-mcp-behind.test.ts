@@ -372,7 +372,7 @@ describe("MCP servers behind a tool", () => {
     let payload: unknown;
     const controller = new AbortController();
     const response = stream(
-      getModel("anthropic", "claude-sonnet-4-5"),
+      getModel("anthropic", "claude-haiku-5-5"),
       context!,
       {
         apiKey: "test-key",

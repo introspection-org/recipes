@@ -467,7 +467,10 @@ export function createDurableAgUiAgent(
         if (outcome.status === "unanswered") {
           throw new AgUiRunError(
             "unanswered",
-            text(outcome.reason) || "The run ended without an answer",
+            // `detail` says why, such as the model's own error.
+            [text(outcome.reason), text(outcome.detail)]
+              .filter(Boolean)
+              .join(": ") || "The run ended without an answer",
           );
         }
       } finally {

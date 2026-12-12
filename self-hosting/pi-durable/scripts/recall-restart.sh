@@ -10,7 +10,7 @@
 # sends. With --manual you run the host yourself (./scripts/run.sh --<host> in
 # another terminal) and press Ctrl+C there when told to. Either way the test
 # fails unless a different process is listening on the port for the second
-# turn. The scripted model answers: ANTHROPIC_API_KEY is ignored. N is asked
+# turn. The fake model answers (AGENT_MODEL=fake/scripted). N is asked
 # for in a terminal, read from NUMBER, or else random. PORT moves the Node and
 # Vercel hosts off their default ports (8787, 3000).
 set -eu
@@ -84,18 +84,18 @@ start() {
   # A job of its own process group, so SIGINT reaches pnpm and every child,
   # as Ctrl+C in a terminal does.
   set -m
-  # The key is set empty, not unset: `next dev` loads a variable missing from
-  # the environment out of `.env*` files, which may hold a real key, but leaves
-  # one that is set, even empty, alone. An empty key selects the scripted model.
+  # The fake model answers. `next dev` loads a variable missing from the
+  # environment out of `.env*` files, which may name another model, but leaves
+  # one that is set alone, so AGENT_MODEL set here wins.
   if [ "$host" = vercel ]; then
-    ANTHROPIC_API_KEY='' pnpm run vercel --port "$port" >>"$log" 2>&1 &
+    AGENT_MODEL=fake/scripted pnpm run vercel --port "$port" >>"$log" 2>&1 &
   elif [ "$host" = cloudflare ]; then
     # `wrangler dev` reads a Worker's variables from `.dev.vars`, which an
-    # earlier `run.sh --cloudflare` may have left a key in. An empty value
-    # here overrides it and leaves that file alone.
-    pnpm run cloudflare --var ANTHROPIC_API_KEY: >>"$log" 2>&1 &
+    # earlier `run.sh --cloudflare` may have left a key in. `--var` wins over
+    # it and leaves that file alone.
+    pnpm run cloudflare --var AGENT_MODEL:fake/scripted >>"$log" 2>&1 &
   else
-    ANTHROPIC_API_KEY='' PORT="$port" pnpm run "$host" >>"$log" 2>&1 &
+    AGENT_MODEL=fake/scripted PORT="$port" pnpm run "$host" >>"$log" 2>&1 &
   fi
   server=$!
   set +m
@@ -143,8 +143,8 @@ pnpm install --silent
 
 echo "== 1. start the $host host"
 if [ "$manual" = true ]; then
-  echo "   Start it in another terminal, with an empty key so the scripted model answers:"
-  echo "   ANTHROPIC_API_KEY='' ./scripts/run.sh --$host"
+  echo "   Start it in another terminal, with the fake model, which needs no key:"
+  echo "   AGENT_MODEL=fake/scripted ./scripts/run.sh --$host"
   wait_up
 else
   start
@@ -174,7 +174,7 @@ echo "   stopped: nothing listens on :$port"
 
 echo "== 4. start the host again"
 if [ "$manual" = true ]; then
-  echo "   Start it again in that terminal: ANTHROPIC_API_KEY='' ./scripts/run.sh --$host"
+  echo "   Start it again in that terminal: AGENT_MODEL=fake/scripted ./scripts/run.sh --$host"
   wait_up
 else
   start

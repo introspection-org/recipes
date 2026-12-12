@@ -19,7 +19,7 @@ function reply(text: string): AssistantMessage {
     content: [{ type: "text", text }],
     api: "anthropic-messages",
     provider: "anthropic",
-    model: "claude-sonnet-4-5",
+    model: "claude-haiku-5-5",
     usage: {
       input: 0,
       output: 0,
@@ -64,7 +64,7 @@ describe("session.compaction", () => {
       [
         "name: agent",
         "ai:",
-        "  model: anthropic/claude-sonnet-4-5",
+        "  model: anthropic/claude-haiku-5-5",
         "tools: []",
         "session:",
         "  compaction:",
@@ -105,7 +105,7 @@ describe("session.compaction", () => {
       "reserve_tokens: 16384",
       "keep_recent_tokens: 20000",
       "model_overrides:",
-      "  anthropic/claude-sonnet-4-5:",
+      "  anthropic/claude-haiku-5-5:",
       "    reserve_tokens: 65536",
       "  anthropic/Claude-Sonnet-4-5:",
       "    keep_recent_tokens: 1",
