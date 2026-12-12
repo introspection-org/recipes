@@ -8,7 +8,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": ">=1.1.0 <2.0.0",
+    "@earendil-works/pi-coding-agent": ">=1.10.0 <2.0.0",
     "@introspection-ai/eval-simulate": ">=0.6.0",
     "@introspection-ai/recipes": "workspace:*",
     "@introspection-ai/vitest-evals": ">=0.8.0",
