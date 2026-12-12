@@ -322,7 +322,7 @@ describe("Recipe session policy over host settings", () => {
       [
         "name: agent",
         "ai:",
-        "  model: anthropic/claude-sonnet-4-5",
+        "  model: anthropic/claude-haiku-5-5",
         "tools: []",
         "subagents: [helper]",
         ...agentLines,
@@ -333,7 +333,7 @@ describe("Recipe session policy over host settings", () => {
       [
         "name: helper",
         "ai:",
-        "  model: anthropic/claude-sonnet-4-5",
+        "  model: anthropic/claude-haiku-5-5",
         "tools: []",
         ...helperLines,
       ].join("\n"),
@@ -438,7 +438,8 @@ describe("Recipe session policy over host settings", () => {
       [
         "name: agent",
         "ai:",
-        "  model: anthropic/claude-sonnet-4-5",
+        // A model that takes a thinking budget; newer ones think adaptively.
+        "  model: anthropic/claude-haiku-4-5",
         "  thinking_level: medium",
         "  options:",
         "    thinking_budgets:",

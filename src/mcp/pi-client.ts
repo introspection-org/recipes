@@ -327,6 +327,15 @@ function connectTimeoutMs(env: NodeJS.ProcessEnv): number {
   return Number.isInteger(raw) && raw > 0 ? raw : DEFAULT_CONNECT_TIMEOUT_MS;
 }
 
+/** The ids of the registrations a Recipe requires to connect. */
+export function requiredPiMcpServerIds(
+  registrations: readonly PiMcpServerRegistration[],
+): string[] {
+  return registrations
+    .filter((server) => server.required)
+    .map((server) => server.id);
+}
+
 /**
  * Waits until each server has registered a tool, which Pi does once it has
  * connected and listed them, and throws naming those that did not in time.
@@ -385,6 +394,8 @@ export function piMcpToolOrigin(
 type BehindServer = Pick<PiMcpServerRegistration, "id" | "behind">;
 
 const MCP_SERVERS_SECTION = "mcp_servers";
+const CODEMODE_SECTION = "codemode";
+const CODEMODE_NAMESPACES_INTRO = "Namespaces of tools scripts can call;";
 
 /** The server kept behind tools that a Pi tool belongs to, if any. */
 export function serverBehindTools(
@@ -419,6 +430,34 @@ function sectionWithoutServersBehindTools(
   if (kept.some((line) => line.includes(" (tool_search)")))
     intro += " Load the tools of `tool_search` servers with `tool_search`.";
   return [intro, ...kept].join("\n");
+}
+
+/**
+ * Pi's `codemode` prompt section without the namespaces of servers kept behind
+ * tools. Their tools are `deferred`, which codemode never lists, so only the
+ * namespace line names them.
+ */
+function codemodeSectionWithoutServersBehindTools(
+  section: string,
+  servers: readonly BehindServer[],
+): string {
+  // A namespace reads `- <namespace>`, then ` (<note>)` or `: <description>`.
+  const isHidden = (line: string) =>
+    servers.some((server) => {
+      const head = `- ${piMcpNamespace(server.id)}`;
+      return (
+        line === head ||
+        line.startsWith(`${head} (`) ||
+        line.startsWith(`${head}: `)
+      );
+    });
+  const kept = section.split("\n").filter((line) => !isHidden(line));
+  const listsNamespaces = kept.some((line) => line.startsWith("- "));
+  return kept
+    .filter(
+      (line) => listsNamespaces || !line.startsWith(CODEMODE_NAMESPACES_INTRO),
+    )
+    .join("\n");
 }
 
 /**
@@ -479,6 +518,13 @@ export function hideServersBehindTools(
 ): void {
   const behind = servers.filter((server) => server.behind);
   if (behind.length === 0) return;
+  const codemode = sections[CODEMODE_SECTION];
+  if (codemode) {
+    sections[CODEMODE_SECTION] = codemodeSectionWithoutServersBehindTools(
+      codemode,
+      behind,
+    );
+  }
   const section = sections[MCP_SERVERS_SECTION];
   if (!section) return;
   const kept = sectionWithoutServersBehindTools(section, behind);

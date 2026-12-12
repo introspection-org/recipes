@@ -120,6 +120,7 @@ import {
   isPiMcpServerTool,
   piMcpServerRegistrations,
   serverBehindTools,
+  requiredPiMcpServerIds,
   waitForPiMcpServers,
   type PiMcpServerRegistration,
   assertPiSupportsCodemode,
@@ -305,6 +306,12 @@ interface RecipeLaunchState {
   piMcpServerIds: string[];
   /** Servers kept behind a tool, on Pi's MCP support in every mode. */
   piBehindServers: PiMcpServerRegistration[];
+  /**
+   * Required servers registered with Pi's MCP support, checked before the first
+   * run: Pi connects them only once its own `session_start` ran, which the Pi CLI
+   * runs after this extension's.
+   */
+  piRequiredMcpServerIds: string[];
   initialConnectorToolNames: string[];
   connectorToolNames: string[];
   connectorDeferredToolNames: string[];
@@ -387,7 +394,7 @@ function usesPiMcp(state: RecipeLaunchState): boolean {
 
 /**
  * Outside codemode, registers the servers the agent keeps behind a tool with
- * Pi's MCP support and waits for the required ones.
+ * Pi's MCP support and records the required ones.
  */
 async function registerServersBehindTools(
   pi: ExtensionAPI,
@@ -415,11 +422,7 @@ async function registerServersBehindTools(
     pi.registerMcpServer(server.id, server.config);
   }
   state.piBehindServers = piServers;
-  await waitForPiMcpServers(
-    pi,
-    piServers.filter((server) => server.required).map((server) => server.id),
-    env,
-  );
+  state.piRequiredMcpServerIds = requiredPiMcpServerIds(piServers);
 }
 
 function resolvedMcpMode(state: RecipeLaunchState): RecipeAgentToolMode {
@@ -1160,6 +1163,7 @@ export function createRecipesExtension(
       mcpDeferredToolNames: [],
       piMcpServerIds: [],
       piBehindServers: [],
+      piRequiredMcpServerIds: [],
       initialConnectorToolNames: [],
       connectorToolNames: [],
       connectorDeferredToolNames: [],
@@ -1712,13 +1716,7 @@ export function createRecipesExtension(
       ) {
         await createCodemodeExtension({ models: false })(pi);
       }
-      await waitForPiMcpServers(
-        pi,
-        piServers
-          .filter((server) => server.required)
-          .map((server) => server.id),
-        env,
-      );
+      launchState.piRequiredMcpServerIds = requiredPiMcpServerIds(piServers);
       launchState.piMcpServerIds = piServers.map((server) => server.id);
       launchState.piBehindServers = piServers.filter((server) => server.behind);
       if (piServers.length > 0) {
@@ -2527,9 +2525,17 @@ export function createRecipesExtension(
       return { action: "handled" };
     });
 
-    pi.on("before_agent_start", (event, ctx) => {
+    pi.on("before_agent_start", async (event, ctx) => {
       const launchState = safeLoadState(pi, ctx.cwd, ctx);
       if (!launchState) return {};
+      try {
+        await waitForPiMcpServers(pi, launchState.piRequiredMcpServerIds, env);
+        launchState.piRequiredMcpServerIds = [];
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        failRecipeSession(pi, `MCP failed to configure: ${message}`, ctx);
+        return {};
+      }
       hideServersBehindTools(
         event.systemPromptOptions.sections,
         launchState.piBehindServers,

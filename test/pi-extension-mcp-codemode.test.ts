@@ -95,13 +95,16 @@ describe("Pi extension MCP codemode", () => {
       });
 
       expect(session.getActiveToolNames()).toContain("codemode");
-      // Eager tools are activated, matched to their server by Pi's namespace.
+
+      await session.prompt("go");
+
+      // The server's tools are there once the first run starts: Pi connects it
+      // after the Recipes extension's session_start. Eager tools are activated,
+      // matched to their server by Pi's namespace.
       expect(session.getActiveToolNames().includes(echo)).toBe(eager);
       expect(
         session.getAllTools().find((tool) => tool.name === greeting)?.exposure,
       ).toBe("hidden");
-
-      await session.prompt("go");
 
       expect(output).toContain('"echoed":"Echo: hello from the public MCP"');
       expect(output).toContain('"hidden":"unreachable"');
@@ -151,12 +154,11 @@ describe("Pi extension MCP codemode", () => {
         ],
       });
 
+      await session.prompt("go");
+
       expect(
         session.getAllTools().find((tool) => tool.name === ECHO)?.exposure,
       ).toBe("deferred");
-
-      await session.prompt("go");
-
       expect(results).toEqual([
         "Echo: hi",
         "refused: MCP server 'hello-mcp' is reachable only through the mail tool; call mail instead.",

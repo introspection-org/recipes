@@ -173,7 +173,7 @@ function world(docx: DocxSource, options: { subagent?: boolean } = {}) {
     [
       "name: agent",
       "model:",
-      "  name: anthropic/claude-sonnet-4-5",
+      "  name: anthropic/claude-haiku-5-5",
       "tools: [read, documents, mail]",
       "skills: [recipe-own, dep-skill, peer-skill]",
       ...(options.subagent ? ["subagents: [helper]"] : []),
@@ -186,7 +186,7 @@ function world(docx: DocxSource, options: { subagent?: boolean } = {}) {
       [
         "name: helper",
         "model:",
-        "  name: anthropic/claude-sonnet-4-5",
+        "  name: anthropic/claude-haiku-5-5",
         "tools: [read]",
         "",
       ].join("\n"),

@@ -827,7 +827,7 @@ describe("Recipes extension for Pi", () => {
         [
           "name: main",
           "ai:",
-          "  model: anthropic/claude-sonnet-4-5",
+          "  model: anthropic/claude-haiku-5-5",
           "  providers:",
           "    anthropic:",
           "      context_management:",
