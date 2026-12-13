@@ -115,7 +115,7 @@ import type { RecipeAgentMcp, RecipeAgentToolMode } from "./recipe/agent.js";
 import { createMcpToolSet } from "./mcp/tools.js";
 import {
   createMcpBehindGuard,
-  hideServersBehindTools,
+  hideServersBehindToolsInMessages,
   isPiMcpServerTool,
   piMcpServerRegistrations,
   serverBehindTools,
@@ -2519,6 +2519,22 @@ export function createRecipesExtension(
       return { action: "handled" };
     });
 
+    // Pi's codemode extension writes its section after this extension's
+    // before_agent_start, so servers kept behind tools are hidden per request.
+    pi.on("context_with_system", (event, ctx) => {
+      const launchState = safeLoadState(pi, ctx.cwd, ctx);
+      if (!launchState) return undefined;
+      const messages = hideServersBehindToolsInMessages(
+        event.messages as Parameters<
+          typeof hideServersBehindToolsInMessages
+        >[0],
+        launchState.piBehindServers,
+      );
+      return messages === event.messages
+        ? undefined
+        : { messages: messages as typeof event.messages };
+    });
+
     pi.on("before_agent_start", async (event, ctx) => {
       const launchState = safeLoadState(pi, ctx.cwd, ctx);
       if (!launchState) return {};
@@ -2530,10 +2546,6 @@ export function createRecipesExtension(
         failRecipeSession(pi, `MCP failed to configure: ${message}`, ctx);
         return {};
       }
-      hideServersBehindTools(
-        event.systemPromptOptions.sections,
-        launchState.piBehindServers,
-      );
       offerOnlyRecipeSkills(event, recipeSkills(launchState));
       applyRecipeSystemPrompt(event, launchState);
       return {};
