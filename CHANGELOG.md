@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.72.1](https://github.com/introspection-org/recipes/compare/v0.72.0...v0.72.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **mcp:** connect codemode servers under Pi 1.10, and move to Pi 1.10 ([#675](https://github.com/introspection-org/recipes/issues/675)) ([52608ee](https://github.com/introspection-org/recipes/commit/52608ee95f58f8e203919043e4661385094cadb4))
+
 ## [0.72.0](https://github.com/introspection-org/recipes/compare/v0.71.0...v0.72.0) (2026-12-05)
 
 

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { hideServersBehindTools } from "../src/mcp/pi-client.js";
+import {
+  hideServersBehindTools,
+  hideServersBehindToolsInMessages,
+} from "../src/mcp/pi-client.js";
 
 const INTRO =
   'Namespaces of tools scripts can call; a namespace is not a tool, api("<namespace>") shows its tools:';
@@ -98,5 +101,40 @@ describe("hideServersBehindTools", () => {
     hideServersBehindTools(sections, [{ id: "crm" }]);
 
     expect(sections).toEqual(before);
+  });
+});
+
+describe("hideServersBehindToolsInMessages", () => {
+  const system = (codemodeLines: string[]) => ({
+    role: "system",
+    content: "",
+    sections: {
+      preamble: "Prompt",
+      codemode: ["<codemode>", ...codemodeLines, "</codemode>"].join("\n"),
+    },
+  });
+
+  it("hides the server in a request's system messages, leaving the rest", () => {
+    const user = { role: "user", content: "hi" };
+    const [hidden, kept] = hideServersBehindToolsInMessages(
+      [system([INTRO, "- mcp__crm", "- mcp__docs"]), user],
+      BEHIND,
+    );
+    expect(hidden).toEqual(system([INTRO, "- mcp__docs"]));
+    expect(kept).toBe(user);
+  });
+
+  it("drops the codemode section when no namespace is left", () => {
+    const [hidden] = hideServersBehindToolsInMessages(
+      [system([INTRO, "- mcp__crm"])],
+      BEHIND,
+    );
+    expect(hidden?.sections).toEqual({ preamble: "Prompt" });
+  });
+
+  it("returns the same messages when nothing is hidden, keeping a cached prefix", () => {
+    const messages = [system([INTRO, "- mcp__docs"])];
+    expect(hideServersBehindToolsInMessages(messages, BEHIND)).toBe(messages);
+    expect(hideServersBehindToolsInMessages(messages, [])).toBe(messages);
   });
 });

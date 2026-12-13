@@ -1,4 +1,4 @@
-/** The session names the system prompt the extension sends in place of Pi's. */
+/** Pi renders and records the Recipe's system prompt; the extension forces none. */
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -74,7 +74,7 @@ function recorded(pi: ReturnType<typeof createMockExtensionAPI>) {
 }
 
 describe("the sent system prompt", () => {
-  it("records the prompt that replaces Pi's, once while it is unchanged", async () => {
+  it("is Pi's to render and record: nothing is forced and no entry is written", async () => {
     const root = mkdtempSync(join(tmpdir(), "pi-recipe-sent-prompt-"));
     try {
       const recipeDir = writeRecipe(root, "You triage support tickets.");
@@ -83,43 +83,8 @@ describe("the sent system prompt", () => {
       createRecipesExtension({ clock: CLOCK })(pi);
 
       const [result] = await startRun(pi, root, "first");
-      const sent = (result as { systemPrompt: string }).systemPrompt;
-      expect(sent.startsWith("You triage support tickets.")).toBe(true);
-      expect(recorded(pi)).toEqual([
-        { customType: SENT_SYSTEM_PROMPT_ENTRY_TYPE, data: { text: sent } },
-      ]);
-
-      await startRun(pi, root, "second");
-      expect(recorded(pi)).toHaveLength(1);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("records the prompt again when what is sent changes", async () => {
-    const root = mkdtempSync(join(tmpdir(), "pi-recipe-sent-prompt-"));
-    try {
-      const recipeDir = writeRecipe(root);
-      const pi = createMockExtensionAPI();
-      pi.flagValues.set("recipe", recipeDir);
-      createRecipesExtension({ clock: CLOCK })(pi);
-
-      const run = (systemPrompt: string) =>
-        pi.emitExtensionEvent(
-          {
-            type: "before_agent_start",
-            prompt: "hello",
-            systemPrompt,
-            systemPromptOptions: { selectedTools: [] },
-          } as any,
-          extensionContext(root),
-        );
-      const [first] = await run("Default Pi prompt");
-      const [second] = await run("Default Pi prompt, with another tool");
-      expect(recorded(pi).map((entry) => entry.data)).toEqual([
-        { text: (first as { systemPrompt: string }).systemPrompt },
-        { text: (second as { systemPrompt: string }).systemPrompt },
-      ]);
+      expect(result).toEqual({});
+      expect(recorded(pi)).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

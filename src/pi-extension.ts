@@ -85,7 +85,6 @@ import {
 } from "./agents.js";
 import { runCwd } from "./agent-tool/run-cwd.js";
 import * as reviewer from "./agent-tool/reviewer.js";
-import { withProgressUpdates } from "./progress-updates.js";
 import { controllerSummary } from "./child/run-summary.js";
 import {
   applyStreamingEvent,
@@ -116,7 +115,7 @@ import type { RecipeAgentMcp, RecipeAgentToolMode } from "./recipe/agent.js";
 import { createMcpToolSet } from "./mcp/tools.js";
 import {
   createMcpBehindGuard,
-  hideServersBehindTools,
+  hideServersBehindToolsInMessages,
   isPiMcpServerTool,
   piMcpServerRegistrations,
   serverBehindTools,
@@ -142,7 +141,7 @@ import {
   type PreparedRecipePython,
 } from "./recipe/python.js";
 import {
-  createSystemPrompt,
+  applyRecipeSystemPrompt,
   loadRecipeSkills,
   offerOnlyRecipeSkills,
   resolveRecipeSkillCommand,
@@ -172,7 +171,6 @@ import {
   createRecipeClock,
   todayExtension,
   wantsToday,
-  withCurrentDate,
   type RecipeClockOptions,
 } from "./clock.js";
 import {
@@ -196,7 +194,7 @@ export interface RecipesExtensionOptions {
   createChildAgentRunner?: CreateRecipeChildAgentRunner;
   /** Observe canonical Pi events from every child run. */
   onAgentRunEvent?: AgentRunEventObserver;
-  /** The clock behind the date in the prompt and the `today` tool. Default: the host's. */
+  /** The clock behind the `today` tool. Default: the host's. */
   clock?: RecipeClockOptions;
   /** Subagent runs at once; later starts queue until a run ends. Default 4. */
   subagentConcurrency?: number;
@@ -609,12 +607,10 @@ function addMessageUsage(run: ChildRunSnapshot, event: unknown): boolean {
 }
 
 /**
- * `customType` of the entry naming the system prompt the model is sent.
- *
- * Pi sends a prompt returned from `before_agent_start` without recording it:
- * the transcript keeps Pi's own system messages, so a trace rebuilt from the
- * session (`piSessionToSpans` in `@introspection-sdk/introspection-pi`, which
- * reads this entry) would show Pi's prompt instead of the Recipe's.
+ * `customType` of the entry that named the system prompt the model was sent,
+ * when Recipes forced its prompt. Pi now renders and records the Recipe's
+ * prompt in its own system messages, so no entry is written; readers of
+ * older sessions (`piSessionToSpans`) still find it there.
  */
 export const SENT_SYSTEM_PROMPT_ENTRY_TYPE = "sent_system_prompt";
 
@@ -2365,10 +2361,8 @@ export function createRecipesExtension(
     refreshAgentStep = () => skillProgress.refresh();
 
     // The prompt last recorded in this session: a new session records it again.
-    let sentSystemPrompt: string | undefined;
 
     pi.on("session_start", async (event, ctx) => {
-      sentSystemPrompt = undefined;
       if (!ensureRecipeFetch()) {
         const warning = managedFetchMissingWarning(env);
         if (warning !== undefined) ctx.ui.notify(warning, "warning");
@@ -2525,6 +2519,22 @@ export function createRecipesExtension(
       return { action: "handled" };
     });
 
+    // Pi's codemode extension writes its section after this extension's
+    // before_agent_start, so servers kept behind tools are hidden per request.
+    pi.on("context_with_system", (event, ctx) => {
+      const launchState = safeLoadState(pi, ctx.cwd, ctx);
+      if (!launchState) return undefined;
+      const messages = hideServersBehindToolsInMessages(
+        event.messages as Parameters<
+          typeof hideServersBehindToolsInMessages
+        >[0],
+        launchState.piBehindServers,
+      );
+      return messages === event.messages
+        ? undefined
+        : { messages: messages as typeof event.messages };
+    });
+
     pi.on("before_agent_start", async (event, ctx) => {
       const launchState = safeLoadState(pi, ctx.cwd, ctx);
       if (!launchState) return {};
@@ -2536,24 +2546,9 @@ export function createRecipesExtension(
         failRecipeSession(pi, `MCP failed to configure: ${message}`, ctx);
         return {};
       }
-      hideServersBehindTools(
-        event.systemPromptOptions.sections,
-        launchState.piBehindServers,
-      );
       offerOnlyRecipeSkills(event, recipeSkills(launchState));
-      const forced = createSystemPrompt(event, launchState);
-      const progress = withProgressUpdates(event, forced).systemPrompt;
-      const result = withCurrentDate(event, clock, progress ?? forced);
-      if (
-        result.systemPrompt !== undefined &&
-        result.systemPrompt !== sentSystemPrompt
-      ) {
-        sentSystemPrompt = result.systemPrompt;
-        pi.appendEntry(SENT_SYSTEM_PROMPT_ENTRY_TYPE, {
-          text: result.systemPrompt,
-        });
-      }
-      return result;
+      applyRecipeSystemPrompt(event, launchState);
+      return {};
     });
   };
 }

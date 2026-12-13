@@ -396,9 +396,12 @@ and hosts own credentials, persistence, and result processing.
 
 `SYSTEM.md`, when present, is package-wide instruction source. Agent
 `system_instructions.mode` determines whether agent instructions append to or
-replace the current prompt. On `pi --recipe`, Recipes then appends Pi's skills
-prompt when the selected agent has model-invocable skills and a `read` or
-`bash` tool.
+replace the current prompt. `SYSTEM.md` or `replace` instructions take the
+place of Pi's own prompt and of the project instructions Pi found; `append`
+instructions follow Pi's prompt; with neither, Pi's prompt is unchanged.
+Either way Pi still adds the sections its tools and extensions need: the
+Recipe's skills, the model, the working directory, and codemode's
+namespaces.
 
 Skills follow the [Agent Skills](https://agentskills.io) directory convention
 and are selected from the resources declared by `pi.skills` and by the
@@ -683,25 +686,13 @@ The rules are an `mcp` server's: `defer` is invalid in `codemode` and `cli`,
 selects. A child agent that declares `tools` replaces its parent's whole
 block, mode included, as one that declares `mcp` does.
 
-### Current date
+### Date and time
 
-Every agent's prompt names the date, with no configuration: the day, the
-date, the time zone and its UTC offset, read from the session's clock in the
-person's time zone (the host's when the host does not give one) and formatted
-in their locale. It names the day but not the time, so the prompt stays the
-same all day and a cached prompt prefix stays valid; an agent that needs the
-time lists `today`, and the prompt then points at it. The productivity tools'
-`calendar list` reads its default range, today and tomorrow, in the same zone.
-
-### Progress updates
-
-Every top-level agent's prompt also tells it to keep the person informed,
-with no configuration: a host shows the person tool calls, not thinking, so
-before each step, and when it finishes something worth knowing, the agent
-writes one short sentence saying what it found or is about to do. It is a
-host rule, like the date, added after the Recipe's own instructions, so an
-agent whose `system_instructions` use `mode: replace` gets it too. Subagent
-runs don't get it: they report to the agent that started them.
+A Recipe's prompt carries no date. An agent that needs the date or the time
+lists `today`, which reads the session's clock in the person's time zone (the
+host's when the host does not give one) and can name another zone's time. The
+productivity tools' `calendar list` reads its default range, today and
+tomorrow, in the same zone.
 
 ## Host responsibilities
 
