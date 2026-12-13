@@ -683,15 +683,13 @@ The rules are an `mcp` server's: `defer` is invalid in `codemode` and `cli`,
 selects. A child agent that declares `tools` replaces its parent's whole
 block, mode included, as one that declares `mcp` does.
 
-### Current date
+### Date and time
 
-Every agent's prompt names the date, with no configuration: the day, the
-date, the time zone and its UTC offset, read from the session's clock in the
-person's time zone (the host's when the host does not give one) and formatted
-in their locale. It names the day but not the time, so the prompt stays the
-same all day and a cached prompt prefix stays valid; an agent that needs the
-time lists `today`, and the prompt then points at it. The productivity tools'
-`calendar list` reads its default range, today and tomorrow, in the same zone.
+A Recipe's prompt carries no date. An agent that needs the date or the time
+lists `today`, which reads the session's clock in the person's time zone (the
+host's when the host does not give one) and can name another zone's time. The
+productivity tools' `calendar list` reads its default range, today and
+tomorrow, in the same zone.
 
 ## Host responsibilities
 

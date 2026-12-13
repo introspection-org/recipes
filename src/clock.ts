@@ -15,9 +15,6 @@ const TODAY_TOOL_NAME = "today";
 
 const BUILTIN_OWNER = "<builtin:today>";
 
-/** The prompt section the date is rendered in. */
-const CURRENT_DATE_SECTION = "current_date";
-
 export interface RecipeClockOptions {
   /** The person's IANA time zone, such as `America/Los_Angeles`. Default: the host's. */
   timeZone?: string;
@@ -134,78 +131,6 @@ export function readClock(
       dateStyle: "full",
       timeStyle: "short",
     }).format(at),
-  };
-}
-
-/**
- * What the agent is told about the date. It names the day, not the time, so
- * the prompt stays the same all day and a cached prompt prefix stays valid.
- */
-export function currentDateContext(
-  clock: RecipeClock,
-  offersToday: boolean,
-): string {
-  const at = clock.now();
-  const stamp = zonedTime(at, clock.timeZone);
-  const day = new Intl.DateTimeFormat(clock.locale, {
-    timeZone: clock.timeZone,
-    weekday: "long",
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  }).format(at);
-  return [
-    `Today is ${day} (${stamp.slice(0, 10)}), in ${clock.timeZone} (UTC${stamp.slice(19)}).`,
-    'Read dates the person gives, such as "tomorrow", in this time zone.',
-    ...(offersToday
-      ? [`Call ${TODAY_TOOL_NAME} for the current time, or the time elsewhere.`]
-      : []),
-  ].join(" ");
-}
-
-/** The parts of a `before_agent_start` event the date is added to. */
-export interface CurrentDateEvent {
-  readonly systemPrompt: string;
-  readonly systemPromptOptions: {
-    readonly selectedTools?: readonly string[];
-    readonly forceSystemPrompt?: string;
-    sections?: Record<string, string>;
-  };
-}
-
-/**
- * Add the date to a `before_agent_start` event's prompt. Unless a prompt is
- * forced (`forced`, or an earlier handler's), it is a prompt section, which
- * Pi updates as its own section when the day changes; otherwise it is
- * appended to the forced prompt.
- */
-export function withCurrentDate(
-  event: CurrentDateEvent,
-  clock: RecipeClock,
-  forced?: string,
-): { systemPrompt?: string } {
-  const options = event.systemPromptOptions;
-  const text = currentDateContext(
-    clock,
-    options.selectedTools?.includes(TODAY_TOOL_NAME) ?? false,
-  );
-  if (
-    forced === undefined &&
-    options.forceSystemPrompt === undefined &&
-    options.sections
-  ) {
-    options.sections[CURRENT_DATE_SECTION] = text;
-    return {};
-  }
-  return {
-    systemPrompt: `${forced ?? event.systemPrompt}\n\n<${CURRENT_DATE_SECTION}>\n${text}\n</${CURRENT_DATE_SECTION}>`,
-  };
-}
-
-/** Tells every turn's prompt the date. */
-export function currentDateExtension(clock: RecipeClock): ExtensionFactory {
-  return (pi) => {
-    pi.on("before_agent_start", (event) => withCurrentDate(event, clock));
   };
 }
 

@@ -57,7 +57,6 @@ import {
 } from "./artifact-viewer.js";
 import {
   createRecipeClock,
-  currentDateExtension,
   todayExtension,
   wantsToday,
   type RecipeClock,
@@ -986,9 +985,7 @@ async function createSessionForAgent(
   try {
     // Recipe extensions load through the shared jiti loader; host extensions
     // append after them, matching the Pi extension host's ordering.
-    // The date goes first, so a later handler that forces a prompt keeps it.
     const inlineExtensions: InlineExtension[] = [
-      currentDateExtension(clock),
       ...memoryExtensions(opts),
       ...genAiSpansFileExtensions(opts, env),
     ];

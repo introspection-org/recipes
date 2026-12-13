@@ -7,11 +7,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   createRecipeClock,
   createTodayTool,
-  currentDateContext,
   readClock,
   startOfDay,
   todayExtension,
-  withCurrentDate,
   zonedTime,
 } from "../src/clock.js";
 import { createRecipeExtensionRegistrationRegistry } from "../src/extensions.js";
@@ -113,81 +111,6 @@ describe("the session clock", () => {
   });
 });
 
-describe("the date in the prompt", () => {
-  const clock = createRecipeClock({
-    timeZone: "America/Los_Angeles",
-    locale: "en-US",
-    now: NOW,
-  });
-
-  it("names the day in the person's locale, not the time", () => {
-    expect(currentDateContext(clock, false)).toBe(
-      'Today is Sunday, November 8, 2026 (2026-11-08), in America/Los_Angeles (UTC-08:00). Read dates the person gives, such as "tomorrow", in this time zone.',
-    );
-    // ICU versions differ on the comma after the weekday.
-    const london = currentDateContext(
-      createRecipeClock({
-        timeZone: "Europe/London",
-        locale: "en-GB",
-        now: NOW,
-      }),
-      true,
-    );
-    expect(london).toMatch(
-      /^Today is Monday,? 9 November 2026 \(2026-11-09\), in Europe\/London \(UTC\+00:00\)\./,
-    );
-    expect(london).toMatch(
-      /Call today for the current time, or the time elsewhere\.$/,
-    );
-  });
-
-  it("stays the same all day, so a cached prompt stays valid", () => {
-    const morning = createRecipeClock({
-      timeZone: "America/Los_Angeles",
-      now: at("2026-11-08T08:01:00Z"),
-    });
-    expect(currentDateContext(morning, false)).toBe(
-      currentDateContext(clock, false),
-    );
-  });
-
-  it("is a prompt section unless a prompt is forced", () => {
-    const sections: Record<string, string> = {};
-    expect(
-      withCurrentDate(
-        { systemPrompt: "Base", systemPromptOptions: { sections } },
-        clock,
-      ),
-    ).toEqual({});
-    expect(sections.current_date).toContain("Sunday, November 8, 2026");
-
-    const block = `<current_date>\n${currentDateContext(clock, true)}\n</current_date>`;
-    expect(
-      withCurrentDate(
-        {
-          systemPrompt: "Base",
-          systemPromptOptions: { sections: {}, selectedTools: ["today"] },
-        },
-        clock,
-        "Recipe prompt",
-      ),
-    ).toEqual({ systemPrompt: `Recipe prompt\n\n${block}` });
-    expect(
-      withCurrentDate(
-        {
-          systemPrompt: "Forced earlier",
-          systemPromptOptions: {
-            sections: {},
-            forceSystemPrompt: "Forced earlier",
-            selectedTools: ["today"],
-          },
-        },
-        clock,
-      ),
-    ).toEqual({ systemPrompt: `Forced earlier\n\n${block}` });
-  });
-});
-
 describe("the today tool", () => {
   const clock = createRecipeClock({
     timeZone: "America/Los_Angeles",
@@ -239,7 +162,7 @@ describe("the today tool", () => {
   });
 });
 
-describe("the date reaches the model", () => {
+describe("the date reaches the model only through today", () => {
   const handles: RecipeSessionHandle[] = [];
   const cleanups: Array<() => void> = [];
   afterEach(async () => {
@@ -248,7 +171,7 @@ describe("the date reaches the model", () => {
     for (const cleanup of cleanups.splice(0)) cleanup();
   });
 
-  it("in every turn's system prompt, from the session's clock", async () => {
+  it("not in the system prompt, and from the session's clock", async () => {
     const fixture = writeFixtureRecipe({ tools: ["read", "today"] });
     cleanups.push(fixture.cleanup);
     const prompts: string[] = [];
@@ -273,16 +196,13 @@ describe("the date reaches the model", () => {
     await handle.session.prompt("Past midnight?");
 
     expect(prompts).toHaveLength(3);
-    const monday =
-      /Today is Monday,? 9 November 2026 \(2026-11-09\), in Australia\/Sydney \(UTC\+11:00\)\./g;
     for (const prompt of prompts) {
       expect(prompt).toContain("You are a conformance fixture.");
-      expect(prompt).toContain("Call today for the current time");
-      // The same day is said once: a second turn adds nothing to the prompt.
-      expect(prompt.match(monday)).toHaveLength(1);
+      expect(prompt).not.toMatch(/Today is|current_date|November 2026/);
     }
+    // The prompt is the Recipe's alone, the same across turns and midnight.
     expect(prompts[1]).toBe(prompts[0]);
-    expect(prompts[2]).toMatch(/Today is Tuesday,? 10 November 2026/);
+    expect(prompts[2]).toBe(prompts[0]);
     expect(tools[0]).toContain("today");
     const result = await handle.session
       .getToolDefinition("today")!
