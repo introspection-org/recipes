@@ -139,12 +139,6 @@ ai:
     anthropic:
       betas: [context-1m]
       context_management: {}
-      thinking: { type: adaptive } # Anthropic's thinking object, in place of Pi's
-      output_config: { effort: high } # merged over Pi's; leave thinking_level unset
-    openai:
-      reasoning: { effort: high, summary: auto } # OpenAI Responses, in place of Pi's
-    google:
-      thinking_config: { thinkingLevel: HIGH } # Gemini's thinkingConfig, in place of Pi's
     openrouter:
       routing: # forwarded opaquely to OpenRouter
         order: [anthropic]
@@ -172,6 +166,22 @@ outer envelope is validated, while explicit provider maps and nested payloads
 remain opaque except for credential and runtime-binding controls. All AI
 settings except the fully resolved model are optional and merge by key along a
 `from:` chain until a child explicitly declares `ai.model`.
+
+To send a provider's own thinking request instead of `thinking_level`, set it
+under `ai.providers` and leave `thinking_level` out:
+
+```yaml
+ai:
+  model: <provider>/<model>
+  providers:
+    anthropic:
+      thinking: { type: adaptive } # Anthropic's thinking object, in place of Pi's
+      output_config: { effort: high } # merged over Pi's
+    openai:
+      reasoning: { effort: high, summary: auto } # OpenAI Responses, in place of Pi's
+    google:
+      thinking_config: { thinkingLevel: HIGH } # Gemini's thinkingConfig, in place of Pi's
+```
 
 `ai.providers.anthropic.thinking` and `output_config` are Anthropic's own
 request fields, sent as written on Anthropic requests. `thinking` replaces the
