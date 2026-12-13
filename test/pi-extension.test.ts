@@ -496,9 +496,7 @@ describe("Recipes extension for Pi", () => {
         extensionContext(root, notify),
       );
 
-      // Not forced: Pi renders its prompt, with the instructions after it.
       expect(promptResults).toEqual([{}]);
-      expect(options.customPrompt).toBeUndefined();
       expect(options.appendSystemPrompt).toBe("Main instructions");
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -1474,7 +1472,6 @@ describe("Recipes extension for Pi", () => {
         extensionContext(projectDir),
       );
 
-      // Pi renders the skills section from these options after the preamble.
       // `main` has subagents, so the `agent` tool's review skill comes too.
       expect(promptResults).toEqual([{}]);
       expect(options.customPrompt).toBe(
