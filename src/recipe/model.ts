@@ -92,6 +92,26 @@ const AiConfigSchema = Type.Object(
             Type.Object({ routing: Type.Optional(openMap) }, strict),
           ),
           anthropic: Type.Optional(AnthropicSchema),
+          /** OpenAI Responses requests, API key and ChatGPT sign-in alike. */
+          openai: Type.Optional(
+            Type.Object(
+              {
+                /** OpenAI's `reasoning` object, sent in place of the one Pi builds. */
+                reasoning: Type.Optional(openMap),
+              },
+              strict,
+            ),
+          ),
+          /** Gemini requests, on the Gemini API and Vertex AI. */
+          google: Type.Optional(
+            Type.Object(
+              {
+                /** Gemini's `generationConfig.thinkingConfig`, in Gemini's own field names, in place of Pi's. */
+                thinking_config: Type.Optional(openMap),
+              },
+              strict,
+            ),
+          ),
           vercel_ai_gateway: Type.Optional(
             Type.Object(
               {
@@ -198,6 +218,14 @@ interface RecipeAgentModelAnthropicOptions {
 
 type RecipeAgentVercelAiGatewayRouting = Record<string, unknown>;
 
+interface RecipeAgentModelOpenAiOptions {
+  reasoning?: Record<string, unknown>;
+}
+
+interface RecipeAgentModelGoogleOptions {
+  thinkingConfig?: Record<string, unknown>;
+}
+
 export interface RecipeAgentModelConfig {
   name?: string;
   /** Models to move to, in order, when `name` has no credential or a request to it fails and Pi retries. */
@@ -206,6 +234,8 @@ export interface RecipeAgentModelConfig {
   streamOptions?: RecipeAgentModelStreamOptions;
   openrouter?: OpenRouterRouting;
   anthropic?: RecipeAgentModelAnthropicOptions;
+  openai?: RecipeAgentModelOpenAiOptions;
+  google?: RecipeAgentModelGoogleOptions;
   vercelAiGateway?: RecipeAgentVercelAiGatewayRouting;
 }
 
@@ -336,6 +366,8 @@ function toModelConfig(ai: AiConfig): RecipeAgentModelConfig {
   const openrouter = ai.providers?.openrouter?.routing;
   const anthropic = ai.providers?.anthropic;
   const vercelAiGateway = ai.providers?.vercel_ai_gateway?.routing;
+  const openaiReasoning = ai.providers?.openai?.reasoning;
+  const googleThinkingConfig = ai.providers?.google?.thinking_config;
   return {
     ...(name ? { name } : {}),
     ...(fallbacks?.length ? { fallbacks } : {}),
@@ -363,6 +395,12 @@ function toModelConfig(ai: AiConfig): RecipeAgentModelConfig {
               : {}),
           },
         }
+      : {}),
+    ...(openaiReasoning !== undefined
+      ? { openai: { reasoning: openaiReasoning } }
+      : {}),
+    ...(googleThinkingConfig !== undefined
+      ? { google: { thinkingConfig: googleThinkingConfig } }
       : {}),
     ...(vercelAiGateway ? { vercelAiGateway: { ...vercelAiGateway } } : {}),
   };
@@ -394,13 +432,28 @@ export function parseRecipeAgentAiConfig(
 ): RecipeAgentModelConfig | undefined {
   if (value === undefined) return undefined;
   const ai = check(AiConfigSchema, context, "ai", value);
-  if (
-    ai.thinking_level !== undefined &&
-    ai.providers?.anthropic?.output_config?.effort !== undefined
-  ) {
-    throw new RecipeModelConfigError(
-      `${context} sets both ai.thinking_level and ai.providers.anthropic.output_config.effort: keep one`,
-    );
+  if (ai.thinking_level !== undefined) {
+    const providers = ai.providers;
+    const effort = [
+      [
+        "anthropic.output_config.effort",
+        providers?.anthropic?.output_config?.effort,
+      ],
+      ["openai.reasoning.effort", providers?.openai?.reasoning?.effort],
+      [
+        "google.thinking_config.thinkingLevel",
+        providers?.google?.thinking_config?.thinkingLevel,
+      ],
+      [
+        "google.thinking_config.thinkingBudget",
+        providers?.google?.thinking_config?.thinkingBudget,
+      ],
+    ].find(([, value]) => value !== undefined);
+    if (effort) {
+      throw new RecipeModelConfigError(
+        `${context} sets both ai.thinking_level and ai.providers.${String(effort[0])}: keep one`,
+      );
+    }
   }
   return toModelConfig(ai);
 }
@@ -446,12 +499,16 @@ export function mergeRecipeAgentModelConfig(
     ...(base.vercelAiGateway ?? {}),
     ...(overlay.vercelAiGateway ?? {}),
   };
+  const openai = { ...(base.openai ?? {}), ...(overlay.openai ?? {}) };
+  const google = { ...(base.google ?? {}), ...(overlay.google ?? {}) };
   return {
     ...base,
     ...overlay,
     ...(hasKeys(streamOptions) ? { streamOptions } : {}),
     ...(hasKeys(openrouter) ? { openrouter } : {}),
     ...(hasKeys(anthropic) ? { anthropic } : {}),
+    ...(hasKeys(openai) ? { openai } : {}),
+    ...(hasKeys(google) ? { google } : {}),
     ...(hasKeys(vercelAiGateway) ? { vercelAiGateway } : {}),
   };
 }
@@ -630,6 +687,66 @@ function withAnthropicThinking(
   return next;
 }
 
+/** Pi's request APIs that take OpenAI's Responses `reasoning` object. */
+const OPENAI_RESPONSES_APIS = new Set<string>([
+  "openai-responses",
+  "openai-codex-responses",
+  "azure-openai-responses",
+]);
+
+/** Pi's per-message effort item on OpenAI Responses requests. */
+function isReasoningUpdate(item: unknown): boolean {
+  return (
+    isRecord(item) &&
+    item.type === "configuration_update" &&
+    isRecord(item.reasoning) &&
+    item.text === undefined
+  );
+}
+
+function withOpenAiReasoning(
+  payload: unknown,
+  model: Pick<Model<Api>, "api">,
+  config: RecipeAgentModelConfig,
+): unknown {
+  const reasoning = config.openai?.reasoning;
+  if (reasoning === undefined) return payload;
+  if (!OPENAI_RESPONSES_APIS.has(model.api)) return payload;
+  if (!isRecord(payload)) return payload;
+  return {
+    ...payload,
+    reasoning: { ...reasoning },
+    ...(reasoning.effort !== undefined && Array.isArray(payload.input)
+      ? { input: payload.input.filter((item) => !isReasoningUpdate(item)) }
+      : {}),
+  };
+}
+
+/** Pi's request APIs that take Gemini's `generationConfig.thinkingConfig`. */
+const GEMINI_APIS = new Set<string>(["google-generative-ai", "google-vertex"]);
+
+/**
+ * Pi hands its payload hook the Google SDK's `generateContentStream` parameters, not the wire body: thinking is
+ * under `config.thinkingConfig`, which the SDK sends as `generationConfig.thinkingConfig`.
+ */
+function withGoogleThinkingConfig(
+  payload: unknown,
+  model: Pick<Model<Api>, "api">,
+  config: RecipeAgentModelConfig,
+): unknown {
+  const thinkingConfig = config.google?.thinkingConfig;
+  if (thinkingConfig === undefined) return payload;
+  if (!GEMINI_APIS.has(model.api)) return payload;
+  if (!isRecord(payload)) return payload;
+  return {
+    ...payload,
+    config: {
+      ...(isRecord(payload.config) ? payload.config : {}),
+      thinkingConfig: { ...thinkingConfig },
+    },
+  };
+}
+
 /** Apply Recipe-owned provider payload policy after Pi serializes a request. */
 export function applyRecipeAgentPayloadPolicy(
   payload: unknown,
@@ -637,8 +754,16 @@ export function applyRecipeAgentPayloadPolicy(
   config: RecipeAgentModelConfig | undefined,
 ): unknown {
   if (!config) return payload;
-  const withAnthropicPolicy = withAnthropicThinking(
-    withAnthropicContextManagement(payload, model, config),
+  const withAnthropicPolicy = withGoogleThinkingConfig(
+    withOpenAiReasoning(
+      withAnthropicThinking(
+        withAnthropicContextManagement(payload, model, config),
+        model,
+        config,
+      ),
+      model,
+      config,
+    ),
     model,
     config,
   );
@@ -670,6 +795,8 @@ export function applyRecipeAgentModelConfigToSession(
     config.anthropic?.contextManagement !== undefined ||
     config.anthropic?.thinking !== undefined ||
     config.anthropic?.outputConfig !== undefined ||
+    config.openai?.reasoning !== undefined ||
+    config.google?.thinkingConfig !== undefined ||
     config.vercelAiGateway !== undefined
   ) {
     const previousOnPayload = session.agent.onPayload;

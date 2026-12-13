@@ -4119,21 +4119,28 @@ pub(crate) fn validate_ai_block(
                 Some("use off, minimal, low, medium, high, xhigh, or max"),
             );
         }
-        if ai
-            .get("providers")
-            .and_then(|providers| providers.get("anthropic"))
-            .and_then(|anthropic| anthropic.get("output_config"))
-            .and_then(|output_config| output_config.get("effort"))
-            .is_some()
-        {
-            ctx.error(
-                owner.code("ai.thinking_level_conflict"),
-                path,
-                format!(
-                    "{label} sets both ai.thinking_level and ai.providers.anthropic.output_config.effort"
-                ),
-                Some("keep one"),
-            );
+        for (provider, field, key) in [
+            ("anthropic", "output_config", "effort"),
+            ("openai", "reasoning", "effort"),
+            ("google", "thinking_config", "thinkingLevel"),
+            ("google", "thinking_config", "thinkingBudget"),
+        ] {
+            if ai
+                .get("providers")
+                .and_then(|providers| providers.get(provider))
+                .and_then(|block| block.get(field))
+                .and_then(|object| object.get(key))
+                .is_some()
+            {
+                ctx.error(
+                    owner.code("ai.thinking_level_conflict"),
+                    path,
+                    format!(
+                        "{label} sets both ai.thinking_level and ai.providers.{provider}.{field}.{key}"
+                    ),
+                    Some("keep one"),
+                );
+            }
         }
     }
     if let Some(value) = ai.get("options") {
@@ -4848,7 +4855,7 @@ fn validate_model_providers(
     for key in providers.keys().filter(|key| {
         let known = match key.as_str() {
             "openrouter" | "anthropic" => true,
-            "vercel_ai_gateway" => transparent_provider_payloads,
+            "vercel_ai_gateway" | "openai" | "google" => transparent_provider_payloads,
             _ => false,
         };
         !known
@@ -4858,7 +4865,7 @@ fn validate_model_providers(
             path,
             format!("{} contains unknown field '{key}'", owner.providers_label()),
             Some(if transparent_provider_payloads {
-                "use only openrouter, anthropic, and vercel_ai_gateway"
+                "use only openrouter, anthropic, vercel_ai_gateway, openai, and google"
             } else {
                 "use only openrouter and anthropic"
             }),
@@ -4950,6 +4957,42 @@ fn validate_model_providers(
         }
     }
     if transparent_provider_payloads {
+        for (provider, field) in [("openai", "reasoning"), ("google", "thinking_config")] {
+            let Some(value) = providers.get(provider) else {
+                continue;
+            };
+            let Some(block) = value.as_object() else {
+                ctx.error(
+                    owner.providers_code(&format!(".{provider}_invalid")),
+                    path,
+                    format!("{}.{provider} must be an object", owner.providers_label()),
+                    None::<String>,
+                );
+                continue;
+            };
+            for key in block.keys().filter(|key| key.as_str() != field) {
+                ctx.error(
+                    owner.providers_code(&format!(".{provider}_key_unknown")),
+                    path,
+                    format!(
+                        "{}.{provider} contains unknown field '{key}'",
+                        owner.providers_label()
+                    ),
+                    Some(format!("use only {field}")),
+                );
+            }
+            if block.get(field).is_some_and(|value| !value.is_object()) {
+                ctx.error(
+                    owner.providers_code(&format!(".{provider}_{field}_invalid")),
+                    path,
+                    format!(
+                        "{}.{provider}.{field} must be an object",
+                        owner.providers_label()
+                    ),
+                    None::<String>,
+                );
+            }
+        }
         if let Some(value) = providers.get("vercel_ai_gateway") {
             let Some(vercel) = value.as_object() else {
                 ctx.error(

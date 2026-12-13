@@ -225,6 +225,86 @@ describe("parseRecipeAgentAiConfig", () => {
     });
   });
 
+  it("sends OpenAI's reasoning as authored, in place of Pi's effort items", () => {
+    const config = parseRecipeAgentAiConfig("test", {
+      model: "openai/gpt-5.6-sol",
+      providers: {
+        openai: { reasoning: { effort: "high", summary: "detailed" } },
+      },
+    });
+    const update = {
+      type: "configuration_update",
+      reasoning: { effort: "low" },
+    };
+    const format = {
+      type: "configuration_update",
+      reasoning: { effort: "low" },
+      text: { format: { type: "text" } },
+    };
+    const piPayload = {
+      model: "gpt-5.6-sol",
+      reasoning: { effort: "medium", summary: "auto" },
+      input: [{ role: "user", content: "q" }, update, format],
+    };
+    for (const api of ["openai-responses", "openai-codex-responses"]) {
+      expect(
+        applyRecipeAgentPayloadPolicy(
+          piPayload,
+          { provider: "openai", api },
+          config,
+        ),
+      ).toEqual({
+        model: "gpt-5.6-sol",
+        reasoning: { effort: "high", summary: "detailed" },
+        input: [{ role: "user", content: "q" }, format],
+      });
+    }
+    expect(
+      applyRecipeAgentPayloadPolicy(
+        piPayload,
+        { provider: "anthropic", api: "anthropic-messages" },
+        config,
+      ),
+    ).toBe(piPayload);
+  });
+
+  it("sends Gemini's thinkingConfig as authored, in the Google SDK's config", () => {
+    const config = parseRecipeAgentAiConfig("test", {
+      model: "google/gemini-4-neon",
+      providers: {
+        google: {
+          thinking_config: { thinkingLevel: "HIGH", includeThoughts: false },
+        },
+      },
+    });
+    for (const api of ["google-generative-ai", "google-vertex"]) {
+      expect(
+        applyRecipeAgentPayloadPolicy(
+          {
+            model: "gemini-4-neon",
+            contents: [],
+            config: {
+              maxOutputTokens: 65536,
+              thinkingConfig: {
+                includeThoughts: true,
+                thinkingLevel: "MEDIUM",
+              },
+            },
+          },
+          { provider: "google", api },
+          config,
+        ),
+      ).toEqual({
+        model: "gemini-4-neon",
+        contents: [],
+        config: {
+          maxOutputTokens: 65536,
+          thinkingConfig: { thinkingLevel: "HIGH", includeThoughts: false },
+        },
+      });
+    }
+  });
+
   it("refuses an effort set both as thinking_level and in Anthropic's output_config", () => {
     expect(() =>
       parseRecipeAgentAiConfig("test", {
@@ -234,6 +314,27 @@ describe("parseRecipeAgentAiConfig", () => {
     ).toThrow(
       /both ai.thinking_level and ai.providers.anthropic.output_config.effort/,
     );
+    expect(() =>
+      parseRecipeAgentAiConfig("test", {
+        thinking_level: "high",
+        providers: { openai: { reasoning: { effort: "high" } } },
+      }),
+    ).toThrow(
+      /both ai.thinking_level and ai.providers.openai.reasoning.effort/,
+    );
+    expect(() =>
+      parseRecipeAgentAiConfig("test", {
+        thinking_level: "high",
+        providers: { google: { thinking_config: { thinkingBudget: 1024 } } },
+      }),
+    ).toThrow(
+      /both ai.thinking_level and ai.providers.google.thinking_config.thinkingBudget/,
+    );
+    expect(() =>
+      parseRecipeAgentAiConfig("test", {
+        providers: { openai: { routing: {} } },
+      }),
+    ).toThrow(/unsupported ai.providers.openai key\(s\): routing/);
     expect(() =>
       parseRecipeAgentAiConfig("test", {
         providers: { anthropic: { thinking: "adaptive" } },

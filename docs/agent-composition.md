@@ -141,6 +141,10 @@ ai:
       context_management: {}
       thinking: { type: adaptive } # Anthropic's thinking object, in place of Pi's
       output_config: { effort: high } # merged over Pi's; leave thinking_level unset
+    openai:
+      reasoning: { effort: high, summary: auto } # OpenAI Responses, in place of Pi's
+    google:
+      thinking_config: { thinkingLevel: HIGH } # Gemini's thinkingConfig, in place of Pi's
     openrouter:
       routing: # forwarded opaquely to OpenRouter
         order: [anthropic]
@@ -182,6 +186,17 @@ level mid-session re-writes the cache. Set the effort in one place: an agent
 with both `thinking_level` and `output_config.effort` fails validation.
 Pi's own display and session log still show its session thinking level, not
 an effort set here.
+
+The same holds for the other providers' thinking fields.
+`ai.providers.openai.reasoning` is sent as OpenAI's `reasoning` object on
+OpenAI Responses requests, with an API key, Sign in with ChatGPT or Azure; an
+`effort` there also removes the `configuration_update` items Pi adds when it
+sends level changes mid-conversation. `ai.providers.google.thinking_config` is
+sent as Gemini's `generationConfig.thinkingConfig`, on the Gemini API and
+Vertex AI, in Gemini's own field names such as `thinkingLevel`,
+`thinkingBudget` and `includeThoughts`. An agent that sets `thinking_level`
+cannot also set OpenAI's `reasoning.effort` or Gemini's `thinkingLevel` or
+`thinkingBudget`.
 
 The former `model:` block remains readable for existing Recipes. New Recipes
 should use `ai:`; mixing both blocks in one agent is a validation error.

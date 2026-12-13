@@ -120,6 +120,22 @@
     }
   },
   {
+    "name": "openai and gemini thinking requests",
+    "valid": true,
+    "files": {
+      "package.json": "{\"name\":\"provider-thinking\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: openai/gpt-5.6-sol\n  providers:\n    openai:\n      reasoning:\n        effort: high\n        summary: auto\n    google:\n      thinking_config:\n        thinkingLevel: HIGH\n"
+    }
+  },
+  {
+    "name": "gemini thinking level set twice",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"gemini-twice\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: google/gemini-4-neon\n  thinking_level: high\n  providers:\n    google:\n      thinking_config:\n        thinkingLevel: HIGH\n"
+    }
+  },
+  {
     "name": "host-owned provider option",
     "valid": false,
     "files": {
