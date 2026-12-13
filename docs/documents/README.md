@@ -37,7 +37,7 @@ tools: [documents]
 
 Each declaration names a format, served by the package
 `@introspection-ai/recipe-documents-<format>`. Recipes installs the docx,
-pdf and html packages alongside itself (they are `optionalDependencies` of
+pdf, html, xlsx and pptx packages alongside itself (they are `optionalDependencies` of
 `@introspection-ai/recipes`), so a Recipe that does not list them uses the
 copy beside the running Recipes, Python environment and profiles included.
 Declare it in `peerDependencies` by default, which says so explicitly: the
@@ -201,7 +201,7 @@ doesn't ship fails when the Recipe loads, with the names it does ship.
 
 | Command (`documents` + `command`) | Arguments | Requires |
 | --- | --- | --- |
-| `read` | `path`, `offset?`, `budget?`, `pages?`, `tables?` | always | The page as markdown (`.html`, `.htm`; an `.svg` file is one chart): headings, lists and GFM tables, scripts and styles dropped, each chart (an outermost `<figure>` or `<svg>`) a `[chart N: label]` line. Paged by character. |
+| `read` | `path`, `offset?`, `budget?`, `pages?`, `tables?`, `range?`, `formulas?` | always | The page as markdown (`.html`, `.htm`; an `.svg` file is one chart): headings, lists and GFM tables, scripts and styles dropped, each chart (an outermost `<figure>` or `<svg>`) a `[chart N: label]` line. Paged by character. |
 | `revise` | `path`, `output?`, `author`, `revisions[]` (`paragraph`, `text`, `rationale`) | `revise` | not registered |
 | `propose_edits` | `path`, `output?`, `author`, `edits[]` | `proposeEdits` | not registered |
 | `comment` | `path`, `output?`, `author`, `text`, and `quote` (`paragraph?`, `near?`, `occurrence?`) or `thread` | `comment` | not registered |
@@ -231,6 +231,12 @@ candidate paragraphs. It never returns the whole document; `read` does that.
 | `remove_section` | Strikes the paragraphs, leaves `Reserved.` after `keep`, keeps numbering | not registered | not registered |
 | `render` | not registered | PNG files of pages, at most 10 per call; returns their paths for Pi's `read` tool | With a browser, the full page light and dark and each chart as its own element screenshot, at 2x; without one, each inline `<svg>` chart through resvg, naming what it could not draw. `pages` picks charts. |
 | `convert` | `create`: a new `.docx` from an outline, with Heading 1–3, Normal paragraphs and Table Grid tables | `export`: the outline of the pages' text, as headings, paragraphs and, with the `tables` extra, tables | not registered |
+
+| Command | Excel (`@introspection-ai/recipe-documents-xlsx`) | PowerPoint (`@introspection-ai/recipe-documents-pptx`) |
+| --- | --- | --- |
+| `read` | A sheet index (used range, rows, columns, formulas and notes per sheet), then each sheet as a GFM table headed by column letters with the row number first, cached values by default. `pages` picks sheets by number, `range` one sheet or block of cells, `formulas: true` adds formulas. Paged by row. | Each slide's title, text blocks with ids (`s2.3`), tables as GFM tables and speaker notes (`s2.notes`); charts and pictures named, not read. `pages` picks slides. Paged by slide. |
+| `propose_edits` | Direct cell edits: `paragraph` is the cell (`Sales!B3`), `quote` its current value (`(empty)` for an empty cell), `new` a number, formula or text. Saved in paper-xlsx's preserve mode. The rationale is reported, not saved. | Direct text replacements inside one block through paper-pptx's anchored `replace_text_at`, the notes through `replace_notes_text`, saved with `patch_save`. The rationale is reported, not saved. |
+| `revise`, `comment`, `respond`, `remove_section`, `render`, `convert` | not registered | not registered |
 
 ### docx: revise or propose_edits
 
@@ -288,6 +294,62 @@ LibreOffice, which the runtime image does not carry. Table structure, fields,
 content controls, headers and footers, footnotes and formatting changes are
 not commands. The core `documents` skill tells the agent to say so in its
 reply rather than work around the tool with a script or by editing the XML.
+
+### Excel: reading a workbook without dumping it
+
+A workbook read whole is mostly noise for the model: on a Terminal-Bench task,
+agents printed a whole workbook with openpyxl in one shell call, 51,000
+characters carried on every later turn. `read` returns the sheet index first,
+then rows under a budget of 20,000 characters by default, and ends a part with
+the rows left and the `offset` (a row count across the sheets read) or `range`
+that continues. On a four-sheet workbook of 2,000 order rows, the first part
+is 19,768 characters (the index and the first 268 rows), against 180,187 for printing
+every row through openpyxl; all eight parts together come to 147,626.
+
+- **Index.** One row per sheet: its used range, row and column counts, how many
+  cells hold formulas and notes (counted from the package, without loading
+  cells), and whether it is hidden.
+- **Tables.** The header row is the column letters and the first column the row
+  number, so every value carries its address (`Sales!B3`) for an edit. Empty
+  rows and trailing empty cells are left out. A pipe is escaped and a line break
+  is `<br>`. A cell longer than 300 characters is cut, naming the `range` that
+  reads it whole.
+- **Selection.** `pages` takes sheet numbers from the index. `range` takes a
+  sheet (`Sales`), a block (`Sales!A1:F50`), whole columns (`Sales!B:D`) or
+  rows (`Sales!5:40`), a sheet name with spaces quoted as Excel does
+  (`'Q1 data'!A1`); a one-sheet workbook may leave the sheet out. A sheet name
+  matches regardless of case.
+- **Values and formulas.** Cells show the values Excel cached on its last
+  calculation. A formula with no cached value, as in a file written by openpyxl
+  and never opened in Excel, shows its formula, and the read says how many.
+  `formulas: true` shows `=SUM(B2:B9) → 450`.
+- **Notes.** Notes on the rows shown follow the table, by cell and author.
+
+`propose_edits` loads the workbook in preserve mode, so parts it does not model
+(pivot caches, charts, custom XML) are kept, and an edit it
+cannot save safely is refused rather than lost. A quote must match the cell's
+current value as `read` shows it, or its formula, or a stretch of a text cell,
+which changes only those words. Without `paragraph`, the quote is searched for
+across the workbook and must match one cell. A save clears the cached values of
+formulas that may depend on what changed; the result names them, and Excel or
+LibreOffice recalculates them on open. No Python calculates them here.
+
+Not registered: `comment`, since paper-xlsx creates notes only on a sheet
+that has none and refuses to change a sheet's existing notes, so a second note
+or edit on that sheet would fail; tracked changes, which Excel's file format
+does not hold as Word's does; structural edits (rows, columns, sheets) and
+formatting; and `render`, which needs a layout engine.
+
+### PowerPoint: slides and text blocks
+
+A block is a paragraph of a shape or table cell, in paper-pptx's inspection
+order; `s2.3` is slide 2's third. A table is shown as a GFM table with its first
+and last block ids, cells numbered row by row. `propose_edits` re-inspects the
+slide for each edit, so ids hold while edits change only text. A quote is
+matched within one block after folding curly quotes, dashes and non-breaking
+spaces; paper-pptx refuses a stale or ambiguous anchor rather than guessing.
+Not registered: `comment` (paper-pptx writes no comments), tracked changes,
+adding or removing slides and shapes, chart data, and `render`.
 
 ### PDF: text, tables and page images
 
@@ -419,7 +481,8 @@ ends allowed.
 
 ## Limits
 
-- `read` returns about 50,000 characters per part; pass the `offset` it gives.
+- `read` returns about 50,000 characters per part (20,000 for a workbook or
+  deck); pass the `offset` it gives.
 - A batch takes at most 60 edits or responses.
 - `convert` takes the whole PDF unless `pages` narrows it.
 - Paragraph ids are body-block positions. Edits never add or remove blocks, so
@@ -432,11 +495,14 @@ ends allowed.
 
 ## Python
 
-The Word and PDF helpers are small Python programs (HTML runs in Node and
-needs none). They share one environment, Recipes' own `python/shared`
-project, locked by `python/shared/uv.lock`: paper-docx for Word, pypdfium2
-and pillow for PDF. The host prepares it when the Recipe uses a Word or PDF
-format, through `pi.documents` or by listing the format package, and passes
+The Word, PDF, Excel and PowerPoint helpers are small Python programs (HTML
+runs in Node and needs none). They share one environment, Recipes' own
+`python/shared` project, locked by `python/shared/uv.lock`: paper-docx for
+Word, pypdfium2 and pillow for PDF, paper-xlsx for Excel and paper-pptx for
+PowerPoint. Each paper library is an import-compatible fork that keeps its
+upstream's import name (`docx`, `openpyxl`, `pptx`), so the project constrains
+python-docx, openpyxl and python-pptx out: the two must never install side by
+side. The host prepares it when the Recipe uses one of these formats, through `pi.documents` or by listing the format package, and passes
 its interpreter to every format's adapter (see
 [Package declarations](../recipe-format.md#package-declarations)). A Recipe
 declaring `pi.documents` declares and locks none of these libraries itself.
@@ -578,3 +644,5 @@ still has tracked changes or comments.
 - Word: this page; `packages/documents/docx/README.md`.
 - PDF: this page; `packages/documents/pdf/README.md`.
 - HTML: this page; `packages/documents/html/README.md`.
+- Excel: this page; `packages/documents/xlsx/README.md`.
+- PowerPoint: this page; `packages/documents/pptx/README.md`.

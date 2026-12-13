@@ -110,6 +110,8 @@ jobs:
       docx: ${{ steps.plan.outputs.docx }}
       pdf: ${{ steps.plan.outputs.pdf }}
       html: ${{ steps.plan.outputs.html }}
+      xlsx: ${{ steps.plan.outputs.xlsx }}
+      pptx: ${{ steps.plan.outputs.pptx }}
       google: ${{ steps.plan.outputs.google }}
       microsoft: ${{ steps.plan.outputs.microsoft }}
       search: ${{ steps.plan.outputs.search }}
@@ -263,6 +265,8 @@ jobs:
           publish_docx: ${{ needs.plan.outputs.docx }}
           publish_pdf: ${{ needs.plan.outputs.pdf }}
           publish_html: ${{ needs.plan.outputs.html }}
+          publish_xlsx: ${{ needs.plan.outputs.xlsx }}
+          publish_pptx: ${{ needs.plan.outputs.pptx }}
           publish_google: ${{ needs.plan.outputs.google }}
           publish_microsoft: ${{ needs.plan.outputs.microsoft }}
           publish_search: ${{ needs.plan.outputs.search }}
@@ -331,6 +335,12 @@ jobs:
           fi
           if [[ "$publish_html" == "true" ]]; then
             channel_dirs+=("packages/documents/html")
+          fi
+          if [[ "$publish_xlsx" == "true" ]]; then
+            channel_dirs+=("packages/documents/xlsx")
+          fi
+          if [[ "$publish_pptx" == "true" ]]; then
+            channel_dirs+=("packages/documents/pptx")
           fi
           if [[ "$publish_google" == "true" ]]; then
             channel_dirs+=("packages/productivity/google")

@@ -53,6 +53,10 @@ export interface DocumentReadInput {
   pages?: string;
   /** Also return table cells (paged formats that can find tables). A format without it reads text. */
   tables?: boolean;
+  /** A workbook's sheet or block of cells, such as `Sales` or `Sales!A1:F50`. Other formats ignore it. */
+  range?: string;
+  /** A workbook's formulas beside their cached values. Other formats ignore it. */
+  formulas?: boolean;
 }
 
 export interface DocumentWriteTarget {

@@ -57,6 +57,8 @@ export function readArtifacts(repo) {
     npmPackage("docx", "packages/documents/docx", "recipe-documents-docx-v"),
     npmPackage("pdf", "packages/documents/pdf", "recipe-documents-pdf-v"),
     npmPackage("html", "packages/documents/html", "recipe-documents-html-v"),
+    npmPackage("xlsx", "packages/documents/xlsx", "recipe-documents-xlsx-v"),
+    npmPackage("pptx", "packages/documents/pptx", "recipe-documents-pptx-v"),
     npmPackage(
       "google",
       "packages/productivity/google",
