@@ -512,6 +512,44 @@ export function createMcpBehindGuard(
  * Drops the servers kept behind tools from Pi's `mcp_servers` prompt section,
  * from a `before_agent_start` handler that runs after Pi's MCP extension's.
  */
+/**
+ * The same, on the system messages of a request: their sections are rendered,
+ * each wrapped in its tag. Returns the messages unchanged when nothing is
+ * hidden, so a cached prefix stays valid.
+ */
+export function hideServersBehindToolsInMessages<
+  M extends { role: string; sections?: Record<string, string | null> },
+>(messages: M[], servers: readonly BehindServer[]): M[] {
+  if (!servers.some((server) => server.behind)) return messages;
+  let changed = false;
+  const result = messages.map((message) => {
+    if (message.role !== "system" || !message.sections) return message;
+    const inner: Record<string, string> = {};
+    for (const name of [CODEMODE_SECTION, MCP_SERVERS_SECTION]) {
+      const wrapped = message.sections[name];
+      const open = `<${name}>\n`;
+      const close = `\n</${name}>`;
+      if (wrapped?.startsWith(open) && wrapped.endsWith(close))
+        inner[name] = wrapped.slice(open.length, -close.length);
+    }
+    if (Object.keys(inner).length === 0) return message;
+    const hidden = { ...inner };
+    hideServersBehindTools(hidden, servers);
+    const sections = { ...message.sections };
+    let edited = false;
+    for (const name of Object.keys(inner)) {
+      if (hidden[name] === inner[name]) continue;
+      edited = true;
+      if (!hidden[name]?.trim()) delete sections[name];
+      else sections[name] = `<${name}>\n${hidden[name]}\n</${name}>`;
+    }
+    if (!edited) return message;
+    changed = true;
+    return { ...message, sections };
+  });
+  return changed ? result : messages;
+}
+
 export function hideServersBehindTools(
   sections: Record<string, string>,
   servers: readonly BehindServer[],

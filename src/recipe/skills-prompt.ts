@@ -1,18 +1,17 @@
 import { readFileSync } from "node:fs";
 import {
-  formatSkillsForPrompt,
   loadSkills,
   stripFrontmatter,
   type Skill,
 } from "@earendil-works/pi-coding-agent";
-
-const SKILL_FILE_READ_TOOLS = ["read", "bash"] as const;
+import type { RecipeSystemInstructions } from "./agent.js";
 
 export interface SystemPromptEvent {
-  readonly systemPrompt: string;
   readonly systemPromptOptions: {
     skills?: readonly Skill[];
-    readonly selectedTools?: readonly string[];
+    customPrompt?: string;
+    appendSystemPrompt?: string;
+    contextFiles?: readonly unknown[];
   };
 }
 
@@ -21,40 +20,43 @@ export interface SystemPromptLaunchState {
     readonly resources: { readonly hasSystemPrompt: boolean };
   };
   readonly resolved: {
+    readonly definition: {
+      readonly systemInstructions?: RecipeSystemInstructions;
+    };
     systemPromptOverride(base: string | undefined): string | undefined;
   };
 }
 
 /**
- * Build the prompt returned by the installed Pi extension.
- *
- * Pi forwards a rendered system prompt that already contains its skills block.
- * When root SYSTEM.md exists, systemPromptOverride keeps the recipe prompt and
- * drops that block. Append the same block Pi would have rendered, using the
- * skills and tools on the event. Leave prompts without SYSTEM.md unchanged so
- * the forwarded block is not repeated. Embedded sessions append the block
- * themselves and must not use this helper.
+ * Give Pi the Recipe's prompt through its prompt options. Returning a prompt
+ * from `before_agent_start` instead would force it, and a forced prompt drops
+ * every prompt section, such as the codemode section an extension adds after
+ * this handler runs. Root SYSTEM.md, or instructions in `replace` mode, take
+ * the place of Pi's prompt and of the project instructions Pi found; `append`
+ * instructions follow Pi's prompt; with neither, Pi's prompt is unchanged.
  */
-export function createSystemPrompt(
+export function applyRecipeSystemPrompt(
   event: SystemPromptEvent,
   launchState: SystemPromptLaunchState,
-): string | undefined {
-  const recipePrompt = launchState.resolved.systemPromptOverride(
-    event.systemPrompt,
-  );
-  if (!launchState.resolvedRecipe.resources.hasSystemPrompt)
-    return recipePrompt;
-  const selectedTools = event.systemPromptOptions.selectedTools ?? [];
-  const skills = event.systemPromptOptions.skills ?? [];
-  const fileReadTool = SKILL_FILE_READ_TOOLS.find((tool) =>
-    selectedTools.includes(tool),
-  );
-  const skillsPrompt = fileReadTool
-    ? formatSkillsForPrompt([...skills], fileReadTool).trim()
-    : "";
-  if (!skillsPrompt) return recipePrompt;
-  const skillsSection = `<skills>\n${skillsPrompt}\n</skills>`;
-  return recipePrompt ? `${recipePrompt}\n\n${skillsSection}` : skillsSection;
+): void {
+  const options = event.systemPromptOptions;
+  const instructions = launchState.resolved.definition.systemInstructions;
+  if (
+    launchState.resolvedRecipe.resources.hasSystemPrompt ||
+    instructions?.mode === "replace"
+  ) {
+    options.customPrompt = launchState.resolved.systemPromptOverride(undefined);
+    options.appendSystemPrompt = "";
+    options.contextFiles = [];
+    return;
+  }
+  if (instructions)
+    options.appendSystemPrompt = [
+      options.appendSystemPrompt,
+      instructions.content,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
 }
 
 /**

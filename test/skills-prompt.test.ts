@@ -1,131 +1,80 @@
-import {
-  formatSkillsForPrompt,
-  type Skill,
-} from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
 import {
-  createSystemPrompt,
+  applyRecipeSystemPrompt,
   type SystemPromptEvent,
   type SystemPromptLaunchState,
 } from "../src/recipe/skills-prompt.js";
+import type { RecipeSystemInstructions } from "../src/recipe/agent.js";
 
-function skill(overrides: Partial<Skill> = {}): Skill {
-  return {
-    name: "crm-operations",
-    description: "Resolve CRM records",
-    filePath: "/recipe/skills/crm-operations/SKILL.md",
-    baseDir: "/recipe/skills/crm-operations",
-    disableModelInvocation: false,
-    sourceInfo: {
-      path: "/recipe/skills/crm-operations/SKILL.md",
-      source: "recipe",
-      scope: "project",
-      origin: "package",
-    },
-    ...overrides,
-  };
-}
-
-function skillsSection(skills: Skill[], tool: "read" | "bash"): string {
-  return `<skills>\n${formatSkillsForPrompt(skills, tool).trim()}\n</skills>`;
-}
-
-function prompt(options: {
-  hasSystemPrompt: boolean;
-  recipePrompt: string;
-  skills: readonly Skill[];
-  selectedTools: readonly string[];
-  forwarded?: string;
-}): string | undefined {
-  const event: SystemPromptEvent = {
-    systemPrompt: options.forwarded ?? "Default Pi prompt",
-    systemPromptOptions: {
-      skills: options.skills,
-      selectedTools: options.selectedTools,
-    },
-  };
+function apply(
+  recipe: { system?: string; instructions?: RecipeSystemInstructions },
+  options: SystemPromptEvent["systemPromptOptions"] = {},
+) {
   const launchState: SystemPromptLaunchState = {
-    resolvedRecipe: { resources: { hasSystemPrompt: options.hasSystemPrompt } },
+    resolvedRecipe: {
+      resources: { hasSystemPrompt: recipe.system !== undefined },
+    },
     resolved: {
+      definition: { systemInstructions: recipe.instructions },
       systemPromptOverride(base) {
-        return options.hasSystemPrompt ? options.recipePrompt : base;
+        const prompt = recipe.system ?? base;
+        const instructions = recipe.instructions;
+        if (!instructions) return prompt;
+        if (instructions.mode === "replace") return instructions.content;
+        return [prompt, instructions.content].filter(Boolean).join("\n\n");
       },
     },
   };
-  return createSystemPrompt(event, launchState);
+  applyRecipeSystemPrompt({ systemPromptOptions: options }, launchState);
+  return options;
 }
 
-describe("createSystemPrompt", () => {
-  const recipePrompt = "Recipe system prompt\n\nAgent instructions";
-  const forwarded = `${recipePrompt}\n\n${skillsSection([skill()], "read")}`;
+describe("applyRecipeSystemPrompt", () => {
+  const piFound = {
+    appendSystemPrompt: "Pi's APPEND_SYSTEM.md",
+    contextFiles: [{ path: "AGENTS.md", content: "Project rules" }],
+  };
 
-  it("appends Pi's skills prompt when SYSTEM.md replaces the forwarded prompt", () => {
-    const skills = [skill()];
-    const result = prompt({
-      hasSystemPrompt: true,
-      recipePrompt,
-      skills,
-      selectedTools: ["bash", "read"],
-      forwarded,
+  it("leaves Pi's prompt unchanged when the Recipe has no prompt of its own", () => {
+    expect(apply({}, { ...piFound })).toEqual(piFound);
+  });
+
+  it("puts append instructions after Pi's prompt", () => {
+    expect(
+      apply(
+        { instructions: { mode: "append", content: "Agent instructions" } },
+        { ...piFound },
+      ),
+    ).toEqual({
+      ...piFound,
+      appendSystemPrompt: "Pi's APPEND_SYSTEM.md\n\nAgent instructions",
     });
-
-    expect(result).toBe(`${recipePrompt}\n\n${skillsSection(skills, "read")}`);
-    expect(result?.match(/<skills>/g)).toEqual(["<skills>"]);
-    expect(result).toContain(
-      "<location>/recipe/skills/crm-operations/SKILL.md</location>",
-    );
-    expect(result).toContain("Use the read tool");
-    expect(result).not.toContain("Default Pi prompt");
   });
 
-  it("uses the bash instruction when read is not selected", () => {
-    const skills = [skill()];
+  it("puts SYSTEM.md or replace instructions in place of Pi's prompt and what Pi found", () => {
+    expect(apply({ system: "Recipe prompt" }, { ...piFound })).toEqual({
+      customPrompt: "Recipe prompt",
+      appendSystemPrompt: "",
+      contextFiles: [],
+    });
     expect(
-      prompt({
-        hasSystemPrompt: true,
-        recipePrompt,
-        skills,
-        selectedTools: ["bash"],
-      }),
-    ).toBe(`${recipePrompt}\n\n${skillsSection(skills, "bash")}`);
-  });
-
-  it("does not add a skills block when no skill can be read", () => {
+      apply(
+        {
+          system: "Recipe prompt",
+          instructions: { mode: "append", content: "Agent instructions" },
+        },
+        { ...piFound },
+      ).customPrompt,
+    ).toBe("Recipe prompt\n\nAgent instructions");
     expect(
-      prompt({
-        hasSystemPrompt: true,
-        recipePrompt,
-        skills: [skill({ disableModelInvocation: true })],
-        selectedTools: ["read"],
-      }),
-    ).toBe(recipePrompt);
-    expect(
-      prompt({
-        hasSystemPrompt: true,
-        recipePrompt,
-        skills: [skill()],
-        selectedTools: ["write"],
-      }),
-    ).toBe(recipePrompt);
-    expect(
-      prompt({
-        hasSystemPrompt: true,
-        recipePrompt,
-        skills: [],
-        selectedTools: ["read"],
-      }),
-    ).toBe(recipePrompt);
-  });
-
-  it("keeps a forwarded skills block unchanged when the recipe has no SYSTEM.md", () => {
-    expect(
-      prompt({
-        hasSystemPrompt: false,
-        recipePrompt,
-        skills: [skill()],
-        selectedTools: ["read"],
-        forwarded,
-      }),
-    ).toBe(forwarded);
+      apply(
+        { instructions: { mode: "replace", content: "Agent prompt" } },
+        { ...piFound },
+      ),
+    ).toEqual({
+      customPrompt: "Agent prompt",
+      appendSystemPrompt: "",
+      contextFiles: [],
+    });
   });
 });
