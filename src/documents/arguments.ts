@@ -30,7 +30,7 @@ type Author = string;
 type Quote = string;
 
 /**
- * Paragraph id from read, such as p-031, that holds the quote
+ * Where the quote is, from read: a paragraph id such as p-031; in a workbook the cell, such as Sales!B3; in a deck the text block, such as s2.3 or s2.notes
  * @minLength 1
  */
 type QuoteParagraph = string;
@@ -136,19 +136,27 @@ export interface DocumentsReadArguments {
    */
   offset?: number;
   /**
-   * Characters per part (default 30000)
+   * Characters per part (default 30000; a workbook or deck 20000)
    * @asType integer
    * @minimum 2000
    * @maximum 80000
    */
   budget?: number;
   /**
-   * Pages to read, like 2-4,9 (paged formats)
+   * Pages to read, like 2-4,9 (paged formats); in a workbook, sheet numbers from its index; in a deck, slides
    * @maxLength 100
    */
   pages?: string;
   /** PDF: also return tables as rows of cells. Ask for it on contracts with fee schedules, SLA grids or price tables, where plain text loses which figure belongs to which row. Needs the PDF adapter's tables extra; without it you get the text and a note. */
   tables?: boolean;
+  /**
+   * Workbook: one sheet, or a block of its cells, like Sales, Sales!A1:F50, Sales!B:D or 'Q1 data'!5:40
+   * @minLength 1
+   * @maxLength 200
+   */
+  range?: string;
+  /** Workbook: show each formula beside its cached value (cells show cached values by default) */
+  formulas?: boolean;
 }
 
 export interface DocumentsReviseArguments {

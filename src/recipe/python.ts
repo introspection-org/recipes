@@ -205,6 +205,8 @@ function readJson(path: string): Record<string, unknown> {
 const SHARED_PYTHON_PACKAGES: readonly string[] = [
   "@introspection-ai/recipe-documents-docx",
   "@introspection-ai/recipe-documents-pdf",
+  "@introspection-ai/recipe-documents-pptx",
+  "@introspection-ai/recipe-documents-xlsx",
 ];
 
 function sharedDeclaration(): Declaration {
@@ -219,7 +221,7 @@ function sharedDeclaration(): Declaration {
       project: "python/shared",
       lockfile: "python/shared/uv.lock",
       version: ">=3.12,<3.15",
-      imports: ["docx", "pypdfium2", "PIL"],
+      imports: ["docx", "openpyxl", "pptx", "pypdfium2", "PIL"],
     },
   };
 }

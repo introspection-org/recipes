@@ -1,6 +1,6 @@
 ---
 name: documents
-description: How to read Word, PDF and HTML files, check an HTML page's charts, convert a PDF to Word, and mark up Word files with the documents tool. Load it before opening, editing, commenting on or responding to any document.
+description: How to read Word, PDF, HTML, Excel and PowerPoint files, check an HTML page's charts, convert a PDF to Word, mark up Word files and edit cells and slide text with the documents tool. Load it before opening, editing, commenting on or responding to any document.
 ---
 
 # Documents
@@ -22,8 +22,13 @@ Always `read` first, every part: pass `offset` from the previous part until it e
 | See a PDF page as an image (a scan, a signature, a chart) | `render`, then open the image it returns |
 | Check that each chart on an HTML page makes sense | `render` the page, then open each chart image it returns; `pages: "2"` renders chart 2 alone |
 | Mark up a PDF, which can't hold tracked changes | `convert` it to Word: `{path: "msa.pdf", output: "outputs/msa.docx"}`, then `read` the `.docx` and change it with the commands above |
+| See what a workbook holds | `read` with no range: the sheet index, then the first rows. Then `read` one sheet (`pages: "2"`) or block (`range: "Sales!A1:F50"`) |
+| See a workbook's formulas | `read` with `formulas: true` and a `range`: each formula beside its cached value |
+| Change a cell | `propose_edits`: `{op: "replace", paragraph: "Sales!B3", quote: <its value from read>, new, rationale}` |
+| Change words on a slide, in a table cell or in speaker notes | `propose_edits`: `{op: "replace", paragraph: "s2.3", quote, new, rationale}`; `s2.notes` for the notes |
 
-Every change carries its `rationale`, which becomes a margin comment.
+Every change carries its `rationale`. In Word it becomes a margin comment; workbooks and decks
+hold no tracked changes or comments here, so their edits are direct: give the rationales in your reply.
 
 ## Paths
 
@@ -54,6 +59,41 @@ If `convert` reports pages with no text layer, it wrote nothing. `render` those 
 see them, and tell the person the PDF needs OCR before it can be redlined. Don't retype
 a scanned page into the document.
 
+## Workbooks
+
+Never print a workbook from Python or the shell to look at it: a whole sheet dumped through
+openpyxl or pandas fills the context and stays there for every later turn. `read` it instead:
+
+1. `read` with no range gives the sheet index (each sheet's used range, rows, columns, formulas
+   and notes) and the first rows. Stop there if that answers the question.
+2. `read` the sheet you need with `pages: "2"`, or only the block you need with `range`:
+   `Sales!A1:F50`, whole columns `Sales!B:D`, or rows `Sales!100:150`. Quote a sheet name with
+   spaces: `'Q1 data'!A1:C9`.
+3. A long sheet comes in parts: the last line says which rows are left and gives the `offset`
+   for the next part. Ask only for the rows you need rather than paging through everything.
+
+Cells show cached values: what Excel last calculated. A formula with no cached value shows
+its formula. Pass `formulas: true` to see each formula beside its value, on a small `range`.
+A cell cut short says which `range` reads it whole.
+
+To change a cell, give it as `paragraph` (`Sales!B3`) and quote its current value from `read`
+(`(empty)` for an empty cell). `new` is stored as a number when it is a plain number, as a
+formula when it starts with `=`, and as text otherwise. Quote part of a text cell to change only
+those words. An edit can't add or remove rows, columns or sheets, or change formatting; say so
+in your reply rather than working around it. Formulas that depend on a changed cell lose their
+cached value until Excel or LibreOffice recalculates the file; the result says which.
+
+## Decks
+
+`read` gives each slide's text blocks with ids: `[s2.3]` is slide 2's third block, a table's
+cells are numbered row by row from the id before its rows, and `[s2.notes]` is the slide's
+speaker notes. Pass `pages: "4-6"` for some slides; a long deck comes in parts by `offset`.
+Charts and pictures are named, not read.
+
+To change words, quote them within one block and pass its id as `paragraph`. An edit replaces
+text in place and keeps its formatting. It can't add or remove slides, shapes or table rows, or
+change a chart; say so in your reply.
+
 ## When something fails
 
 Each item reports `applied` or `FAILED` with a reason; a failed item changed nothing and
@@ -61,8 +101,9 @@ the rest still went in. Resubmit only the failed ones, with `path` set to the sa
 
 - `not_found`: use the `closest` text it lists, or `read` again; your earlier changes may
   have moved the text. If the paragraph changed a lot, `revise` it by id.
-- `ambiguous`: add `paragraph`, `near` or `occurrence`.
-- `paragraph_not_found`: take the paragraph id from a fresh `read`.
+- `ambiguous`: add `paragraph`, `near` or `occurrence`. For a workbook or deck it lists the
+  cells or blocks that match; pick one by its id.
+- `paragraph_not_found`: take the paragraph id, cell or block id from a fresh `read`.
 - `occurrence_out_of_range`: the quote appears fewer times than `occurrence` says;
   count again in a fresh `read`.
 - `empty_quote`: pass the text to change.
@@ -76,7 +117,7 @@ Never resubmit an applied item: it would apply twice.
 
 ## Don't drop to a script
 
-Don't write Python or shell to change a document, and don't edit its XML: the tool covers
+Don't write Python or shell to read or change a document, and don't edit its XML: the tool covers
 the changes above, keeps the file valid and records who changed what. If it truly can't do
 something, say so in your reply rather than working around it. Read the result back with
 `read` before you finish.

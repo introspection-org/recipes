@@ -210,6 +210,14 @@
     }
   },
   {
+    "name": "companion spreadsheet and slide formats without their packages",
+    "valid": true,
+    "files": {
+      "package.json": "{\"name\":\"documents-office\",\"pi\":{\"documents\":[{\"format\":\"xlsx\",\"commands\":[\"read\"]},{\"format\":\"pptx\"}]}}",
+      "agents/agent.yaml": "name: agent\nmodel:\n  name: anthropic/claude-sonnet-4-6\ntools: [documents]\n"
+    }
+  },
+  {
     "name": "non-companion document format without its package",
     "valid": false,
     "files": {

@@ -752,12 +752,12 @@ describe.skipIf(IS_WINDOWS)("prepareRecipePython with a fake uv", () => {
 
     it("leaves a format it does not serve in its own environment, and passes that interpreter to the format", async () => {
       const { prepare } = harness();
-      const xlsx = "@introspection-ai/recipe-documents-xlsx";
+      const odt = "@introspection-ai/recipe-documents-odt";
       const { dir } = recipe({
         python: false,
         packages: [
           {
-            name: xlsx,
+            name: odt,
             python: { project: "python", lockfile: "python/uv.lock" },
           },
         ],
@@ -765,13 +765,13 @@ describe.skipIf(IS_WINDOWS)("prepareRecipePython with a fake uv", () => {
       const manifest = JSON.parse(
         readFileSync(join(dir, "package.json"), "utf8"),
       );
-      manifest.pi = { documents: [{ format: "xlsx" }] };
+      manifest.pi = { documents: [{ format: "odt" }] };
       writeFileSync(join(dir, "package.json"), JSON.stringify(manifest));
       const packageDir = join(
         dir,
         "node_modules",
         "@introspection-ai",
-        "recipe-documents-xlsx",
+        "recipe-documents-odt",
       );
       writeFileSync(
         join(packageDir, "package.json"),
@@ -783,9 +783,9 @@ describe.skipIf(IS_WINDOWS)("prepareRecipePython with a fake uv", () => {
       );
       writeFileSync(
         join(packageDir, "index.js"),
-        `export default { kind: "documents", apiVersion: 1, format: "xlsx", extensions: [".xlsx"], capabilities: { read: true },
-  createAdapter: (options) => { globalThis.__xlsxPython = options.python ?? null;
-    return { format: "xlsx", extensions: [".xlsx"], capabilities: { read: true }, read: async () => ({ text: "" }) }; } };\n`,
+        `export default { kind: "documents", apiVersion: 1, format: "odt", extensions: [".odt"], capabilities: { read: true },
+  createAdapter: (options) => { globalThis.__odtPython = options.python ?? null;
+    return { format: "odt", extensions: [".odt"], capabilities: { read: true }, read: async () => ({ text: "" }) }; } };\n`,
       );
       const root = scratch("roots-");
       const prepared = await prepare(dir, { environmentRoot: root });
@@ -794,12 +794,12 @@ describe.skipIf(IS_WINDOWS)("prepareRecipePython with a fake uv", () => {
         root,
         "python-packages",
         "@introspection-ai",
-        "recipe-documents-xlsx",
+        "recipe-documents-odt",
       );
-      expect(prepared.packages[xlsx]?.environmentDir).toBe(own);
+      expect(prepared.packages[odt]?.environmentDir).toBe(own);
 
       const loaded = await loadRecipeDocuments(
-        [{ format: "xlsx" }],
+        [{ format: "odt" }],
         ["documents"],
         {
           recipeDir: dir,
@@ -807,7 +807,7 @@ describe.skipIf(IS_WINDOWS)("prepareRecipePython with a fake uv", () => {
         },
       );
       await loaded.extension!.factory(createMockExtensionAPI() as never);
-      expect((globalThis as { __xlsxPython?: string }).__xlsxPython).toBe(
+      expect((globalThis as { __odtPython?: string }).__odtPython).toBe(
         join(own, "bin", "python"),
       );
     });
