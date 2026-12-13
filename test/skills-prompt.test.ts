@@ -117,7 +117,7 @@ describe("createSystemPrompt", () => {
     ).toBe(recipePrompt);
   });
 
-  it("keeps a forwarded skills block unchanged when the recipe has no SYSTEM.md", () => {
+  it("leaves Pi's prompt and its skills block to Pi when the recipe has no SYSTEM.md", () => {
     expect(
       prompt({
         hasSystemPrompt: false,
@@ -126,6 +126,28 @@ describe("createSystemPrompt", () => {
         selectedTools: ["read"],
         forwarded,
       }),
-    ).toBe(forwarded);
+    ).toBeUndefined();
+  });
+
+  it("forces nothing when the Recipe leaves Pi's prompt unchanged", () => {
+    const event: SystemPromptEvent = {
+      systemPrompt: "Default Pi prompt",
+      systemPromptOptions: { skills: [], selectedTools: ["read"] },
+    };
+    const unchanged: SystemPromptLaunchState = {
+      resolvedRecipe: { resources: { hasSystemPrompt: false } },
+      resolved: { systemPromptOverride: (base) => base },
+    };
+    expect(createSystemPrompt(event, unchanged)).toBeUndefined();
+
+    const appended: SystemPromptLaunchState = {
+      ...unchanged,
+      resolved: {
+        systemPromptOverride: (base) => `${base}\n\nAgent instructions`,
+      },
+    };
+    expect(createSystemPrompt(event, appended)).toBe(
+      "Default Pi prompt\n\nAgent instructions",
+    );
   });
 });

@@ -32,8 +32,9 @@ export interface SystemPromptLaunchState {
  * When root SYSTEM.md exists, systemPromptOverride keeps the recipe prompt and
  * drops that block. Append the same block Pi would have rendered, using the
  * skills and tools on the event. Leave prompts without SYSTEM.md unchanged so
- * the forwarded block is not repeated. Embedded sessions append the block
- * themselves and must not use this helper.
+ * the forwarded block is not repeated, and return undefined when the Recipe
+ * changes nothing, so Pi renders its own prompt. Embedded sessions append the
+ * block themselves and must not use this helper.
  */
 export function createSystemPrompt(
   event: SystemPromptEvent,
@@ -43,7 +44,8 @@ export function createSystemPrompt(
     event.systemPrompt,
   );
   if (!launchState.resolvedRecipe.resources.hasSystemPrompt)
-    return recipePrompt;
+    // A forced prompt drops Pi's prompt sections, such as codemode's.
+    return recipePrompt === event.systemPrompt ? undefined : recipePrompt;
   const selectedTools = event.systemPromptOptions.selectedTools ?? [];
   const skills = event.systemPromptOptions.skills ?? [];
   const fileReadTool = SKILL_FILE_READ_TOOLS.find((tool) =>
