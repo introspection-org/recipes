@@ -9,7 +9,6 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import {
-  formatSkillsForPrompt,
   type AgentToolResult,
   type Skill,
 } from "@earendil-works/pi-coding-agent";
@@ -486,21 +485,21 @@ describe("Recipes extension for Pi", () => {
       pi.flagValues.set("recipe", recipeDir);
       createRecipesExtension({ env: {} })(pi);
 
+      const options: Record<string, unknown> = {};
       const promptResults = await pi.emitExtensionEvent(
         {
           type: "before_agent_start",
           prompt: "hello",
           systemPrompt: "Default Pi prompt",
-          systemPromptOptions: {},
+          systemPromptOptions: options,
         } as any,
         extensionContext(root, notify),
       );
 
-      expect(promptResults).toEqual([
-        {
-          systemPrompt: expect.stringContaining("Main instructions"),
-        },
-      ]);
+      // Not forced: Pi renders its prompt, with the instructions after it.
+      expect(promptResults).toEqual([{}]);
+      expect(options.customPrompt).toBeUndefined();
+      expect(options.appendSystemPrompt).toBe("Main instructions");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -548,20 +547,25 @@ describe("Recipes extension for Pi", () => {
         }),
       ]);
 
+      const options: Record<string, unknown> = {
+        appendSystemPrompt: "Pi's APPEND_SYSTEM.md",
+        contextFiles: [{ path: "AGENTS.md", content: "Project rules" }],
+      };
       const promptResults = await pi.emitExtensionEvent(
         {
           type: "before_agent_start",
           prompt: "hello",
           systemPrompt: "Default Pi prompt",
-          systemPromptOptions: {},
+          systemPromptOptions: options,
         } as any,
         ctx,
       );
-      expect(promptResults).toEqual([
-        {
-          systemPrompt: `Base recipe prompt\n\nAgent-specific prompt`,
-        },
-      ]);
+      expect(promptResults).toEqual([{}]);
+      expect(options).toMatchObject({
+        customPrompt: `Base recipe prompt\n\nAgent-specific prompt`,
+        appendSystemPrompt: "",
+        contextFiles: [],
+      });
 
       await pi.commands.get("recipe")?.handler("", ctx as any);
       expect(notify).toHaveBeenCalledWith(
@@ -1412,26 +1416,24 @@ describe("Recipes extension for Pi", () => {
         extensionContext(projectDir),
       );
 
+      const options: Record<string, unknown> = {};
       const promptResults = await pi.emitExtensionEvent(
         {
           type: "before_agent_start",
           prompt: "hello",
           systemPrompt: "Default Pi prompt",
-          systemPromptOptions: {},
+          systemPromptOptions: options,
         } as any,
         extensionContext(projectDir),
       );
-      expect(promptResults).toEqual([
-        {
-          systemPrompt: `Agent replacement prompt`,
-        },
-      ]);
+      expect(promptResults).toEqual([{}]);
+      expect(options.customPrompt).toBe("Agent replacement prompt");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  it("appends Pi's skills prompt when SYSTEM.md replaces the forwarded prompt", async () => {
+  it("offers the Recipe's skills when SYSTEM.md replaces Pi's prompt", async () => {
     const root = mkdtempSync(join(tmpdir(), "pi-recipe-skills-prompt-"));
     try {
       const recipeDir = writeRecipe(root);
@@ -1458,32 +1460,37 @@ describe("Recipes extension for Pi", () => {
       pi.flagValues.set("agent", "main");
       createRecipesExtension({ clock: CLOCK })(pi);
 
+      const options: Record<string, unknown> = {
+        skills,
+        selectedTools: ["read", "bash"],
+      };
       const promptResults = await pi.emitExtensionEvent(
         {
           type: "before_agent_start",
           prompt: "hello",
-          systemPrompt: `Default Pi prompt\n\n<skills>\n${formatSkillsForPrompt(skills, "read").trim()}\n</skills>`,
-          systemPromptOptions: {
-            skills,
-            selectedTools: ["read", "bash"],
-          },
+          systemPrompt: "Default Pi prompt",
+          systemPromptOptions: options,
         } as any,
         extensionContext(projectDir),
       );
 
+      // Pi renders the skills section from these options after the preamble.
       // `main` has subagents, so the `agent` tool's review skill comes too.
-      const skillsSection = `<skills>\n${formatSkillsForPrompt([...skills, reviewSkill(skills[0]!)], "read").trim()}\n</skills>`;
-      expect(promptResults).toEqual([
-        {
-          systemPrompt: `Base recipe prompt\n\nAgent-specific prompt\n\n${skillsSection}`,
-        },
-      ]);
+      expect(promptResults).toEqual([{}]);
+      expect(options.customPrompt).toBe(
+        `Base recipe prompt\n\nAgent-specific prompt`,
+      );
+      expect(
+        (options.skills as Skill[]).map((skill) => skill.filePath),
+      ).toEqual(
+        [...skills, reviewSkill(skills[0]!)].map((skill) => skill.filePath),
+      );
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  it("keeps the forwarded skills block when the recipe has no SYSTEM.md", async () => {
+  it("keeps Pi's prompt and adds the instructions when the recipe has no SYSTEM.md", async () => {
     const root = mkdtempSync(join(tmpdir(), "pi-recipe-skills-prompt-"));
     try {
       const recipeDir = writeRecipe(root);
@@ -1506,30 +1513,28 @@ describe("Recipes extension for Pi", () => {
           },
         },
       ];
-      const forwarded = `Default Pi prompt\n\n<skills>\n${formatSkillsForPrompt(skills, "read").trim()}\n</skills>`;
       const pi = createMockExtensionAPI();
       pi.flagValues.set("recipe", recipeDir);
       pi.flagValues.set("agent", "main");
       createRecipesExtension({ clock: CLOCK })(pi);
 
+      const options: Record<string, unknown> = {
+        skills,
+        selectedTools: ["read"],
+      };
       const promptResults = await pi.emitExtensionEvent(
         {
           type: "before_agent_start",
           prompt: "hello",
-          systemPrompt: forwarded,
-          systemPromptOptions: {
-            skills,
-            selectedTools: ["read"],
-          },
+          systemPrompt: "Default Pi prompt",
+          systemPromptOptions: options,
         } as any,
         extensionContext(projectDir),
       );
 
-      expect(promptResults).toEqual([
-        {
-          systemPrompt: `${forwarded}\n\nAgent-specific prompt`,
-        },
-      ]);
+      expect(promptResults).toEqual([{}]);
+      expect(options.customPrompt).toBeUndefined();
+      expect(options.appendSystemPrompt).toBe("Agent-specific prompt");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -141,7 +141,7 @@ import {
   type PreparedRecipePython,
 } from "./recipe/python.js";
 import {
-  createSystemPrompt,
+  applyRecipeSystemPrompt,
   loadRecipeSkills,
   offerOnlyRecipeSkills,
   resolveRecipeSkillCommand,
@@ -607,12 +607,10 @@ function addMessageUsage(run: ChildRunSnapshot, event: unknown): boolean {
 }
 
 /**
- * `customType` of the entry naming the system prompt the model is sent.
- *
- * Pi sends a prompt returned from `before_agent_start` without recording it:
- * the transcript keeps Pi's own system messages, so a trace rebuilt from the
- * session (`piSessionToSpans` in `@introspection-sdk/introspection-pi`, which
- * reads this entry) would show Pi's prompt instead of the Recipe's.
+ * `customType` of the entry that named the system prompt the model was sent,
+ * when Recipes forced its prompt. Pi now renders and records the Recipe's
+ * prompt in its own system messages, so no entry is written; readers of
+ * older sessions (`piSessionToSpans`) still find it there.
  */
 export const SENT_SYSTEM_PROMPT_ENTRY_TYPE = "sent_system_prompt";
 
@@ -2363,10 +2361,8 @@ export function createRecipesExtension(
     refreshAgentStep = () => skillProgress.refresh();
 
     // The prompt last recorded in this session: a new session records it again.
-    let sentSystemPrompt: string | undefined;
 
     pi.on("session_start", async (event, ctx) => {
-      sentSystemPrompt = undefined;
       if (!ensureRecipeFetch()) {
         const warning = managedFetchMissingWarning(env);
         if (warning !== undefined) ctx.ui.notify(warning, "warning");
@@ -2539,18 +2535,8 @@ export function createRecipesExtension(
         launchState.piBehindServers,
       );
       offerOnlyRecipeSkills(event, recipeSkills(launchState));
-      const forced = createSystemPrompt(event, launchState);
-      const result = forced === undefined ? {} : { systemPrompt: forced };
-      if (
-        result.systemPrompt !== undefined &&
-        result.systemPrompt !== sentSystemPrompt
-      ) {
-        sentSystemPrompt = result.systemPrompt;
-        pi.appendEntry(SENT_SYSTEM_PROMPT_ENTRY_TYPE, {
-          text: result.systemPrompt,
-        });
-      }
-      return result;
+      applyRecipeSystemPrompt(event, launchState);
+      return {};
     });
   };
 }

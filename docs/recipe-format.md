@@ -396,9 +396,12 @@ and hosts own credentials, persistence, and result processing.
 
 `SYSTEM.md`, when present, is package-wide instruction source. Agent
 `system_instructions.mode` determines whether agent instructions append to or
-replace the current prompt. On `pi --recipe`, Recipes then appends Pi's skills
-prompt when the selected agent has model-invocable skills and a `read` or
-`bash` tool.
+replace the current prompt. `SYSTEM.md` or `replace` instructions take the
+place of Pi's own prompt and of the project instructions Pi found; `append`
+instructions follow Pi's prompt; with neither, Pi's prompt is unchanged.
+Either way Pi still adds the sections its tools and extensions need: the
+Recipe's skills, the model, the working directory, and codemode's
+namespaces.
 
 Skills follow the [Agent Skills](https://agentskills.io) directory convention
 and are selected from the resources declared by `pi.skills` and by the
