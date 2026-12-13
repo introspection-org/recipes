@@ -17,7 +17,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { REVIEW_SKILL } from "../src/agent-tool/reviewer.js";
 import { createRecipeClock, currentDateContext } from "../src/clock.js";
-import { PROGRESS_UPDATES } from "../src/progress-updates.js";
 import { createRecipesExtension } from "../src/pi-extension.js";
 import { createMockExtensionAPI } from "./helpers/mock-extension.js";
 import {
@@ -31,7 +30,7 @@ const CLOCK = {
   now: () => new Date("2026-11-09T12:00:00Z"),
 };
 // Every root prompt ends with the host rules: progress updates, then the date.
-const HOST_BLOCKS = `\n\n<progress_updates>\n${PROGRESS_UPDATES}\n</progress_updates>\n\n<current_date>\n${currentDateContext(createRecipeClock(CLOCK), false)}\n</current_date>`;
+const HOST_BLOCKS = `\n\n<current_date>\n${currentDateContext(createRecipeClock(CLOCK), false)}\n</current_date>`;
 
 beforeEach(() => {});
 
