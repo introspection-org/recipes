@@ -4833,6 +4833,51 @@ fn validate_non_negative_number(
     }
 }
 
+/// OpenAI's `reasoning` and Gemini's `thinking_config`: each provider block holds only its one field, an object.
+fn validate_provider_thinking(
+    providers: &JsonMap,
+    path: &str,
+    ctx: &mut CheckContext,
+    owner: &AiOwner,
+) {
+    for (provider, field) in [("openai", "reasoning"), ("google", "thinking_config")] {
+        let Some(value) = providers.get(provider) else {
+            continue;
+        };
+        let Some(block) = value.as_object() else {
+            ctx.error(
+                owner.providers_code(&format!(".{provider}_invalid")),
+                path,
+                format!("{}.{provider} must be an object", owner.providers_label()),
+                None::<String>,
+            );
+            continue;
+        };
+        for key in block.keys().filter(|key| key.as_str() != field) {
+            ctx.error(
+                owner.providers_code(&format!(".{provider}_key_unknown")),
+                path,
+                format!(
+                    "{}.{provider} contains unknown field '{key}'",
+                    owner.providers_label()
+                ),
+                Some(format!("use only {field}")),
+            );
+        }
+        if block.get(field).is_some_and(|value| !value.is_object()) {
+            ctx.error(
+                owner.providers_code(&format!(".{provider}_{field}_invalid")),
+                path,
+                format!(
+                    "{}.{provider}.{field} must be an object",
+                    owner.providers_label()
+                ),
+                None::<String>,
+            );
+        }
+    }
+}
+
 fn validate_model_providers(
     value: Option<&JsonValue>,
     path: &str,
@@ -4957,42 +5002,7 @@ fn validate_model_providers(
         }
     }
     if transparent_provider_payloads {
-        for (provider, field) in [("openai", "reasoning"), ("google", "thinking_config")] {
-            let Some(value) = providers.get(provider) else {
-                continue;
-            };
-            let Some(block) = value.as_object() else {
-                ctx.error(
-                    owner.providers_code(&format!(".{provider}_invalid")),
-                    path,
-                    format!("{}.{provider} must be an object", owner.providers_label()),
-                    None::<String>,
-                );
-                continue;
-            };
-            for key in block.keys().filter(|key| key.as_str() != field) {
-                ctx.error(
-                    owner.providers_code(&format!(".{provider}_key_unknown")),
-                    path,
-                    format!(
-                        "{}.{provider} contains unknown field '{key}'",
-                        owner.providers_label()
-                    ),
-                    Some(format!("use only {field}")),
-                );
-            }
-            if block.get(field).is_some_and(|value| !value.is_object()) {
-                ctx.error(
-                    owner.providers_code(&format!(".{provider}_{field}_invalid")),
-                    path,
-                    format!(
-                        "{}.{provider}.{field} must be an object",
-                        owner.providers_label()
-                    ),
-                    None::<String>,
-                );
-            }
-        }
+        validate_provider_thinking(providers, path, ctx, owner);
         if let Some(value) = providers.get("vercel_ai_gateway") {
             let Some(vercel) = value.as_object() else {
                 ctx.error(
