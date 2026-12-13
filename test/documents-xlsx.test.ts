@@ -86,10 +86,29 @@ describe("xlsx adapter", { timeout: 30_000 }, () => {
     ]);
   });
 
-  it("reads a sheet index first, then a bounded page that names the next offset", async () => {
+  it("reads a large workbook as its sheet index and each sheet's first rows", async () => {
     const result = await tool.execute("1", {
       command: "read",
       path: "orders.xlsx",
+    });
+    const body = text(result);
+    expect(body).toContain("| 1 | Orders | A1:G2001 | 2001 | 7 | 2000 | 0 |");
+    expect(body).toContain(
+      "| 5 | ORD-10004 |",
+    );
+    expect(body).not.toContain("| 6 | ORD-10005 |");
+    expect(body).toContain('[... 1,996 more row(s) from row 6: range "Orders!A6:G205"]');
+    expect(body).toContain("## Summary (A1:B5)");
+    expect(body.length).toBeLessThan(3_000);
+    expect(result.details.next_offset).toBeNull();
+    expect(result.details.preview).toBe(true);
+  });
+
+  it("reads sheets named by pages as a bounded page that names the next offset", async () => {
+    const result = await tool.execute("1", {
+      command: "read",
+      path: "orders.xlsx",
+      pages: "1-4",
     });
     const body = text(result);
     const lines = body.split("\n");
@@ -125,6 +144,7 @@ describe("xlsx adapter", { timeout: 30_000 }, () => {
         command: "read",
         path: "orders.xlsx",
         offset,
+        pages: "1-4",
         budget: 80_000,
       });
       const body = text(result);

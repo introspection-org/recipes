@@ -20,7 +20,7 @@ platform provides it. To pin an exact version, list `"@introspection-ai/recipe-d
 Built so an agent never needs to dump a workbook into its context:
 
 ```text
-documents read  { path: "orders.xlsx" }                                  the sheet index, then the first rows
+documents read  { path: "orders.xlsx" }                                  the sheet index, then the rows that fit
 documents read  { path: "orders.xlsx", pages: "2" }                      one sheet
 documents read  { path: "orders.xlsx", range: "Orders!A1:G50" }          a block of cells
 documents read  { path: "orders.xlsx", range: "Summary", formulas: true } formulas beside cached values
@@ -30,7 +30,9 @@ documents read  { path: "orders.xlsx", offset: 268 }                     the nex
 The index lists each sheet's used range, row and column counts, formulas and notes. Each
 sheet is a GFM table headed by column letters with the row number first, so every value
 carries its address. Parts hold about 20,000 characters, end on a whole row, and say which
-rows are left and the `offset` or `range` that continues.
+rows are left and the `offset` or `range` that continues. A workbook too large for one part
+reads, with no `pages` or `range`, as the index and each sheet's first five rows, so one large
+data sheet does not crowd out the rest; name a sheet or block to read its data.
 
 ## propose_edits
 

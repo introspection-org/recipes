@@ -4,7 +4,8 @@ python -I xlsx.py < request.json   ->   {"text": ..., "details": ...} or {"error
 
 read: a sheet index, then each sheet as a GFM table whose header row is the column letters and
 whose first column is the row number, so every cell is addressable as Sheet!B3. Cells show cached
-values; `formulas` adds the formula. Paged by row: `offset` counts rows across the sheets read.
+values; `formulas` adds the formula. Paged by row: `offset` counts rows across the sheets read. A
+whole-workbook read too large for the budget shows each sheet's first rows instead.
 propose_edits: cell edits, saved in paper-xlsx's preserve mode, which keeps every part it does not
 model and refuses an edit it can't save safely. Rationales are reported, not saved as notes: paper-xlsx
 refuses to change the notes of a sheet that already has some, so a second edit would fail.
@@ -25,6 +26,8 @@ from posixpath import dirname, join, normpath
 STARTED = time.perf_counter()
 
 TEXT_BUDGET = 20_000
+# Rows of each sheet a whole-workbook read shows when the whole workbook does not fit in the budget.
+PREVIEW_ROWS = 5
 # Kept back from the budget for the lines after the last row: the uncached-formula note and the pointer onward.
 TAIL = 400
 # A cell longer than this is cut in a multi-cell read; a range of one cell shows it whole.
@@ -215,6 +218,16 @@ class Segment:
 
 
 def read(request: dict) -> dict:
+    whole = read_rows(request)
+    # A whole-workbook read that does not fit shows each sheet's first rows instead of filling the budget with the
+    # first sheet: a large data sheet would otherwise crowd out the others, which the next read then has to name.
+    overview = not request.get("range") and not request.get("pages") and not request.get("offset")
+    if overview and whole["details"]["next_offset"] is not None:
+        return read_rows(request, PREVIEW_ROWS)
+    return whole
+
+
+def read_rows(request: dict, preview_rows: int | None = None) -> dict:
     from openpyxl import load_workbook
     from openpyxl.utils.cell import get_column_letter, range_boundaries
 
@@ -311,6 +324,7 @@ def read(request: dict) -> dict:
             notes_shown: list[str] = []
             notes = parts[segment.title]["notes"]
             row_number = start
+            previewed = None
             for row in ws.iter_rows(min_row=start, max_row=segment.bottom, min_col=segment.left, max_col=segment.right, values_only=True):
                 formula_row = next(formula_rows) if formula_rows is not None else None
                 cells = []
@@ -327,6 +341,9 @@ def read(request: dict) -> dict:
                     cells.append(table_cell(text, limit, f"{quoted(segment.title)}!{get_column_letter(segment.left + index)}{row_number}"))
                 while cells and cells[-1] == "":
                     cells.pop()
+                if cells and preview_rows is not None and len(pending) == preview_rows:
+                    previewed = row_number
+                    break
                 if cells:
                     line = f"| {row_number} | " + " | ".join(cells) + " |"
                     if emitted and used_chars + pending_chars + len(line) + 1 > budget - TAIL:
@@ -351,6 +368,11 @@ def read(request: dict) -> dict:
                 lines += pending
             elif next_offset is None:
                 lines.append("(no values in this range)")
+            if previewed is not None:
+                lines.append(
+                    f"[... {segment.bottom - previewed + 1:,} more row(s) from row {previewed}: range "
+                    f"\"{quoted(segment.title)}!{address(previewed, segment.left, min(segment.bottom, previewed + 199), segment.right)}\"]"
+                )
             if notes_shown:
                 lines.append("Notes: " + "; ".join(f"{ref} ({notes[ref][0] or 'unknown'}): {notes[ref][1]}" for ref in notes_shown))
             used_chars = sum(len(line) + 1 for line in lines)
@@ -376,6 +398,7 @@ def read(request: dict) -> dict:
                 ],
                 "rows": total,
                 "next_offset": next_offset,
+                "preview": preview_rows is not None,
             },
         }
     finally:
