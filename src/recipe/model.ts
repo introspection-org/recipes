@@ -57,6 +57,10 @@ const AnthropicSchema = Type.Object(
   {
     betas: Type.Optional(Type.Array(Type.String({ pattern: "\\S" }))),
     context_management: Type.Optional(openMap),
+    /** Anthropic's `thinking` object, sent in place of the one Pi builds. */
+    thinking: Type.Optional(openMap),
+    /** Anthropic's `output_config`, merged over Pi's; an `effort` here replaces Pi's per-message effort markers. */
+    output_config: Type.Optional(openMap),
   },
   strict,
 );
@@ -188,6 +192,8 @@ interface RecipeAgentModelStreamOptions extends Record<string, unknown> {
 interface RecipeAgentModelAnthropicOptions {
   betas?: string[];
   contextManagement?: unknown;
+  thinking?: Record<string, unknown>;
+  outputConfig?: Record<string, unknown>;
 }
 
 type RecipeAgentVercelAiGatewayRouting = Record<string, unknown>;
@@ -349,6 +355,12 @@ function toModelConfig(ai: AiConfig): RecipeAgentModelConfig {
             ...(anthropic.context_management !== undefined
               ? { contextManagement: anthropic.context_management }
               : {}),
+            ...(anthropic.thinking !== undefined
+              ? { thinking: anthropic.thinking }
+              : {}),
+            ...(anthropic.output_config !== undefined
+              ? { outputConfig: anthropic.output_config }
+              : {}),
           },
         }
       : {}),
@@ -381,7 +393,16 @@ export function parseRecipeAgentAiConfig(
   value: unknown,
 ): RecipeAgentModelConfig | undefined {
   if (value === undefined) return undefined;
-  return toModelConfig(check(AiConfigSchema, context, "ai", value));
+  const ai = check(AiConfigSchema, context, "ai", value);
+  if (
+    ai.thinking_level !== undefined &&
+    ai.providers?.anthropic?.output_config?.effort !== undefined
+  ) {
+    throw new RecipeModelConfigError(
+      `${context} sets both ai.thinking_level and ai.providers.anthropic.output_config.effort: keep one`,
+    );
+  }
+  return toModelConfig(ai);
 }
 
 /** Parse the older agent `model:` block, read as the `ai:` block it means. */
@@ -559,6 +580,56 @@ function withVercelAiGatewayRouting(
   };
 }
 
+/** The Anthropic betas Pi sends only for its per-message effort markers and thinking binding. */
+const EFFORT_MARKER_BETAS = new Set([
+  "mid-conversation-output-config-2026-07-01",
+  "thinking-binding-controls-2026-08-01",
+]);
+
+/** Pi's per-message effort marker: a system message with no content that carries `output_config.effort`. */
+function isEffortMarker(message: unknown): boolean {
+  return (
+    isRecord(message) &&
+    message.role === "system" &&
+    Array.isArray(message.content) &&
+    message.content.length === 0 &&
+    isRecord(message.output_config) &&
+    message.output_config.effort !== undefined
+  );
+}
+
+function withAnthropicThinking(
+  payload: unknown,
+  model: Pick<Model<Api>, "api">,
+  config: RecipeAgentModelConfig,
+): unknown {
+  const { thinking, outputConfig } = config.anthropic ?? {};
+  if (thinking === undefined && outputConfig === undefined) return payload;
+  if (model.api !== "anthropic-messages") return payload;
+  if (!isRecord(payload)) return payload;
+  const next: Record<string, unknown> = { ...payload };
+  if (thinking !== undefined) next.thinking = { ...thinking };
+  if (outputConfig !== undefined) {
+    next.output_config = {
+      ...(isRecord(payload.output_config) ? payload.output_config : {}),
+      ...outputConfig,
+    };
+    if (outputConfig.effort !== undefined) {
+      if (Array.isArray(payload.messages)) {
+        next.messages = payload.messages.filter(
+          (message) => !isEffortMarker(message),
+        );
+      }
+      if (Array.isArray(payload.betas)) {
+        next.betas = payload.betas.filter(
+          (beta) => !EFFORT_MARKER_BETAS.has(beta as string),
+        );
+      }
+    }
+  }
+  return next;
+}
+
 /** Apply Recipe-owned provider payload policy after Pi serializes a request. */
 export function applyRecipeAgentPayloadPolicy(
   payload: unknown,
@@ -566,8 +637,8 @@ export function applyRecipeAgentPayloadPolicy(
   config: RecipeAgentModelConfig | undefined,
 ): unknown {
   if (!config) return payload;
-  const withAnthropicPolicy = withAnthropicContextManagement(
-    payload,
+  const withAnthropicPolicy = withAnthropicThinking(
+    withAnthropicContextManagement(payload, model, config),
     model,
     config,
   );
@@ -597,6 +668,8 @@ export function applyRecipeAgentModelConfigToSession(
 
   if (
     config.anthropic?.contextManagement !== undefined ||
+    config.anthropic?.thinking !== undefined ||
+    config.anthropic?.outputConfig !== undefined ||
     config.vercelAiGateway !== undefined
   ) {
     const previousOnPayload = session.agent.onPayload;

@@ -104,6 +104,22 @@
     }
   },
   {
+    "name": "anthropic thinking request",
+    "valid": true,
+    "files": {
+      "package.json": "{\"name\":\"anthropic-thinking\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\n  providers:\n    anthropic:\n      thinking:\n        type: adaptive\n      output_config:\n        effort: high\n"
+    }
+  },
+  {
+    "name": "effort set twice",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"effort-twice\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\n  thinking_level: high\n  providers:\n    anthropic:\n      output_config:\n        effort: high\n"
+    }
+  },
+  {
     "name": "host-owned provider option",
     "valid": false,
     "files": {

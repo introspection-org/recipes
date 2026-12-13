@@ -139,6 +139,8 @@ ai:
     anthropic:
       betas: [context-1m]
       context_management: {}
+      thinking: { type: adaptive } # Anthropic's thinking object, in place of Pi's
+      output_config: { effort: high } # merged over Pi's; leave thinking_level unset
     openrouter:
       routing: # forwarded opaquely to OpenRouter
         order: [anthropic]
@@ -166,6 +168,20 @@ outer envelope is validated, while explicit provider maps and nested payloads
 remain opaque except for credential and runtime-binding controls. All AI
 settings except the fully resolved model are optional and merge by key along a
 `from:` chain until a child explicitly declares `ai.model`.
+
+`ai.providers.anthropic.thinking` and `output_config` are Anthropic's own
+request fields, sent as written on Anthropic requests. `thinking` replaces the
+object Pi builds, so Pi's `display: summarized` and thinking binding apply only
+if you write them. An `output_config.effort` replaces how Pi sends
+`thinking_level` on models that take a per-message effort, such as Claude Opus
+5.5: Pi sets the request's effort to `low` and adds an effort message before
+each turn, which keeps the prompt cache when the level changes mid-session.
+With `output_config.effort`, Recipes drops those messages and their betas and
+sends the effort once on the request, as the API documents it, so changing the
+level mid-session re-writes the cache. Set the effort in one place: an agent
+with both `thinking_level` and `output_config.effort` fails validation.
+Pi's own display and session log still show its session thinking level, not
+an effort set here.
 
 The former `model:` block remains readable for existing Recipes. New Recipes
 should use `ai:`; mixing both blocks in one agent is a validation error.

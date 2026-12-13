@@ -4119,6 +4119,22 @@ pub(crate) fn validate_ai_block(
                 Some("use off, minimal, low, medium, high, xhigh, or max"),
             );
         }
+        if ai
+            .get("providers")
+            .and_then(|providers| providers.get("anthropic"))
+            .and_then(|anthropic| anthropic.get("output_config"))
+            .and_then(|output_config| output_config.get("effort"))
+            .is_some()
+        {
+            ctx.error(
+                owner.code("ai.thinking_level_conflict"),
+                path,
+                format!(
+                    "{label} sets both ai.thinking_level and ai.providers.anthropic.output_config.effort"
+                ),
+                Some("keep one"),
+            );
+        }
     }
     if let Some(value) = ai.get("options") {
         let Some(options) = value.as_object() else {
@@ -4883,10 +4899,12 @@ fn validate_model_providers(
             );
             return;
         };
-        for key in anthropic
-            .keys()
-            .filter(|key| !matches!(key.as_str(), "betas" | "context_management"))
-        {
+        for key in anthropic.keys().filter(|key| {
+            !matches!(
+                key.as_str(),
+                "betas" | "context_management" | "thinking" | "output_config"
+            )
+        }) {
             ctx.error(
                 owner.providers_code(".anthropic_key_unknown"),
                 path,
@@ -4894,7 +4912,7 @@ fn validate_model_providers(
                     "{}.anthropic contains unknown field '{key}'",
                     owner.providers_label()
                 ),
-                Some("use only betas and context_management"),
+                Some("use only betas, context_management, thinking and output_config"),
             );
         }
         if let Some(value) = anthropic.get("betas") {
@@ -4910,19 +4928,25 @@ fn validate_model_providers(
                 );
             }
         }
-        if anthropic
-            .get("context_management")
-            .is_some_and(|value| !value.is_object())
-        {
-            ctx.error(
-                owner.providers_code(".anthropic_context_management_invalid"),
-                path,
-                format!(
-                    "{}.anthropic.context_management must be an object",
-                    owner.providers_label()
-                ),
-                None::<String>,
-            );
+        for (key, code) in [
+            (
+                "context_management",
+                ".anthropic_context_management_invalid",
+            ),
+            ("thinking", ".anthropic_thinking_invalid"),
+            ("output_config", ".anthropic_output_config_invalid"),
+        ] {
+            if anthropic.get(key).is_some_and(|value| !value.is_object()) {
+                ctx.error(
+                    owner.providers_code(code),
+                    path,
+                    format!(
+                        "{}.anthropic.{key} must be an object",
+                        owner.providers_label()
+                    ),
+                    None::<String>,
+                );
+            }
         }
     }
     if transparent_provider_payloads {

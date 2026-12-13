@@ -8,6 +8,7 @@ import {
 } from "../src/recipe/agent.js";
 import {
   applyRecipeAgentModelConfigToModel,
+  applyRecipeAgentPayloadPolicy,
   applyRecipeAgentModelConfigToSession,
   cloneModelForRecipe,
   mergeRecipeAgentModelConfig,
@@ -124,6 +125,120 @@ describe("parseRecipeAgentAiConfig", () => {
         providers: { anthropic: { context_management: "invalid" } },
       }),
     ).toThrow(/context_management: expected object/);
+  });
+
+  it("sends Anthropic thinking and output_config as authored, in place of Pi's effort markers", () => {
+    const config = parseRecipeAgentAiConfig("test", {
+      model: "anthropic/claude-opus-5-5",
+      providers: {
+        anthropic: {
+          thinking: { type: "adaptive" },
+          output_config: { effort: "high" },
+        },
+      },
+    });
+    expect(config).toMatchObject({
+      anthropic: {
+        thinking: { type: "adaptive" },
+        outputConfig: { effort: "high" },
+      },
+    });
+    const marker = {
+      role: "system",
+      content: [],
+      output_config: { effort: "high" },
+    };
+    const piPayload = {
+      model: "claude-opus-5-5",
+      betas: [
+        "claude-code-20250219",
+        "mid-conversation-output-config-2026-07-01",
+        "thinking-binding-controls-2026-08-01",
+        "inline-tools-2026-09-15",
+      ],
+      thinking: {
+        type: "adaptive",
+        display: "summarized",
+        block_binding: { prefix_mismatch_behavior: "drop_block" },
+      },
+      output_config: { effort: "low" },
+      messages: [
+        { role: "user", content: [{ type: "text", text: "q" }] },
+        marker,
+        { role: "assistant", content: [{ type: "text", text: "a" }] },
+        { role: "user", content: [{ type: "text", text: "r" }] },
+        marker,
+      ],
+    };
+    expect(
+      applyRecipeAgentPayloadPolicy(
+        piPayload,
+        { provider: "anthropic", api: "anthropic-messages" },
+        config,
+      ),
+    ).toEqual({
+      model: "claude-opus-5-5",
+      betas: ["claude-code-20250219", "inline-tools-2026-09-15"],
+      thinking: { type: "adaptive" },
+      output_config: { effort: "high" },
+      messages: [
+        { role: "user", content: [{ type: "text", text: "q" }] },
+        { role: "assistant", content: [{ type: "text", text: "a" }] },
+        { role: "user", content: [{ type: "text", text: "r" }] },
+      ],
+    });
+    expect(
+      applyRecipeAgentPayloadPolicy(
+        piPayload,
+        { provider: "openai", api: "openai-responses" },
+        config,
+      ),
+    ).toBe(piPayload);
+  });
+
+  it("keeps Pi's effort markers when output_config sets no effort", () => {
+    const config = parseRecipeAgentAiConfig("test", {
+      thinking_level: "high",
+      providers: {
+        anthropic: { thinking: { type: "adaptive", display: "omitted" } },
+      },
+    });
+    const marker = {
+      role: "system",
+      content: [],
+      output_config: { effort: "high" },
+    };
+    expect(
+      applyRecipeAgentPayloadPolicy(
+        {
+          thinking: { type: "adaptive", display: "summarized" },
+          output_config: { effort: "low" },
+          messages: [{ role: "user", content: [] }, marker],
+        },
+        { provider: "anthropic", api: "anthropic-messages" },
+        config,
+      ),
+    ).toEqual({
+      thinking: { type: "adaptive", display: "omitted" },
+      output_config: { effort: "low" },
+      messages: [{ role: "user", content: [] }, marker],
+    });
+  });
+
+  it("refuses an effort set both as thinking_level and in Anthropic's output_config", () => {
+    expect(() =>
+      parseRecipeAgentAiConfig("test", {
+        thinking_level: "high",
+        providers: { anthropic: { output_config: { effort: "high" } } },
+      }),
+    ).toThrow(
+      /both ai.thinking_level and ai.providers.anthropic.output_config.effort/,
+    );
+    expect(() =>
+      parseRecipeAgentAiConfig("test", {
+        providers: { anthropic: { thinking: "adaptive" } },
+      }),
+    ).toThrow(/thinking: expected object/);
   });
 
   it("preserves Vercel AI Gateway routing but rejects request-scoped credentials", () => {
