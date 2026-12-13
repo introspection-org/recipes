@@ -85,7 +85,6 @@ import {
 } from "./agents.js";
 import { runCwd } from "./agent-tool/run-cwd.js";
 import * as reviewer from "./agent-tool/reviewer.js";
-import { withProgressUpdates } from "./progress-updates.js";
 import { controllerSummary } from "./child/run-summary.js";
 import {
   applyStreamingEvent,
@@ -172,7 +171,6 @@ import {
   createRecipeClock,
   todayExtension,
   wantsToday,
-  withCurrentDate,
   type RecipeClockOptions,
 } from "./clock.js";
 import {
@@ -196,7 +194,7 @@ export interface RecipesExtensionOptions {
   createChildAgentRunner?: CreateRecipeChildAgentRunner;
   /** Observe canonical Pi events from every child run. */
   onAgentRunEvent?: AgentRunEventObserver;
-  /** The clock behind the date in the prompt and the `today` tool. Default: the host's. */
+  /** The clock behind the `today` tool. Default: the host's. */
   clock?: RecipeClockOptions;
   /** Subagent runs at once; later starts queue until a run ends. Default 4. */
   subagentConcurrency?: number;
@@ -2542,8 +2540,7 @@ export function createRecipesExtension(
       );
       offerOnlyRecipeSkills(event, recipeSkills(launchState));
       const forced = createSystemPrompt(event, launchState);
-      const progress = withProgressUpdates(event, forced).systemPrompt;
-      const result = withCurrentDate(event, clock, progress ?? forced);
+      const result = forced === undefined ? {} : { systemPrompt: forced };
       if (
         result.systemPrompt !== undefined &&
         result.systemPrompt !== sentSystemPrompt
