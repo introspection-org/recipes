@@ -93,11 +93,11 @@ describe("xlsx adapter", { timeout: 30_000 }, () => {
     });
     const body = text(result);
     expect(body).toContain("| 1 | Orders | A1:G2001 | 2001 | 7 | 2000 | 0 |");
-    expect(body).toContain(
-      "| 5 | ORD-10004 |",
-    );
+    expect(body).toContain("| 5 | ORD-10004 |");
     expect(body).not.toContain("| 6 | ORD-10005 |");
-    expect(body).toContain('[... 1,996 more row(s) from row 6: range "Orders!A6:G205"]');
+    expect(body).toContain(
+      '[... 1,996 more row(s) from row 6: range "Orders!A6:G205"]',
+    );
     expect(body).toContain("## Summary (A1:B5)");
     expect(body.length).toBeLessThan(3_000);
     expect(result.details.next_offset).toBeNull();
