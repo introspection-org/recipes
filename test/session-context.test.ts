@@ -405,6 +405,56 @@ describe("session.context in a session", () => {
     expect(requests[3]).toContain("seq 1 20000");
   });
 
+  it("puts a replace's text in once, keeping each tool call paired", async () => {
+    const { handle } = await open(["editing: tool"]);
+    const requests: string[] = [];
+    let ids: string[] = [];
+    script(
+      handle,
+      [
+        message([call("t1", "bash", { command: "seq 1 20000" })], 0),
+        message([call("t2", "context", { action: "list" })], 0),
+      ],
+      requests,
+    );
+    const stream = handle.session.agent.streamFunction;
+    handle.session.agent.streamFunction = (model, context, options) => {
+      if (requests.length === 2) {
+        const text = sent(context.messages);
+        ids = [
+          /([0-9a-f]{8}) \| assistant \|[^\n]*seq 1 20000/,
+          /([0-9a-f]{8}) \| toolResult bash/,
+        ].map((pattern) => text.match(pattern)?.[1] ?? "");
+        requests.push(text);
+        const next = message(
+          [
+            call("t3", "context", {
+              action: "replace",
+              ids,
+              text: "SUMMARY: counted to 20000",
+            }),
+          ],
+          0,
+        );
+        const out = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          out.push({ type: "start", partial: { ...next, content: [] } });
+          out.push({ type: "done", reason: "toolUse", message: next });
+        });
+        return out;
+      }
+      return stream(model, context, options);
+    };
+    await handle.session.prompt("go");
+
+    expect(ids).not.toContain("");
+    expect(requests[3]).not.toContain("19999");
+    // Once in the replace call's arguments, once in place of the entries.
+    expect(requests[3].split("SUMMARY: counted to 20000")).toHaveLength(3);
+    expect(requests[3]).toContain("seq 1 20000");
+    expect(requests[3]).toContain("[omitted]");
+  });
+
   it("writes the transcript and sends the model's edit", async () => {
     const { handle } = await open([
       "editing: transcript",

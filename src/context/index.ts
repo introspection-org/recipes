@@ -307,12 +307,13 @@ export function registerContextManagement(
       if (params.action === "replace" && !params.text) {
         return reply("No entries changed: replace needs text.");
       }
-      for (const id of ids) {
+      // replace puts its text in the first entry once and omits the rest.
+      ids.forEach((id, i) =>
         queued.push({
           targetId: id,
-          text: params.action === "omit" ? null : params.text!,
-        });
-      }
+          text: params.action === "replace" && i === 0 ? params.text! : null,
+        }),
+      );
       return reply(
         `${ids.length} entr${ids.length === 1 ? "y" : "ies"} ${params.action === "omit" ? "omitted" : "replaced"} from your next turn.`,
       );

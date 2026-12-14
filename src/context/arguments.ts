@@ -9,6 +9,6 @@ export interface ContextArguments {
   action: ContextAction;
   /** Entry ids from `list`, for omit or replace. */
   ids?: string[];
-  /** For replace: the text the entries become. */
+  /** For replace: the text that takes the place of all the entries. */
   text?: string;
 }
