@@ -300,8 +300,9 @@ alike, and an agent's block replaces its parent's whole.
 `meter` adds one line to the conversation after each turn: the turn number,
 the context size, the tokens and cost so far, and the time elapsed.
 
-The model is told, once at the start of a run, what each enabled field does,
-so an agent's instructions need not describe it. Edits are recorded as Pi
+The system prompt tells the model what each enabled field does, after the
+agent's own instructions (a `replace` prompt included), so those need not
+describe it. Edits are recorded as Pi
 `context_edit` entries; the session file keeps every original message.
 
 | Code                                            | Severity | Rule                                                                                 |

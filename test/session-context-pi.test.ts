@@ -87,22 +87,41 @@ describe("session.context under pi --recipe", () => {
     expect(process.exitCode).toBe(previousExitCode);
   });
 
-  it("tells the model what the harness does from its before_agent_start result", async () => {
+  it("adds the note to the system prompt after the Recipe's own prompt", async () => {
     const { pi, ctx } = await start(root(), ["meter: true"]);
+    const event = {
+      type: "before_agent_start",
+      prompt: "go",
+      systemPrompt: "",
+      systemPromptOptions: { sections: {} },
+    } as any;
 
-    const results = await pi.emitExtensionEvent(
-      {
-        type: "before_agent_start",
-        prompt: "go",
-        systemPrompt: "",
-        systemPromptOptions: { sections: {} },
-      } as any,
-      ctx,
-    );
+    await pi.emitExtensionEvent(event, ctx);
 
     expect(pi.activeTools).toEqual(["read"]);
-    expect(JSON.stringify(results)).toContain(
+    expect(event.systemPromptOptions.appendSystemPrompt).toContain(
       "After each turn the framework appends one line",
+    );
+  });
+
+  it("keeps the note after an agent prompt that replaces Pi's", async () => {
+    const { pi, ctx } = await start(
+      root(),
+      ["editing: tool"],
+      ["system_instructions:", "  mode: replace", "  content: Solve the task."],
+    );
+    const event = {
+      type: "before_agent_start",
+      prompt: "go",
+      systemPrompt: "",
+      systemPromptOptions: { sections: {} },
+    } as any;
+
+    await pi.emitExtensionEvent(event, ctx);
+
+    expect(event.systemPromptOptions.customPrompt).toContain("Solve the task.");
+    expect(event.systemPromptOptions.appendSystemPrompt).toContain(
+      "context tool",
     );
   });
 

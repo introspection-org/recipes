@@ -109,7 +109,7 @@ export function contextNote(
       "After each turn the framework appends one line with the turn number, the current context size, tokens and cost so far, and elapsed time.",
     );
   }
-  return lines.length > 0 ? `[harness] ${lines.join(" ")}` : undefined;
+  return lines.length > 0 ? lines.join(" ") : undefined;
 }
 
 type Message = { role: string; content?: unknown; toolCallId?: string };
@@ -138,17 +138,20 @@ export function invalidTranscript(items: unknown): string | null {
     : null;
 }
 
+/** The part of Pi's `before_agent_start` event the note writes to. */
+export interface SystemPromptNoteEvent {
+  systemPromptOptions: { appendSystemPrompt?: string };
+}
+
 export interface ContextManagement {
   /** The `context` tool, for the host to register when `editing` is `tool`. */
   tool: ToolDefinition;
   /**
-   * What the model is told at the start of a run, as a hidden message, for a
-   * host that sets `noteHook: false` and returns it from its own
-   * `before_agent_start` handler.
+   * What the model is told about its context, added to the system prompt
+   * by this module's own `before_agent_start` handler, or by a host that sets
+   * `noteHook: false` and calls it from its own.
    */
-  note: (
-    ctx: ExtensionContext,
-  ) => { customType: string; content: string; display: false } | undefined;
+  note: (event: SystemPromptNoteEvent, ctx: ExtensionContext) => void;
 }
 
 const sha = (body: string) => createHash("sha256").update(body).digest("hex");
@@ -163,7 +166,7 @@ const sha = (body: string) => createHash("sha256").update(body).digest("hex");
  * that resolves its Recipe after extensions load. The `context` tool is
  * returned, not registered: the host registers and activates it when
  * `editing` is `tool`, so a Recipe that does not ask for it keeps the name.
- * The note telling the model what the harness does goes out from this
+ * The note telling the model what the harness does joins the system prompt from this
  * module's own `before_agent_start` handler unless `noteHook` is false.
  */
 export function registerContextManagement(
@@ -255,20 +258,21 @@ export function registerContextManagement(
     },
   } as ToolDefinition;
 
-  const note = (ctx: ExtensionContext) => {
+  const note = (event: SystemPromptNoteEvent, ctx: ExtensionContext) => {
     const current = config(ctx);
     if (current) forSession(ctx);
     const content = current
       ? contextNote(current, current.transcriptPath ?? DEFAULT_TRANSCRIPT_PATH)
       : undefined;
-    return content
-      ? { customType: "context-note", content, display: false as const }
-      : undefined;
+    if (!content) return;
+    const options = event.systemPromptOptions;
+    options.appendSystemPrompt = [options.appendSystemPrompt, content]
+      .filter(Boolean)
+      .join("\n\n");
   };
   if (options.noteHook !== false) {
-    pi.on("before_agent_start", (_event, ctx) => {
-      const message = note(ctx);
-      return message ? { message } : undefined;
+    pi.on("before_agent_start", (event, ctx) => {
+      note(event, ctx);
     });
   }
 
@@ -497,11 +501,8 @@ export interface PiContextManagement {
    * has a setter in Pi's extension API.
    */
   unapplied(session?: RecipeAgentSessionConfig): "session" | undefined;
-  /** The result for the host's `before_agent_start` handler: the note, as a hidden message. */
-  start(
-    ctx: ExtensionContext,
-  ):
-    { message: NonNullable<ReturnType<ContextManagement["note"]>> } | undefined;
+  /** Adds the note to the system prompt, from the host's `before_agent_start` handler after it sets the Recipe's prompt. */
+  start(event: SystemPromptNoteEvent, ctx: ExtensionContext): void;
 }
 
 /** `session.context` under `pi --recipe`, whose Recipe resolves after extensions load. */
@@ -528,9 +529,8 @@ export function piContextManagement(): PiContextManagement {
         ? "session"
         : undefined;
     },
-    start(ctx) {
-      const message = installed?.management.note(ctx);
-      return message ? { message } : undefined;
+    start(event, ctx) {
+      installed?.management.note(event, ctx);
     },
   };
 }

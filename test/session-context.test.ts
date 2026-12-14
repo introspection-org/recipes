@@ -65,9 +65,14 @@ function script(
   handle: RecipeSessionHandle,
   replies: AssistantMessage[],
   requests: string[],
+  systems: string[] = [],
+  conversation: string[] = [],
 ): void {
   handle.session.agent.streamFunction = (_model, context) => {
     requests.push(sent(context.messages));
+    const roles = context.messages as { role: string }[];
+    systems.push(JSON.stringify(roles.filter((m) => m.role === "system")));
+    conversation.push(JSON.stringify(roles.filter((m) => m.role !== "system")));
     const next =
       replies[requests.length - 1] ??
       message([{ type: "text", text: "done" } as Part], 0);
@@ -211,12 +216,15 @@ describe("session.context in a session", () => {
   it("tells the model about the meter and appends a line after each turn", async () => {
     const { handle } = await open(["meter: true"]);
     const requests: string[] = [];
-    script(handle, bigThenSmall, requests);
+    const systems: string[] = [];
+    const conversation: string[] = [];
+    script(handle, bigThenSmall, requests, systems, conversation);
     await handle.session.prompt("go");
 
-    expect(requests[0]).toContain(
+    expect(systems[0]).toContain(
       "After each turn the framework appends one line",
     );
+    expect(conversation[0]).not.toContain("After each turn the framework");
     expect(requests[1]).toContain("[harness] turn 1 | context 510 tokens");
     expect(requests[2]).toContain("[harness] turn 2 | context 40,010 tokens");
   });
@@ -406,6 +414,7 @@ describe("session.context in a session", () => {
       "[i.update(content=[{'type':'text','text':'trimmed'}]) for i in d['items'] if i['role']=='toolResult']; " +
       "json.dump(d, open(p, 'w'))\"";
     const requests: string[] = [];
+    const systems: string[] = [];
     script(
       handle,
       [
@@ -413,10 +422,11 @@ describe("session.context in a session", () => {
         message([call("t2", "bash", { command: trim })], 0),
       ],
       requests,
+      systems,
     );
     await handle.session.prompt("go");
 
-    expect(requests[0]).toContain(
+    expect(systems[0]).toContain(
       "Your editable context is stored in .ctx/transcript.json",
     );
     expect(requests[1]).toContain("19999");

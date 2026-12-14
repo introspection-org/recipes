@@ -2551,7 +2551,8 @@ export function createRecipesExtension(
       }
       offerOnlyRecipeSkills(event, recipeSkills(launchState));
       applyRecipeSystemPrompt(event, launchState);
-      return contextManagement.start(ctx) ?? {};
+      contextManagement.start(event, ctx);
+      return {};
     });
 
     // After the host's own handlers, so theirs run first.
