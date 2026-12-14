@@ -273,9 +273,6 @@ it is willing to rewrite.
 ```yaml
 session:
   context:
-    prune: threshold # off, auto or threshold
-    max_tokens: 60000
-    target_tokens: 20000
     meter: true
     editing: tool # off, tool or transcript
 ```
@@ -284,20 +281,6 @@ session:
 needed. Every field is optional and off by default. It is applied by the
 Recipe runtime's own hooks, in an embedded session and under `pi --recipe`
 alike, and an agent's block replaces its parent's whole.
-
-`prune` is what the harness removes by itself. It only ever replaces a tool
-result the model has already acted on, one from an earlier turn, with a short
-note saying the result was used and can be produced again; the call that
-produced it stays.
-
-- `off` prunes nothing.
-- `auto` prunes at break-even: when the tokens a result would cost to re-send
-  over the next few turns exceed the cache rewrite of what follows it. It
-  needs the model's cache prices and prunes nothing without them.
-- `threshold` prunes once the context passes `max_tokens`, the oldest results
-  first, until the context is at `target_tokens` (half of `max_tokens` when
-  omitted) or nothing is left to prune. Pruning in batches rewrites the cache
-  once per batch, not once per turn.
 
 `editing` is how the model may edit its own context.
 
@@ -312,8 +295,7 @@ produced it stays.
   session's working directory) as `{"items": [...]}` in Pi's message format.
   When the model changes the file, its version is what gets sent, with later
   messages appended to it; an edit that would not make a valid request is
-  refused with a note and the previous transcript is sent. `prune` MUST be
-  `off` with it, as the transcript replaces the history it covers.
+  refused with a note and the previous transcript is sent.
 
 `meter` adds one line to the conversation after each turn: the turn number,
 the context size, the tokens and cost so far, and the time elapsed.
@@ -325,13 +307,8 @@ so an agent's instructions need not describe it. Edits are recorded as Pi
 | Code                                            | Severity | Rule                                                                                 |
 | ----------------------------------------------- | -------- | ------------------------------------------------------------------------------------ |
 | `agent.session.context_invalid`                 | error    | `context` is not an object; `agent.session.context_key_unknown` reports another key. |
-| `agent.session.context.prune_invalid`           | error    | `prune` is not `off`, `auto` or `threshold`.                                         |
 | `agent.session.context.editing_invalid`         | error    | `editing` is not `off`, `tool` or `transcript`.                                      |
-| `agent.session.context.max_tokens_required`     | error    | `prune` is `threshold` without `max_tokens`.                                         |
-| `agent.session.context.threshold_only`          | error    | `max_tokens` or `target_tokens` is set and `prune` is not `threshold`.               |
-| `agent.session.context.target_tokens_invalid`   | error    | `target_tokens` is not less than `max_tokens`.                                       |
 | `agent.session.context.transcript_path_invalid` | error    | `transcript_path` is empty, or set while `editing` is not `transcript`.              |
-| `agent.session.context.prune_conflict`          | error    | `prune` is not `off` while `editing` is `transcript`.                                |
 | `agent.session.context.meter_invalid`           | error    | `meter` is not a boolean.                                                            |
 
 ## First-party packages

@@ -17,18 +17,11 @@ type RecipeCacheWarming = "off" | "streaming" | "idle";
 
 type RecipeToolExecutionMode = "parallel" | "sequential";
 
-/** How the harness trims the context itself: `off`, at break-even (`auto`) or above a size (`threshold`). */
-export type RecipeContextPrune = "off" | "auto" | "threshold";
 /** How the model may edit its own context: not at all, with the `context` tool, or in a transcript file. */
 export type RecipeContextEditing = "off" | "tool" | "transcript";
 
-/** `session.context`: what each turn re-sends, kept small by the harness, the model, or both. */
+/** `session.context`: what each turn re-sends, kept small by the model. */
 export interface RecipeContextConfig {
-  prune: RecipeContextPrune;
-  /** `threshold`: prune once the context passes this many tokens. */
-  maxTokens?: number;
-  /** `threshold`: prune down to this many tokens; half of `maxTokens` when omitted. */
-  targetTokens?: number;
   /** A status line after each turn: context size, tokens and cost so far, time elapsed. */
   meter: boolean;
   editing: RecipeContextEditing;
@@ -238,53 +231,11 @@ function parseCompaction(
 
 function parseContext(context: string, value: unknown): RecipeContextConfig {
   const data = sessionObject(context, value);
-  assertKnownKeys(context, data, [
-    "prune",
-    "max_tokens",
-    "target_tokens",
-    "meter",
-    "editing",
-    "transcript_path",
-  ]);
-  const prune = data.prune ?? "off";
-  if (prune !== "off" && prune !== "auto" && prune !== "threshold") {
-    throw new RecipeSessionConfigError(
-      `${context}.prune: expected off, auto or threshold`,
-    );
-  }
+  assertKnownKeys(context, data, ["meter", "editing", "transcript_path"]);
   const editing = data.editing ?? "off";
   if (editing !== "off" && editing !== "tool" && editing !== "transcript") {
     throw new RecipeSessionConfigError(
       `${context}.editing: expected off, tool or transcript`,
-    );
-  }
-  const maxTokens = optionalInteger(context, "max_tokens", data.max_tokens, 1);
-  const targetTokens = optionalInteger(
-    context,
-    "target_tokens",
-    data.target_tokens,
-    0,
-  );
-  if (prune === "threshold" && maxTokens === undefined) {
-    throw new RecipeSessionConfigError(
-      `${context}.max_tokens: required when prune is threshold`,
-    );
-  }
-  if (
-    prune !== "threshold" &&
-    (maxTokens !== undefined || targetTokens !== undefined)
-  ) {
-    throw new RecipeSessionConfigError(
-      `${context}: max_tokens and target_tokens apply only when prune is threshold`,
-    );
-  }
-  if (
-    maxTokens !== undefined &&
-    targetTokens !== undefined &&
-    targetTokens >= maxTokens
-  ) {
-    throw new RecipeSessionConfigError(
-      `${context}.target_tokens: expected less than max_tokens`,
     );
   }
   const transcriptPath = data.transcript_path;
@@ -300,17 +251,7 @@ function parseContext(context: string, value: unknown): RecipeContextConfig {
       );
     }
   }
-  // The transcript replaces the history it covers wholesale, which would drop
-  // the harness's own edits; one owner of the history at a time.
-  if (editing === "transcript" && prune !== "off") {
-    throw new RecipeSessionConfigError(
-      `${context}: prune must be off when editing is transcript`,
-    );
-  }
   return {
-    prune,
-    ...(maxTokens !== undefined ? { maxTokens } : {}),
-    ...(targetTokens !== undefined ? { targetTokens } : {}),
     meter: optionalBoolean(context, "meter", data.meter) ?? false,
     editing,
     ...(transcriptPath !== undefined

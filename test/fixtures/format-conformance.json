@@ -332,11 +332,11 @@
     }
   },
   {
-    "name": "session context threshold pruning with the meter",
+    "name": "session context tool with the meter",
     "valid": true,
     "files": {
-      "package.json": "{\"name\":\"context-threshold\",\"pi\":{}}",
-      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    prune: threshold\n    max_tokens: 60000\n    target_tokens: 20000\n    meter: true\n    editing: tool\n"
+      "package.json": "{\"name\":\"context-tool\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    meter: true\n    editing: tool\n"
     }
   },
   {
@@ -348,27 +348,11 @@
     }
   },
   {
-    "name": "session context threshold without max_tokens",
+    "name": "session context prune is not a key",
     "valid": false,
     "files": {
-      "package.json": "{\"name\":\"context-no-max\",\"pi\":{}}",
-      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    prune: threshold\n"
-    }
-  },
-  {
-    "name": "session context pruning beside an editable transcript",
-    "valid": false,
-    "files": {
-      "package.json": "{\"name\":\"context-conflict\",\"pi\":{}}",
-      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    prune: auto\n    editing: transcript\n"
-    }
-  },
-  {
-    "name": "session context unknown prune mode",
-    "valid": false,
-    "files": {
-      "package.json": "{\"name\":\"context-bad-prune\",\"pi\":{}}",
-      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    prune: always\n"
+      "package.json": "{\"name\":\"context-prune\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    prune: auto\n"
     }
   }
 ]

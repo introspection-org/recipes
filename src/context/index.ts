@@ -21,8 +21,6 @@ import { CONTEXT_ARGUMENTS } from "./arguments.generated.js";
 export const CONTEXT_TOOL_NAME = "context";
 export const DEFAULT_TRANSCRIPT_PATH = ".context/transcript.json";
 
-/** Turns `auto` expects after this one; the break-even rests on it. */
-const AUTO_REMAINING_TURNS = 3;
 const CHARS_PER_TOKEN = 4;
 const PREVIEW_CHARS = 100;
 
@@ -40,16 +38,11 @@ export interface ContextEntry {
   chars: number;
   turn: number;
   preview: string;
-  /** The tool that produced a result, cleared once it is edited so a result is pruned once. */
+  /** The tool that produced a result, shown by `list`. */
   tool?: string;
   /** An assistant entry's tool calls, which an edit keeps so every result still has its call. */
   toolCalls?: Part[];
   edited?: boolean;
-}
-
-export interface ContextPrices {
-  cacheRead: number;
-  cacheWrite: number;
 }
 
 function text(content: unknown): string {
@@ -88,59 +81,6 @@ function entry(
   };
 }
 
-/**
- * The tool results to stub at the end of turn `turn`, by id: only results of
- * earlier turns, which the model has already acted on, and none twice.
- *
- * `auto` prunes when the tokens no longer re-sent over the next few turns pay
- * for re-writing the cache after the first pruned entry. `threshold` prunes
- * once the context passes `maxTokens`, oldest results first, until it is at
- * `targetTokens` or nothing is left to prune.
- */
-export function selectPrune(
-  entries: readonly ContextEntry[],
-  turn: number,
-  config: RecipeContextConfig,
-  contextTokens: number,
-  prices: ContextPrices | undefined,
-): string[] {
-  const candidates = entries.filter((e) => e.tool && e.turn < turn);
-  if (candidates.length === 0) return [];
-  if (config.prune === "threshold") {
-    const max = config.maxTokens ?? Number.POSITIVE_INFINITY;
-    if (contextTokens <= max) return [];
-    const target = config.targetTokens ?? Math.floor(max / 2);
-    const ids: string[] = [];
-    let remaining = contextTokens;
-    for (const candidate of candidates) {
-      if (remaining <= target) break;
-      ids.push(candidate.id);
-      remaining -= candidate.tokens;
-    }
-    return ids;
-  }
-  if (config.prune !== "auto" || !prices) return [];
-  if (prices.cacheRead <= 0 || prices.cacheWrite <= prices.cacheRead) return [];
-  // Pruning re-writes, once, the cache for what it keeps after the earliest
-  // pruned entry; the pruned entries themselves are no longer sent.
-  for (let i = 0; i < candidates.length; i++) {
-    const first = candidates[i]!;
-    const batch = new Set(candidates.slice(i));
-    const kept = entries
-      .slice(entries.indexOf(first) + 1)
-      .filter((e) => !batch.has(e))
-      .reduce((sum, e) => sum + e.tokens, 0);
-    const saved = [...batch].reduce((sum, e) => sum + e.tokens, 0);
-    if (
-      saved * prices.cacheRead * AUTO_REMAINING_TURNS >
-      kept * (prices.cacheWrite - prices.cacheRead)
-    ) {
-      return [...batch].map((e) => e.id);
-    }
-  }
-  return [];
-}
-
 /** What the model is told the harness does with its context, or undefined when it does nothing. */
 export function contextNote(
   config: RecipeContextConfig,
@@ -162,11 +102,6 @@ export function contextNote(
   if (config.editing !== "off") {
     lines.push(
       "Good context management should reduce overhead and remove irrelevant information from the context so you can stay more focused and do better work.",
-    );
-  }
-  if (config.prune !== "off") {
-    lines.push(
-      "The framework replaces tool results you have already used with a short note once re-sending them costs more than it is worth; run the tool again if you need one.",
     );
   }
   if (config.meter) {
@@ -219,9 +154,9 @@ export interface ContextManagement {
 const sha = (body: string) => createHash("sha256").update(body).digest("hex");
 
 /**
- * `session.context`: keeps what each turn re-sends small. The harness prunes
- * (`prune`), the model edits (`editing`), and a status line after each turn
- * shows the cost of not doing so (`meter`). Edits are Pi `context_edit`
+ * `session.context`: keeps what each turn re-sends small. The model edits
+ * (`editing`), and a status line after each turn shows the cost of not doing
+ * so (`meter`). Edits are Pi `context_edit`
  * entries, so the session file keeps the original messages.
  *
  * `config` is read when each hook runs, so one registration serves a host
@@ -384,20 +319,6 @@ export function registerContextManagement(
     }
 
     const edits = queued.splice(0);
-    const prices = ctx.model?.cost;
-    for (const id of selectPrune(
-      entries,
-      event.turnIndex,
-      current,
-      totals.context,
-      prices,
-    )) {
-      const target = entries.find((e) => e.id === id)!;
-      edits.push({
-        targetId: id,
-        text: `[${target.tool} result pruned: ${target.chars} characters, already used. Run it again if you need it.]`,
-      });
-    }
 
     const drafts: SessionBoundaryDraft[] = [];
     for (const edit of edits) {

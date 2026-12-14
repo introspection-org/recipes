@@ -88,10 +88,7 @@ describe("session.context under pi --recipe", () => {
   });
 
   it("tells the model what the harness does from its before_agent_start result", async () => {
-    const { pi, ctx } = await start(root(), [
-      "prune: threshold",
-      "max_tokens: 60000",
-    ]);
+    const { pi, ctx } = await start(root(), ["meter: true"]);
 
     const results = await pi.emitExtensionEvent(
       {
@@ -105,7 +102,7 @@ describe("session.context under pi --recipe", () => {
 
     expect(pi.activeTools).toEqual(["read"]);
     expect(JSON.stringify(results)).toContain(
-      "replaces tool results you have already used with a short note",
+      "After each turn the framework appends one line",
     );
   });
 

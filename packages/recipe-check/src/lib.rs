@@ -4465,36 +4465,14 @@ fn validate_session_context(value: &JsonValue, path: &str, ctx: &mut CheckContex
         value,
         path,
         "context",
-        &[
-            "prune",
-            "max_tokens",
-            "target_tokens",
-            "meter",
-            "editing",
-            "transcript_path",
-        ],
+        &["meter", "editing", "transcript_path"],
         &["meter"],
-        &[("max_tokens", true), ("target_tokens", false)],
+        &[],
         ctx,
     ) else {
         return;
     };
     let text = |key: &str| context.get(key).and_then(JsonValue::as_str);
-    let prune = match context.get("prune") {
-        None => "off",
-        Some(value) => match value.as_str() {
-            Some(mode @ ("off" | "auto" | "threshold")) => mode,
-            _ => {
-                ctx.error(
-                    "agent.session.context.prune_invalid",
-                    path,
-                    "Agent session.context.prune must be off, auto, or threshold",
-                    None::<String>,
-                );
-                return;
-            }
-        },
-    };
     let editing = match context.get("editing") {
         None => "off",
         Some(value) => match value.as_str() {
@@ -4510,36 +4488,6 @@ fn validate_session_context(value: &JsonValue, path: &str, ctx: &mut CheckContex
             }
         },
     };
-    let max = context.get("max_tokens").and_then(JsonValue::as_u64);
-    let target = context.get("target_tokens").and_then(JsonValue::as_u64);
-    if prune == "threshold" && context.get("max_tokens").is_none() {
-        ctx.error(
-            "agent.session.context.max_tokens_required",
-            path,
-            "Agent session.context.max_tokens is required when prune is threshold",
-            None::<String>,
-        );
-    }
-    if prune != "threshold"
-        && (context.get("max_tokens").is_some() || context.get("target_tokens").is_some())
-    {
-        ctx.error(
-            "agent.session.context.threshold_only",
-            path,
-            "Agent session.context.max_tokens and target_tokens apply only when prune is threshold",
-            None::<String>,
-        );
-    }
-    if let (Some(max), Some(target)) = (max, target) {
-        if target >= max {
-            ctx.error(
-                "agent.session.context.target_tokens_invalid",
-                path,
-                "Agent session.context.target_tokens must be less than max_tokens",
-                None::<String>,
-            );
-        }
-    }
     if context.get("transcript_path").is_some() {
         if !text("transcript_path").is_some_and(|path| !path.trim().is_empty()) {
             ctx.error(
@@ -4556,14 +4504,6 @@ fn validate_session_context(value: &JsonValue, path: &str, ctx: &mut CheckContex
                 None::<String>,
             );
         }
-    }
-    if editing == "transcript" && prune != "off" {
-        ctx.error(
-            "agent.session.context.prune_conflict",
-            path,
-            "Agent session.context.prune must be off when editing is transcript",
-            None::<String>,
-        );
     }
 }
 
