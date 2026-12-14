@@ -496,7 +496,40 @@ export function registerContextManagement(
       : undefined;
   });
 
+  // Pi sends a tool result whose call a `context_edit` removed, which the
+  // provider rejects; drop such results until Pi's own message transform does.
+  pi.on("context", (event, ctx) => {
+    if (!config(ctx)) return undefined;
+    const paired = pairedToolResults(event.messages as Message[]);
+    return paired ? { messages: paired as typeof event.messages } : undefined;
+  });
+
   return { tool, note };
+}
+
+/** `messages` without tool results whose call is not in the preceding assistant message, or null when there are none. */
+export function pairedToolResults(messages: Message[]): Message[] | null {
+  let calls = new Set<string>();
+  let dropped = false;
+  const kept = messages.filter((message) => {
+    if (message.role === "assistant") {
+      calls = new Set(
+        Array.isArray(message.content)
+          ? (message.content as { type?: string; id?: string }[]).flatMap(
+              (part) => (part?.type === "toolCall" && part.id ? [part.id] : []),
+            )
+          : [],
+      );
+    } else if (message.role === "toolResult") {
+      if (message.toolCallId && calls.has(message.toolCallId)) return true;
+      dropped = true;
+      return false;
+    } else if (message.role === "user") {
+      calls = new Set();
+    }
+    return true;
+  });
+  return dropped ? kept : null;
 }
 
 /** The tool names `session.context` adds to a session: `context` when `editing` is `tool`. */
