@@ -3,6 +3,7 @@ import {
   skillFolders,
   type RecipeSkills,
 } from "./skill-progress.js";
+import { contextToolNames, piContextManagement } from "./context/index.js";
 import {
   RECIPE_SESSION_ENTRY_TYPE,
   recipeSessionChanged,
@@ -733,6 +734,7 @@ export function createRecipesExtension(
   const createChildAgentRunner =
     opts.createChildAgentRunner ?? createRecipeChildAgentRunner;
   let state: RecipeLaunchState | null = null;
+  const contextManagement = piContextManagement();
   let lastLaunchErrorKey: string | null = null;
   let childRunIndex = 0;
   const childRuns = new Map<string, ChildRun>();
@@ -1453,7 +1455,7 @@ export function createRecipesExtension(
       launchState.resolved.modelConfig?.streamOptions
         ? "ai.options (or legacy model request options)"
         : undefined,
-      launchState.resolved.sessionConfig ? "session" : undefined,
+      contextManagement.unapplied(launchState.resolved.sessionConfig),
     ].filter((value): value is string => Boolean(value));
     if (unsupportedPortableConfig.length > 0) {
       throw new Error(
@@ -1561,6 +1563,7 @@ export function createRecipesExtension(
       ),
     );
     const activeTools = new Set([
+      ...contextToolNames(launchState.resolved.sessionConfig),
       ...launchState.resolved.tools.filter(
         (tool) =>
           !launchState.connectorToolNames.includes(tool) &&
@@ -2548,8 +2551,11 @@ export function createRecipesExtension(
       }
       offerOnlyRecipeSkills(event, recipeSkills(launchState));
       applyRecipeSystemPrompt(event, launchState);
-      return {};
+      return contextManagement.start(ctx) ?? {};
     });
+
+    // After the host's own handlers, so theirs run first.
+    contextManagement.install(pi, safeLoadState);
   };
 }
 

@@ -41,6 +41,7 @@ import {
 } from "./agents.js";
 import type { AgentInbox, AgentMessageBus } from "./child/messages.js";
 import { compactionExtensions } from "./compaction.js";
+import { contextExtensions, contextToolNames } from "./context/index.js";
 import { registerGenAiSpansFile } from "./genai-spans-file.js";
 import {
   askUserQuestionExtension,
@@ -1000,6 +1001,7 @@ async function createSessionForAgent(
       "ls",
       ...(opts.customTools ?? []).map((tool) => tool.name),
       ...(wantsSubagents ? ["agent"] : []),
+      ...contextToolNames(recipe.sessionConfig),
     ]) {
       recipeRegistrations.claim("tool", toolName, "<host>");
     }
@@ -1134,6 +1136,7 @@ async function createSessionForAgent(
     inlineExtensions.push(
       ...compactionExtensions(recipe.sessionConfig, () => session),
     );
+    inlineExtensions.push(...contextExtensions(recipe.sessionConfig));
     inlineExtensions.push(...(opts.extensionFactories ?? []));
 
     const baseSettingsManager =
@@ -1300,6 +1303,7 @@ async function createSessionForAgent(
         (tool) => !connectorLoadout.toolNames.includes(tool),
       ),
       ...(wantsSubagents ? ["agent"] : []),
+      ...contextToolNames(recipe.sessionConfig),
     ];
     const mcpToolNames = mcp.tools?.map((tool) => tool.name) ?? [];
     const recipeExtensionTools = services.resourceLoader

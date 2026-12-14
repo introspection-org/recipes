@@ -5,6 +5,7 @@ const SESSION_KEYS = new Set([
   "retry",
   "cache",
   "compaction",
+  "context",
   "images",
 ]);
 
@@ -16,6 +17,25 @@ type RecipeCacheWarming = "off" | "streaming" | "idle";
 
 type RecipeToolExecutionMode = "parallel" | "sequential";
 
+/** How the harness trims the context itself: `off`, at break-even (`auto`) or above a size (`threshold`). */
+export type RecipeContextPrune = "off" | "auto" | "threshold";
+/** How the model may edit its own context: not at all, with the `context` tool, or in a transcript file. */
+export type RecipeContextEditing = "off" | "tool" | "transcript";
+
+/** `session.context`: what each turn re-sends, kept small by the harness, the model, or both. */
+export interface RecipeContextConfig {
+  prune: RecipeContextPrune;
+  /** `threshold`: prune once the context passes this many tokens. */
+  maxTokens?: number;
+  /** `threshold`: prune down to this many tokens; half of `maxTokens` when omitted. */
+  targetTokens?: number;
+  /** A status line after each turn: context size, tokens and cost so far, time elapsed. */
+  meter: boolean;
+  editing: RecipeContextEditing;
+  /** `transcript`: the file's path, relative to the session's working directory. */
+  transcriptPath?: string;
+}
+
 export interface RecipeAgentSessionConfig {
   steeringMode?: RecipeQueueMode;
   followUpMode?: RecipeQueueMode;
@@ -25,6 +45,8 @@ export interface RecipeAgentSessionConfig {
   compactionInstructions?: string;
   /** `session.cache.retention`, applied as the `cacheRetention` request option. */
   cacheRetention?: RecipeCacheRetention;
+  /** `session.context`, applied by the context extension rather than Pi's settings. */
+  context?: RecipeContextConfig;
 }
 
 export class RecipeSessionConfigError extends Error {
@@ -214,6 +236,89 @@ function parseCompaction(
   };
 }
 
+function parseContext(context: string, value: unknown): RecipeContextConfig {
+  const data = sessionObject(context, value);
+  assertKnownKeys(context, data, [
+    "prune",
+    "max_tokens",
+    "target_tokens",
+    "meter",
+    "editing",
+    "transcript_path",
+  ]);
+  const prune = data.prune ?? "off";
+  if (prune !== "off" && prune !== "auto" && prune !== "threshold") {
+    throw new RecipeSessionConfigError(
+      `${context}.prune: expected off, auto or threshold`,
+    );
+  }
+  const editing = data.editing ?? "off";
+  if (editing !== "off" && editing !== "tool" && editing !== "transcript") {
+    throw new RecipeSessionConfigError(
+      `${context}.editing: expected off, tool or transcript`,
+    );
+  }
+  const maxTokens = optionalInteger(context, "max_tokens", data.max_tokens, 1);
+  const targetTokens = optionalInteger(
+    context,
+    "target_tokens",
+    data.target_tokens,
+    0,
+  );
+  if (prune === "threshold" && maxTokens === undefined) {
+    throw new RecipeSessionConfigError(
+      `${context}.max_tokens: required when prune is threshold`,
+    );
+  }
+  if (
+    prune !== "threshold" &&
+    (maxTokens !== undefined || targetTokens !== undefined)
+  ) {
+    throw new RecipeSessionConfigError(
+      `${context}: max_tokens and target_tokens apply only when prune is threshold`,
+    );
+  }
+  if (
+    maxTokens !== undefined &&
+    targetTokens !== undefined &&
+    targetTokens >= maxTokens
+  ) {
+    throw new RecipeSessionConfigError(
+      `${context}.target_tokens: expected less than max_tokens`,
+    );
+  }
+  const transcriptPath = data.transcript_path;
+  if (transcriptPath !== undefined) {
+    if (typeof transcriptPath !== "string" || transcriptPath.trim() === "") {
+      throw new RecipeSessionConfigError(
+        `${context}.transcript_path: expected non-empty string`,
+      );
+    }
+    if (editing !== "transcript") {
+      throw new RecipeSessionConfigError(
+        `${context}.transcript_path: applies only when editing is transcript`,
+      );
+    }
+  }
+  // The transcript replaces the history it covers wholesale, which would drop
+  // the harness's own edits; one owner of the history at a time.
+  if (editing === "transcript" && prune !== "off") {
+    throw new RecipeSessionConfigError(
+      `${context}: prune must be off when editing is transcript`,
+    );
+  }
+  return {
+    prune,
+    ...(maxTokens !== undefined ? { maxTokens } : {}),
+    ...(targetTokens !== undefined ? { targetTokens } : {}),
+    meter: optionalBoolean(context, "meter", data.meter) ?? false,
+    editing,
+    ...(transcriptPath !== undefined
+      ? { transcriptPath: transcriptPath as string }
+      : {}),
+  };
+}
+
 function parseCache(
   context: string,
   value: unknown,
@@ -377,6 +482,10 @@ export function parseRecipeAgentSessionConfig(
     value.compaction === undefined
       ? undefined
       : parseCompaction(`${context} session.compaction`, value.compaction);
+  const contextConfig =
+    value.context === undefined
+      ? undefined
+      : parseContext(`${context} session.context`, value.context);
   const nestedSettings = {
     retry:
       value.retry === undefined
@@ -400,6 +509,7 @@ export function parseRecipeAgentSessionConfig(
       ? { compactionInstructions: compaction.instructions }
       : {}),
     ...(cache?.retention ? { cacheRetention: cache.retention } : {}),
+    ...(contextConfig ? { context: contextConfig } : {}),
   };
   return Object.keys(parsed).length > 0 ? parsed : undefined;
 }
