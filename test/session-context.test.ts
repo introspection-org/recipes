@@ -456,44 +456,50 @@ describe("session.context in a session", () => {
     expect(requests[3]).toContain("[omitted]");
   });
 
-  it("drops a tool result whose call a context_edit took out", async () => {
-    const { handle } = await open(["meter: true"]);
-    const requests: string[] = [];
-    script(
-      handle,
-      [
-        message([call("t1", "bash", { command: "echo one" })], 0),
-        message([call("t2", "bash", { command: "echo two" })], 0),
-      ],
-      requests,
-    );
-    const stream = handle.session.agent.streamFunction;
-    const results: string[][] = [];
-    handle.session.agent.streamFunction = (model, context, options) => {
-      results.push(
-        context.messages.flatMap((m) =>
-          m.role === "toolResult" ? [m.toolCallId] : [],
-        ),
+  it.each([
+    ["with session.context", ["meter: true"]],
+    ["without session.context", null],
+  ])(
+    "drops a tool result whose call a context_edit took out, %s",
+    async (_name, context) => {
+      const { handle } = await open(context);
+      const requests: string[] = [];
+      script(
+        handle,
+        [
+          message([call("t1", "bash", { command: "echo one" })], 0),
+          message([call("t2", "bash", { command: "echo two" })], 0),
+        ],
+        requests,
       );
-      if (requests.length === 1) {
-        const sessionManager = handle.session.sessionManager;
-        const target = sessionManager
-          .getBranch()
-          .find(
-            (entry) =>
-              entry.type === "message" &&
-              entry.message.role === "assistant" &&
-              JSON.stringify(entry.message.content).includes('"t1"'),
-          );
-        sessionManager.appendContextEdit(target!.id, null);
-      }
-      return stream(model, context, options);
-    };
-    await handle.session.prompt("go");
+      const stream = handle.session.agent.streamFunction;
+      const results: string[][] = [];
+      handle.session.agent.streamFunction = (model, context, options) => {
+        results.push(
+          context.messages.flatMap((m) =>
+            m.role === "toolResult" ? [m.toolCallId] : [],
+          ),
+        );
+        if (requests.length === 1) {
+          const sessionManager = handle.session.sessionManager;
+          const target = sessionManager
+            .getBranch()
+            .find(
+              (entry) =>
+                entry.type === "message" &&
+                entry.message.role === "assistant" &&
+                JSON.stringify(entry.message.content).includes('"t1"'),
+            );
+          sessionManager.appendContextEdit(target!.id, null);
+        }
+        return stream(model, context, options);
+      };
+      await handle.session.prompt("go");
 
-    expect(results[1]).toEqual(["t1"]);
-    expect(results[2]).toEqual(["t2"]);
-  });
+      expect(results[1]).toEqual(["t1"]);
+      expect(results[2]).toEqual(["t2"]);
+    },
+  );
 
   it("pairs tool results with the preceding assistant's calls", () => {
     const assistant = (ids: string[]) => ({
@@ -504,7 +510,12 @@ describe("session.context in a session", () => {
     const user = { role: "user", content: "next" };
 
     expect(
-      pairedToolResults([assistant(["a"]), result("a"), assistant(["b"]), result("b")]),
+      pairedToolResults([
+        assistant(["a"]),
+        result("a"),
+        assistant(["b"]),
+        result("b"),
+      ]),
     ).toBeNull();
     expect(
       pairedToolResults([
@@ -515,7 +526,9 @@ describe("session.context in a session", () => {
       ])?.map((m) => m.toolCallId ?? m.role),
     ).toEqual(["assistant", "assistant", "b"]);
     expect(
-      pairedToolResults([assistant(["a"]), user, result("a")])?.map((m) => m.role),
+      pairedToolResults([assistant(["a"]), user, result("a")])?.map(
+        (m) => m.role,
+      ),
     ).toEqual(["assistant", "user"]);
   });
 

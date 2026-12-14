@@ -496,15 +496,19 @@ export function registerContextManagement(
       : undefined;
   });
 
-  // Pi sends a tool result whose call a `context_edit` removed, which the
-  // provider rejects; drop such results until Pi's own message transform does.
-  pi.on("context", (event, ctx) => {
-    if (!config(ctx)) return undefined;
+  return { tool, note };
+}
+
+/**
+ * Pi's projection keeps a tool result whose call a `context_edit` took out,
+ * and the provider rejects the request; this last `context` handler drops
+ * such results, for every agent, until Pi's projection does.
+ */
+export function registerToolPairing(pi: ExtensionAPI): void {
+  pi.on("context", (event) => {
     const paired = pairedToolResults(event.messages as Message[]);
     return paired ? { messages: paired as typeof event.messages } : undefined;
   });
-
-  return { tool, note };
 }
 
 /** `messages` without tool results whose call is not in the preceding assistant message, or null when there are none. */
@@ -537,16 +541,18 @@ export function contextToolNames(session?: RecipeAgentSessionConfig): string[] {
   return session?.context?.editing === "tool" ? [CONTEXT_TOOL_NAME] : [];
 }
 
-/** An embedded session's extensions for `session.context`. */
+/** An embedded session's extensions for `session.context`, and the tool-pairing guard every session gets. */
 export function contextExtensions(
   session?: RecipeAgentSessionConfig,
 ): ExtensionFactory[] {
   const config = session?.context;
-  if (!config) return [];
   return [
     (pi) => {
-      const { tool } = registerContextManagement(pi, () => config);
-      if (config.editing === "tool") pi.registerTool(tool);
+      if (config) {
+        const { tool } = registerContextManagement(pi, () => config);
+        if (config.editing === "tool") pi.registerTool(tool);
+      }
+      registerToolPairing(pi);
     },
   ];
 }
@@ -589,6 +595,7 @@ export function piContextManagement(): PiContextManagement {
         (ctx) => load(pi, ctx.cwd)?.resolved.sessionConfig?.context,
         { noteHook: false },
       );
+      registerToolPairing(pi);
       installed = { pi, management };
     },
     unapplied(session) {
