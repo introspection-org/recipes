@@ -168,6 +168,36 @@ export type TranscriptItem = Message & { id?: string };
 export interface WrittenItem {
   item: TranscriptItem;
   editable: boolean;
+  /**
+   * The thinking blocks left out of the file and put back on every edit: their
+   * signatures, echoed into a tool result, read to the API as an attempt to
+   * extract the model's reasoning, and it refused the request.
+   */
+  thinking?: Part[];
+}
+
+function withoutThinking(message: Message): {
+  message: Message;
+  thinking?: Part[];
+} {
+  const content = (message as { content?: unknown }).content;
+  if (!Array.isArray(content)) return { message };
+  const thinking = (content as Part[]).filter((p) => p.type === "thinking");
+  if (thinking.length === 0) return { message };
+  return {
+    message: {
+      ...message,
+      content: (content as Part[]).filter((p) => p.type !== "thinking"),
+    } as Message,
+    thinking,
+  };
+}
+
+function withThinking(content: unknown, thinking: Part[] | undefined): unknown {
+  if (!thinking) return content;
+  const parts =
+    typeof content === "string" ? [{ type: "text", text: content }] : content;
+  return Array.isArray(parts) ? [...thinking, ...parts] : content;
 }
 
 export type TranscriptEdit = {
@@ -247,7 +277,10 @@ export function transcriptEdits(
     if (!known.editable) return { problem: `${raw.id} cannot be edited` };
     if (message.role !== before.role)
       return { problem: `${raw.id} changed its role` };
-    edits.push({ targetId: raw.id, replacement: { content: message.content } });
+    edits.push({
+      targetId: raw.id,
+      replacement: { content: withThinking(message.content, known.thinking) },
+    });
   }
   const failed = close(written.length);
   return failed ? { problem: failed } : { edits };
@@ -285,12 +318,18 @@ export function transcriptItems(
   return messages.map((message, index) => {
     const key = JSON.stringify(message);
     const at = sources.findIndex((s, i) => i >= next && s.key === key);
+    const { message: shown, thinking } = withoutThinking(message);
     if (at < 0)
-      return { item: { id: `fixed-${index}`, ...message }, editable: false };
+      return {
+        item: { id: `fixed-${index}`, ...shown },
+        editable: false,
+        ...(thinking ? { thinking } : {}),
+      };
     next = at + 1;
     return {
-      item: { id: sources[at]!.entry.id, ...message },
+      item: { id: sources[at]!.entry.id, ...shown },
       editable: sources[at]!.editable,
+      ...(thinking ? { thinking } : {}),
     };
   });
 }

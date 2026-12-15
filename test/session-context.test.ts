@@ -14,6 +14,7 @@ import {
   fileEdits,
   pairedToolResults,
   transcriptEdits,
+  transcriptItems,
   type WrittenItem,
 } from "../src/context/index.js";
 import { resolveRecipe } from "../src/recipe/resolve.js";
@@ -375,6 +376,63 @@ describe("transcriptEdits", () => {
 
   it("finds nothing to do in the file as written", () => {
     expect(transcriptEdits(written, as(written))).toEqual({ edits: [] });
+  });
+
+  it("writes no thinking block, and puts it back on an edited item", () => {
+    const thought = {
+      type: "thinking",
+      thinking: "",
+      thinkingSignature: "sig",
+    };
+    const call = { type: "toolCall", id: "c1", name: "bash", arguments: {} };
+    const message = {
+      role: "assistant",
+      content: [thought, { type: "text", text: "plan" }, call],
+    };
+    const result = {
+      role: "toolResult",
+      toolCallId: "c1",
+      content: [{ type: "text", text: "ok" }],
+    };
+    const user = { role: "user", content: "go" };
+    const written = transcriptItems([user, message, result] as never, [
+      {
+        sourceEntry: { id: "u", type: "message", message: { role: "user" } },
+        messages: [user],
+      },
+      {
+        sourceEntry: {
+          id: "a",
+          type: "message",
+          message: { role: "assistant" },
+        },
+        messages: [message],
+      },
+      {
+        sourceEntry: {
+          id: "r",
+          type: "message",
+          message: { role: "toolResult" },
+        },
+        messages: [result],
+      },
+    ]);
+    expect(JSON.stringify(written.map((w) => w.item))).not.toContain("sig");
+    const items = written.map((w) => ({ ...w.item }));
+    items[1] = {
+      ...items[1]!,
+      content: [{ type: "text", text: "short" }, call],
+    };
+    expect(transcriptEdits(written, items)).toEqual({
+      edits: [
+        {
+          targetId: "a",
+          replacement: {
+            content: [thought, { type: "text", text: "short" }, call],
+          },
+        },
+      ],
+    });
   });
 
   it("replaces an item whose content changed", () => {
