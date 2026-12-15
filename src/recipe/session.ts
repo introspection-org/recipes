@@ -18,7 +18,7 @@ type RecipeCacheWarming = "off" | "streaming" | "idle";
 type RecipeToolExecutionMode = "parallel" | "sequential";
 
 /** How the model may edit its own context: not at all, with the `context` tool, in a transcript file, or in one file per entry. */
-export type RecipeContextEditing = "off" | "tool" | "transcript" | "files";
+type RecipeContextEditing = "off" | "tool" | "transcript" | "files";
 
 /** `session.context`: what each turn re-sends, kept small by the model. */
 export interface RecipeContextConfig {

@@ -2,7 +2,7 @@
 // `scripts/generate-tool-schemas.mjs` turns `ContextArguments` into the JSON
 // Schema in `arguments.generated.ts`.
 
-export type ContextAction = "list" | "omit" | "replace";
+type ContextAction = "list" | "omit" | "replace";
 
 export interface ContextArguments {
   /** list: the context's size and every entry by id, size and a preview. omit/replace: from your next turn. */

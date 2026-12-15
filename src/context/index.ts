@@ -35,7 +35,7 @@ import {
   shownPath,
 } from "./offload.js";
 
-export const CONTEXT_TOOL_NAME = "context";
+const CONTEXT_TOOL_NAME = "context";
 /** The editable copy of the context, rebuilt every turn and kept out of the outputs folder. */
 const CONTEXT_FOLDER = ".context";
 const TRANSCRIPT_PATH = `${CONTEXT_FOLDER}/transcript.json`;
@@ -50,7 +50,7 @@ type Part = {
   arguments?: unknown;
 };
 
-export interface ContextEntry {
+interface ContextEntry {
   id: string;
   role: "assistant" | "toolResult";
   tokens: number;
@@ -193,7 +193,7 @@ export function invalidTranscript(items: unknown): string | null {
 }
 
 /** One message in the transcript file; `id` names the session entry it came from. */
-export type TranscriptItem = Message & { id?: string };
+type TranscriptItem = Message & { id?: string };
 
 /** A transcript item the model may change: one entry's only message, of an editable kind. */
 export interface WrittenItem {
@@ -524,7 +524,7 @@ export function fileEdits(
 }
 
 /** The part of Pi's `before_agent_start` event the note writes to. */
-export interface SystemPromptNoteEvent {
+interface SystemPromptNoteEvent {
   systemPromptOptions: { appendSystemPrompt?: string };
 }
 
@@ -993,7 +993,7 @@ function namesOffloadedFile(
  * and the provider rejects the request; this last `context` handler drops
  * such results, for every agent, until Pi's projection does.
  */
-export function registerToolPairing(pi: ExtensionAPI): void {
+function registerToolPairing(pi: ExtensionAPI): void {
   pi.on("context", (event) => {
     const paired = pairedToolResults(event.messages as Message[]);
     return paired ? { messages: paired as typeof event.messages } : undefined;
