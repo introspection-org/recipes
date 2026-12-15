@@ -303,7 +303,9 @@ alike, and an agent's block replaces its parent's whole.
 - `files` writes, before every request, one plain-text file per entry to
   `.context/` in the session's working directory, named
   `NNNN-<role>[-<tool>].md`, with an `index.md` listing each file's role,
-  calls, size and a preview. An assistant entry's file ends with one
+  calls, size (calls included) and a preview. With `meter: true`, the meter's
+  status lines are collected in `meter.md`, in order, rather than a file each;
+  changes to it are ignored. An assistant entry's file ends with one
   `[call <id>] <name> <arguments>` line per tool call. At the end of each turn
   the model's changes are saved as `context_edit` entries: a changed file
   replaces its entry's text and keeps its calls; an emptied or deleted file

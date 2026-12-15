@@ -5,6 +5,7 @@ import {
   entryFiles,
   entryIndex,
   fileEdits,
+  meterLines,
   pairedToolResults,
   transcriptEdits,
   transcriptItems,
@@ -183,6 +184,29 @@ describe("entry files", () => {
         ? changes[name]
         : files.find((f) => f.name === name)!.written;
 
+  it("counts an entry's calls in its size, and previews a call when there is no text", () => {
+    expect(entryIndex(entryFiles(written))).toContain(
+      '0002-assistant.md | assistant (calls bash) | 37 chars | [call c1] bash {"command":"echo one"}',
+    );
+  });
+
+  it("collects the meter's lines in meter.md rather than a file each", () => {
+    const withMeter = [
+      written[0]!,
+      w("m1", "custom", "[harness] turn 1", { customType: "context-meter" }),
+      written[1]!,
+      w("m2", "custom", "[harness] turn 2", { customType: "context-meter" }),
+    ];
+    expect(entryFiles(withMeter).map((file) => file.name)).toEqual([
+      "0001-user.md",
+      "0002-assistant.md",
+    ]);
+    expect(meterLines(withMeter)).toEqual([
+      "[harness] turn 1",
+      "[harness] turn 2",
+    ]);
+  });
+
   it("names each entry's file and marks its calls", () => {
     expect(files.map((f) => f.name)).toEqual([
       "0001-user.md",
@@ -195,7 +219,7 @@ describe("entry files", () => {
       'now two\n[call c2] bash {"command":"seq 1 9"}',
     );
     expect(entryIndex(files)).toContain(
-      "0004-assistant.md | assistant (calls bash) | 7 chars | now two",
+      "0004-assistant.md | assistant (calls bash) | 44 chars | now two",
     );
   });
 

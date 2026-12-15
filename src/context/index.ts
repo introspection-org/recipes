@@ -144,7 +144,10 @@ export function contextNote(
     lines.push(
       `Your context is in ${CONTEXT_FOLDER}/, one plain-text file per entry, listed in ${CONTEXT_FOLDER}/index.md and rewritten before every request. ` +
         "You can shorten an entry by editing its file, or drop it by emptying the file, with your file tools; changes apply from your next turn. " +
-        "An assistant entry's file ends with one [call ...] line per tool call: emptying that entry's file and its calls' result files removes the calls too.",
+        "An assistant entry's file ends with one [call ...] line per tool call: emptying that entry's file and its calls' result files removes the calls too." +
+        (config.meter
+          ? ` The meter's status lines are collected in ${CONTEXT_FOLDER}/${METER_FILE}, not one file each.`
+          : ""),
     );
   }
   if (config.editing === "tool") {
@@ -390,11 +393,24 @@ function callMarker(part: Part & { id?: string; name?: string }): string {
   return `[call ${part.id}] ${part.name ?? "tool"} ${args.length > 200 ? `${args.slice(0, 200)}…` : args}`.trimEnd();
 }
 
-/** The editable items, as one file each, numbered in context order. */
+const METER_FILE = "meter.md";
+
+function isMeter(item: TranscriptItem): boolean {
+  return (item as { customType?: string }).customType === "context-meter";
+}
+
+/** The meter's status lines, in context order, for `meter.md`. */
+export function meterLines(written: WrittenItem[]): string[] {
+  return written
+    .filter(({ item }) => isMeter(item))
+    .map(({ item }) => textOf(item.content));
+}
+
+/** The editable items, as one file each, numbered in context order; meter lines go to `meter.md` instead. */
 export function entryFiles(written: WrittenItem[]): EntryFile[] {
   let n = 0;
   return written.flatMap(({ item, editable }) => {
-    if (!editable || !item.id) return [];
+    if (!editable || !item.id || isMeter(item)) return [];
     n += 1;
     const message = item as TranscriptItem & { toolName?: string };
     const parts = Array.isArray(message.content)
@@ -425,11 +441,10 @@ export function entryIndex(files: EntryFile[]): string {
     const calls = file.keep
       .filter((part) => part.type === "toolCall")
       .map((part) => (part as { name?: string }).name ?? "tool");
-    const body = file.written
-      .split("\n")
-      .filter((line) => !CALL_MARKER.test(line))
-      .join(" ");
-    return `${file.name} | ${file.role}${calls.length ? ` (calls ${calls.join(", ")})` : ""} | ${body.length} chars | ${body.replace(/\s+/g, " ").slice(0, PREVIEW_CHARS)}`;
+    const lines = file.written.split("\n");
+    const body = lines.filter((line) => !CALL_MARKER.test(line)).join(" ");
+    const preview = body.trim() ? body : lines.join(" ");
+    return `${file.name} | ${file.role}${calls.length ? ` (calls ${calls.join(", ")})` : ""} | ${file.written.length} chars | ${preview.replace(/\s+/g, " ").slice(0, PREVIEW_CHARS)}`;
   });
   return ["file | role | size | preview", ...lines].join("\n") + "\n";
 }
@@ -904,18 +919,24 @@ export function registerContextManagement(
       forSession(ctx);
       const path = resolve(ctx.cwd, CONTEXT_FOLDER);
       mkdirSync(path, { recursive: true });
-      for (const file of [...folder.files.map((f) => f.name), "index.md"]) {
+      for (const file of [
+        ...folder.files.map((f) => f.name),
+        "index.md",
+        METER_FILE,
+      ]) {
         rmSync(join(path, file), { force: true });
       }
-      const files = entryFiles(
-        transcriptItems(
-          event.messages as Message[],
-          ctx.sessionManager?.buildSessionProjection?.().entries ?? [],
-        ),
+      const items = transcriptItems(
+        event.messages as Message[],
+        ctx.sessionManager?.buildSessionProjection?.().entries ?? [],
       );
+      const files = entryFiles(items);
       for (const file of files)
         writeFileSync(join(path, file.name), file.written);
       writeFileSync(join(path, "index.md"), entryIndex(files));
+      const meter = meterLines(items);
+      if (meter.length)
+        writeFileSync(join(path, METER_FILE), meter.join("\n") + "\n");
       folder = { path, files };
       return undefined;
     }
