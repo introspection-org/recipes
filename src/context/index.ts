@@ -155,7 +155,8 @@ export function contextNote(
   }
   if (config.editing !== "off") {
     lines.push(
-      "Good context management should reduce overhead and remove irrelevant information from the context so you can stay more focused and do better work.",
+      "Good context management should reduce overhead and remove irrelevant information from the context so you can stay more focused and do better work. " +
+        "Your latest step can be shortened but not removed.",
     );
   }
   if (config.meter) {
@@ -580,6 +581,8 @@ export function registerContextManagement(
   // compaction since the last sweep may have dropped a mention of one.
   let offloads: OffloadManifest | undefined;
   let sweepPending = false;
+  // The newest assistant entry in the context the model last saw.
+  let lastSeenAssistant = "";
 
   // The model's changes to the transcript file, as session entries: its
   // edits, or a note saying why they were not applied.
@@ -639,6 +642,7 @@ export function registerContextManagement(
     folder = { path: "", files: [] };
     offloads = undefined;
     sweepPending = false;
+    lastSeenAssistant = "";
   };
 
   const manifest = (current: RecipeContextConfig, ctx: ExtensionContext) => {
@@ -828,6 +832,21 @@ export function registerContextManagement(
         replacement: content === null ? null : ({ content } as never),
       });
     }
+    const latest = keepLatestStep(
+      drafts,
+      new Set([lastSeenAssistant, event.messageEntryId]),
+      (id) => resultIdsOf(ctx, id),
+    );
+    drafts.splice(0, drafts.length, ...latest.drafts);
+    if (latest.kept) {
+      drafts.push({
+        type: "custom_message",
+        customType: "context-latest-step",
+        content:
+          "[harness] The latest step was kept: it can be shortened but not removed.",
+        display: false,
+      });
+    }
     if (current.meter) {
       drafts.push({
         type: "custom_message",
@@ -866,6 +885,17 @@ export function registerContextManagement(
   // projection sends it from then on and the session keeps every edit.
   pi.on("context", (event, ctx) => {
     const current = config(ctx);
+    if (current && current.editing !== "off") {
+      forSession(ctx);
+      const assistants = (
+        ctx.sessionManager?.buildSessionProjection?.().entries ?? []
+      ).filter(
+        (entry) =>
+          entry.sourceEntry.type === "message" &&
+          entry.sourceEntry.message.role === "assistant",
+      );
+      lastSeenAssistant = assistants.at(-1)?.sourceEntry.id ?? "";
+    }
     if (current?.offload) {
       forSession(ctx);
       if (sweepPending) sweep(current, ctx);
@@ -975,6 +1005,57 @@ export function registerContextManagement(
   };
 
   return { tool, note };
+}
+
+/**
+ * `drafts` without the edits that would omit a `kept` assistant entry, or a
+ * result of its tool calls (`resultIdsOf`), so the entry stays paired; `kept`
+ * says whether any were dropped. A replacement is left as it is.
+ */
+function keepLatestStep(
+  drafts: SessionBoundaryDraft[],
+  kept: ReadonlySet<string>,
+  resultIdsOf: (assistantId: string) => string[],
+): { drafts: SessionBoundaryDraft[]; kept: boolean } {
+  const omits = (draft: SessionBoundaryDraft) =>
+    draft.type === "context_edit" && draft.replacement === null;
+  const refused = drafts.flatMap((draft) =>
+    omits(draft) && kept.has((draft as { targetId: string }).targetId)
+      ? [(draft as { targetId: string }).targetId]
+      : [],
+  );
+  if (refused.length === 0) return { drafts, kept: false };
+  const paired = new Set([...refused, ...refused.flatMap(resultIdsOf)]);
+  return {
+    drafts: drafts.filter(
+      (draft) =>
+        !(omits(draft) && paired.has((draft as { targetId: string }).targetId)),
+    ),
+    kept: true,
+  };
+}
+
+/** The session entries holding the results of `assistantId`'s tool calls. */
+function resultIdsOf(ctx: ExtensionContext, assistantId: string): string[] {
+  const branch = ctx.sessionManager?.getBranch?.() ?? [];
+  const assistant = branch.find((entry) => entry.id === assistantId);
+  const content =
+    assistant?.type === "message"
+      ? (assistant.message as { content?: unknown }).content
+      : undefined;
+  if (!Array.isArray(content)) return [];
+  const calls = new Set(
+    (content as { type?: string; id?: string }[]).flatMap((part) =>
+      part.type === "toolCall" && part.id ? [part.id] : [],
+    ),
+  );
+  return branch.flatMap((entry) =>
+    entry.type === "message" &&
+    entry.message.role === "toolResult" &&
+    calls.has(entry.message.toolCallId)
+      ? [entry.id]
+      : [],
+  );
 }
 
 /** A call on a file in the offload folder, such as reading one back, whose result is not offloaded again. */

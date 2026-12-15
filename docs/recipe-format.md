@@ -313,6 +313,12 @@ alike, and an agent's block replaces its parent's whole.
   An `edit` or `write` to an entry file ends its result with a line saying
   the change applies from the next turn.
 
+In every mode, an edit may shorten the newest assistant entry the model saw
+but not remove it: an edit that would is dropped, with the tool results of
+its calls, the model's other edits are saved, and a note says the latest step
+was kept. A turn's new messages are told apart by the last assistant message,
+so removing it would count earlier messages again.
+
 `.context/` is rebuilt every turn and is not kept: it sits outside the outputs
 folder, and a resumed session rewrites it from the session file.
 

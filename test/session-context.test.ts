@@ -721,3 +721,127 @@ describe("session.context in a session", () => {
     expect(contextEdits(handle)).toHaveLength(1);
   });
 });
+
+describe("the latest step", () => {
+  const sessions = recipeSessions();
+  afterEach(() => sessions.dispose());
+  const kept = "The latest step was kept: it can be shortened but not removed.";
+
+  const open = (context: string[], tools = "[bash]") =>
+    sessions.open(sessions.fixture(contextAgent(tools, context)));
+
+  /** Each request, after `replies` (then "done") answer them, over `prompts`. */
+  async function run(
+    handle: RecipeSessionHandle,
+    replies: ((n: number) => ReturnType<typeof message> | undefined)[],
+    prompts = ["go"],
+  ): Promise<string[]> {
+    const requests: string[] = [];
+    answer(
+      handle,
+      (n) => replies[n]?.(n),
+      (context) => requests.push(sent(context.messages)),
+    );
+    for (const prompt of prompts) await handle.session.prompt(prompt);
+    return requests;
+  }
+
+  /** The id of the newest session entry with `role`. */
+  const newest = (handle: RecipeSessionHandle, role: string) =>
+    handle.session.sessionManager
+      .getBranch()
+      .filter(
+        (entry) => entry.type === "message" && entry.message.role === role,
+      )
+      .at(-1)!.id;
+
+  it.each([
+    ["omit", "first answer"],
+    ["replace", "short"],
+  ])(
+    "with the context tool, refuses to omit it and allows a replace (%s)",
+    async (action, shown) => {
+      const handle = await open(["editing: tool"]);
+      // The answer and the earlier result, in one call.
+      const edit = () =>
+        message([
+          call("t2", "context", {
+            action,
+            ids: [newest(handle, "assistant"), newest(handle, "toolResult")],
+            ...(action === "replace" ? { text: "short" } : {}),
+          }),
+        ]);
+      const requests = await run(
+        handle,
+        [
+          () => bashCalls("echo one")[0],
+          () => message([{ type: "text", text: "first answer" } as never]),
+          edit,
+        ],
+        ["go", "next"],
+      );
+
+      expect(requests.at(-1)).toContain(shown);
+      expect(requests.at(-1)).toContain("[omitted]");
+      if (action === "omit") expect(requests.at(-1)).toContain(kept);
+      else expect(requests.at(-1)).not.toContain("first answer");
+    },
+  );
+
+  const transcriptEdit = (body: string) =>
+    "python3 -c \"import json; p='.context/transcript.json'; d=json.load(open(p)); i=d['items']; " +
+    `${body}; json.dump(d, open(p, 'w'))"`;
+
+  it.each([
+    [
+      "omits",
+      "a=[x for x in i if x['role']=='assistant'][-1]; d['items']=[x for x in i if x is not a and x.get('toolCallId')!='t2']; " +
+        "[x.update(content=[{'type':'text','text':'trimmed'}]) for x in d['items'] if x.get('toolCallId')=='t1']",
+    ],
+    [
+      "shortens",
+      "a=[x for x in i if x['role']=='assistant'][-1]; a['content']=[{'type':'text','text':'short step'}]+a['content']",
+    ],
+  ])("in the transcript, keeps it when the model %s it", async (verb, body) => {
+    const handle = await open(["editing: transcript"]);
+    const requests = await run(
+      handle,
+      bashCalls("echo one", "seq 1 20000", transcriptEdit(body)).map(
+        (reply) => () => reply,
+      ),
+    );
+
+    expect(requests[3]).toContain("19999");
+    if (verb === "omits") {
+      expect(requests[3]).toContain("trimmed");
+      expect(requests[3]).not.toContain('"text":"one');
+      expect(requests[3]).toContain(kept);
+    } else {
+      expect(requests[3]).toContain("short step");
+      expect(requests[3]).not.toContain(kept);
+    }
+  });
+
+  it.each([
+    [
+      "omits",
+      ": > .context/0004-assistant.md; : > .context/0005-toolResult-bash.md; printf trimmed > .context/0003-toolResult-bash.md",
+    ],
+    ["shortens", "printf 'short step\\n' > .context/0004-assistant.md"],
+  ])("in the entry files, keeps it when the model %s it", async (verb, cmd) => {
+    const handle = await open(["editing: files"]);
+    const requests = await run(
+      handle,
+      bashCalls("echo one", "seq 1 20000", cmd).map((reply) => () => reply),
+    );
+
+    expect(requests[3]).toContain("19999");
+    if (verb === "omits") {
+      expect(requests[3]).toContain("trimmed");
+      expect(requests[3]).toContain(kept);
+    } else {
+      expect(requests[3]).toContain("short step");
+      expect(requests[3]).not.toContain(kept);
+    }
+  });
+});
