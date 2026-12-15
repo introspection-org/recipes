@@ -27,6 +27,46 @@ export interface RecipeContextConfig {
   editing: RecipeContextEditing;
   /** `transcript`: the file's path; `files`: the folder's. Relative to the session's working directory. */
   transcriptPath?: string;
+  /** Large tool results leave the context for a file under the outputs folder. */
+  offload?: RecipeContextOffload;
+}
+
+/** The sizes `session.context.offload` sets, in the block or for one model. */
+export interface RecipeContextOffloadLimits {
+  /** A tool result estimated above this many tokens is offloaded. */
+  maxResultTokens?: number;
+  /** What an offloaded result keeps in the context, in tokens: half from its start, half from its end. */
+  keepTokens?: number;
+}
+
+/**
+ * `session.context.offload`: `on` offloads every large result; `auto` also
+ * tells the model to send output it expects to be large to the folder itself,
+ * with a higher limit as the safety net.
+ */
+export interface RecipeContextOffload extends RecipeContextOffloadLimits {
+  mode: "on" | "auto";
+  /** Keyed by Pi's `<provider>/<model_id>`; each size falls back to the block's, then the default. */
+  modelOverrides?: Record<string, RecipeContextOffloadLimits>;
+}
+
+const DEFAULT_OFFLOAD_MAX_RESULT_TOKENS = { on: 2000, auto: 8000 };
+const DEFAULT_OFFLOAD_KEEP_TOKENS = 250;
+
+/** The sizes that apply to `model` (`<provider>/<model_id>`): its override, else the block's, else the default. */
+export function offloadLimits(
+  offload: RecipeContextOffload,
+  model?: string,
+): Required<RecipeContextOffloadLimits> {
+  const override = model ? offload.modelOverrides?.[model] : undefined;
+  return {
+    maxResultTokens:
+      override?.maxResultTokens ??
+      offload.maxResultTokens ??
+      DEFAULT_OFFLOAD_MAX_RESULT_TOKENS[offload.mode],
+    keepTokens:
+      override?.keepTokens ?? offload.keepTokens ?? DEFAULT_OFFLOAD_KEEP_TOKENS,
+  };
 }
 
 export interface RecipeAgentSessionConfig {
@@ -231,7 +271,12 @@ function parseCompaction(
 
 function parseContext(context: string, value: unknown): RecipeContextConfig {
   const data = sessionObject(context, value);
-  assertKnownKeys(context, data, ["meter", "editing", "transcript_path"]);
+  assertKnownKeys(context, data, [
+    "meter",
+    "editing",
+    "transcript_path",
+    "offload",
+  ]);
   const editing = data.editing ?? "off";
   if (
     editing !== "off" &&
@@ -256,13 +301,118 @@ function parseContext(context: string, value: unknown): RecipeContextConfig {
       );
     }
   }
+  const offload = parseOffload(`${context}.offload`, data.offload);
   return {
     meter: optionalBoolean(context, "meter", data.meter) ?? false,
     editing,
     ...(transcriptPath !== undefined
       ? { transcriptPath: transcriptPath as string }
       : {}),
+    ...(offload ? { offload } : {}),
   };
+}
+
+function parseOffloadLimits(
+  context: string,
+  data: Record<string, unknown>,
+): RecipeContextOffloadLimits {
+  const maxResultTokens = optionalInteger(
+    context,
+    "max_result_tokens",
+    data.max_result_tokens,
+    1,
+  );
+  const keepTokens = optionalInteger(
+    context,
+    "keep_tokens",
+    data.keep_tokens,
+    1,
+  );
+  return {
+    ...(maxResultTokens !== undefined ? { maxResultTokens } : {}),
+    ...(keepTokens !== undefined ? { keepTokens } : {}),
+  };
+}
+
+function parseOffload(
+  context: string,
+  value: unknown,
+): RecipeContextOffload | undefined {
+  if (value === undefined || value === false || value === "off")
+    return undefined;
+  if (value === true || value === "on") return { mode: "on" };
+  if (value === "auto") return { mode: "auto" };
+  if (!isRecord(value)) {
+    throw new RecipeSessionConfigError(
+      `${context}: expected true, false, auto or a mapping`,
+    );
+  }
+  const data = sessionObject(context, value);
+  assertKnownKeys(context, data, [
+    "mode",
+    "max_result_tokens",
+    "keep_tokens",
+    "model_overrides",
+  ]);
+  const mode = data.mode ?? "on";
+  if (mode !== "off" && mode !== "on" && mode !== "auto") {
+    throw new RecipeSessionConfigError(
+      `${context}.mode: expected off, on or auto`,
+    );
+  }
+  const offload: RecipeContextOffload = {
+    mode: mode === "off" ? "on" : mode,
+    ...parseOffloadLimits(context, data),
+  };
+  if (data.model_overrides !== undefined) {
+    const overridesContext = `${context}.model_overrides`;
+    if (!isRecord(data.model_overrides)) {
+      throw new RecipeSessionConfigError(
+        `${overridesContext}: expected object`,
+      );
+    }
+    const overrides: Record<string, RecipeContextOffloadLimits> = {};
+    for (const [model, entry] of Object.entries(data.model_overrides)) {
+      const slash = model.indexOf("/");
+      if (
+        slash <= 0 ||
+        slash === model.length - 1 ||
+        /[\s:]/.test(model.slice(0, slash))
+      ) {
+        throw new RecipeSessionConfigError(
+          `${overridesContext} has invalid key "${model}": expected <provider>/<model_id>`,
+        );
+      }
+      const entryContext = `${overridesContext}["${model}"]`;
+      if (!isRecord(entry)) {
+        throw new RecipeSessionConfigError(`${entryContext}: expected object`);
+      }
+      assertKnownKeys(entryContext, entry, [
+        "max_result_tokens",
+        "keep_tokens",
+      ]);
+      const limits = parseOffloadLimits(entryContext, entry);
+      if (Object.keys(limits).length === 0) {
+        throw new RecipeSessionConfigError(
+          `${entryContext}: expected max_result_tokens or keep_tokens`,
+        );
+      }
+      overrides[model] = limits;
+    }
+    offload.modelOverrides = overrides;
+  }
+  for (const model of [
+    undefined,
+    ...Object.keys(offload.modelOverrides ?? {}),
+  ]) {
+    const { maxResultTokens, keepTokens } = offloadLimits(offload, model);
+    if (keepTokens >= maxResultTokens) {
+      throw new RecipeSessionConfigError(
+        `${model ? `${context}.model_overrides["${model}"]` : context}.keep_tokens: expected less than max_result_tokens (${maxResultTokens})`,
+      );
+    }
+  }
+  return mode === "off" ? undefined : offload;
 }
 
 function parseCache(

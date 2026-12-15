@@ -4,7 +4,6 @@ import {
   basename,
   extname,
   isAbsolute,
-  join,
   relative,
   resolve,
   sep,
@@ -26,6 +25,7 @@ import {
   type AskUserResult,
 } from "../interactions.js";
 import { isPiMcpServerTool, mcpToolName } from "../mcp/pi-client.js";
+import { outputsDir } from "../outputs.js";
 import { createProductivityHttp } from "../productivity/http.js";
 import type { ProductivityFetch } from "../productivity/types.js";
 import type { PiToolContext, PiToolInfo } from "../search/mcp.js";
@@ -171,7 +171,7 @@ export interface SignatureMcpClient {
 
 export interface SignatureToolOptions {
   provider: SignatureToolProvider;
-  /** Where `outputs/` is. Default: the process's working directory. */
+  /** The working directory, whose `outputs/` the tool reads unless the runtime names its outputs folder. Default: the process's. */
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   tracer?: Tracer;
@@ -388,7 +388,7 @@ export function createSignatureTool(
   const tracer = options.tracer ?? defaultTracer;
   const now = options.now ?? (() => new Date());
   const cwd = resolve(options.cwd ?? process.cwd());
-  const outputsDir = join(cwd, "outputs");
+  const outputs = outputsDir(cwd, env);
   const commands = offered(module);
   const records = new Map<string, SignatureRecord>();
   const checked = new Map<string, { at: number; request: SignatureRequest }>();
@@ -424,13 +424,13 @@ export function createSignatureTool(
         `${path} does not exist.`,
       );
     }
-    let realOutputs = outputsDir;
+    let realOutputs = outputs;
     try {
-      realOutputs = realpathSync(outputsDir);
+      realOutputs = realpathSync(outputs);
     } catch {
       // No outputs/ at all: the path check below refuses.
     }
-    if (!inside(outputsDir, target) || !inside(realOutputs, real))
+    if (!inside(outputs, target) || !inside(realOutputs, real))
       throw new SignatureToolError(
         "not_ready",
         `${path} is not under outputs/. Send only a document the documents tool saved there.`,

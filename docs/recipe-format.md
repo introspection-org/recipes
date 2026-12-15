@@ -321,18 +321,72 @@ or the parent's) are not checked.
 `meter` adds one line to the conversation after each turn: the turn number,
 the context size, the tokens and cost so far, and the time elapsed.
 
+#### Offload
+
+```yaml
+session:
+  context:
+    offload:
+      mode: auto # off, on or auto
+      max_result_tokens: 2000
+      keep_tokens: 250
+      model_overrides:
+        anthropic/claude-haiku-5-5:
+          max_result_tokens: 1000
+```
+
+`offload` moves large tool results out of the context into files. `true` is
+`mode: on` and `auto` is `mode: auto`, each with the defaults; `false` or no
+`offload` is off.
+
+- `on`: a tool result whose text Pi estimates above `max_result_tokens`
+  (default 2000) is written whole to `.tool-outputs/<tool call id>.txt` in the
+  outputs folder. The context keeps `keep_tokens` (default 250) of it, half
+  from its start and half from its end, with one line between them naming the
+  file and its size. Images in the result stay. Error results are offloaded
+  too, since a failing command's output is often the largest. A `bash` result
+  Pi already cut to its tail is offloaded whatever its size, from the full
+  output Pi saved, so the file holds every line.
+- `auto` does the same with `max_result_tokens` defaulting to 8000, and the
+  system prompt also tells the model to send output it expects to be large
+  straight to that folder and read only what it needs.
+
+`model_overrides`, keyed by Pi's exact `<provider>/<model_id>`, may set
+`max_result_tokens` and `keep_tokens` for one model; each falls back to the
+block's value, then the default. `keep_tokens` must be below
+`max_result_tokens` wherever both apply.
+
+The outputs folder is `outputs/` in the session's working directory, unless
+the runtime names its outputs folder in `INTROSPECTION_RUNTIME_OUTPUTS_DIR`.
+Use the folder the runtime persists, so a resumed agent still finds its files.
+
+Files are swept. The runtime lists the files it wrote in
+`.tool-outputs/.manifest.json`, by session, and after a compaction, after a
+turn that saved context edits, and when a session starts or resumes, reads
+the context as it will next be sent. A listed file whose path it does not
+mention, in a message or a compaction summary, for two sweeps in a row is
+deleted. A file the runtime did not write, such as one the model wrote there
+itself, is never deleted.
+
+Offloaded files are read back with `bash` or `read`, so the agent's `tools`
+must select one of them when listed.
+
 The system prompt tells the model what each enabled field does, after the
 agent's own instructions (a `replace` prompt included), so those need not
 describe it. Edits are recorded as Pi
 `context_edit` entries; the session file keeps every original message.
 
-| Code                                            | Severity | Rule                                                                                 |
-| ----------------------------------------------- | -------- | ------------------------------------------------------------------------------------ |
-| `agent.session.context_invalid`                 | error    | `context` is not an object; `agent.session.context_key_unknown` reports another key. |
-| `agent.session.context.editing_invalid`         | error    | `editing` is not `off`, `tool`, `transcript` or `files`.                             |
-| `agent.session.context.transcript_path_invalid` | error    | `transcript_path` is empty, or set while `editing` is not `transcript` or `files`.   |
-| `agent.session.context.tools_missing`           | error    | `tools` lacks what `editing` edits with: `bash`, or for `files` `edit` and `write`.  |
-| `agent.session.context.meter_invalid`           | error    | `meter` is not a boolean.                                                            |
+| Code                                                      | Severity | Rule                                                                                                                                                               |
+| --------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `agent.session.context_invalid`                           | error    | `context` is not an object; `agent.session.context_key_unknown` reports another key.                                                                               |
+| `agent.session.context.editing_invalid`                   | error    | `editing` is not `off`, `tool`, `transcript` or `files`.                                                                                                           |
+| `agent.session.context.transcript_path_invalid`           | error    | `transcript_path` is empty, or set while `editing` is not `transcript` or `files`.                                                                                 |
+| `agent.session.context.tools_missing`                     | error    | `tools` lacks what `editing` edits with (`bash`, or for `files` `edit` and `write`), or `offload` reads with (`bash` or `read`).                                   |
+| `agent.session.context.meter_invalid`                     | error    | `meter` is not a boolean.                                                                                                                                          |
+| `agent.session.context.offload_invalid`                   | error    | `offload` is not a boolean, `on`, `off`, `auto` or a mapping; `agent.session.context.offload_key_unknown` reports an unknown key.                                  |
+| `agent.session.context.offload.mode_invalid`              | error    | `mode` is not `off`, `on` or `auto`.                                                                                                                               |
+| `agent.session.context.offload.max_result_tokens_invalid` | error    | `max_result_tokens` is not an integer >= 1; `keep_tokens_invalid` likewise, or `keep_tokens` is not below `max_result_tokens`.                                     |
+| `agent.session.context.offload.model_overrides_invalid`   | error    | A key is not `<provider>/<model_id>`, or an entry does not set `max_result_tokens` or `keep_tokens` to integers >= 1 with `keep_tokens` below `max_result_tokens`. |
 
 ## First-party packages
 

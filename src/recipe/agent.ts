@@ -13,6 +13,7 @@ import {
   parseRecipeAgentSessionConfig,
   RecipeSessionConfigError,
   type RecipeAgentSessionConfig,
+  type RecipeContextConfig,
 } from "./session.js";
 import {
   assertRecipePathContained,
@@ -682,24 +683,29 @@ function toolSelectorsProblem(
 }
 
 /**
- * Why the tools an agent names cannot edit its context the way
- * `session.context.editing` asks, or undefined when they can. Omitted
- * `tools` means Pi's defaults or the parent's, which are not checked here.
+ * Why the tools an agent names cannot do what `session.context` asks: edit
+ * the context the way `editing` says, or read an offloaded result back.
+ * Omitted `tools` means Pi's defaults or the parent's, which are not checked here.
  */
 function contextToolsMissing(
-  editing: string | undefined,
+  context: RecipeContextConfig | undefined,
   tools: { include?: string[]; policy?: RecipeAgentToolPolicy },
 ): string | undefined {
-  if (editing !== "transcript" && editing !== "files") return undefined;
-  if (tools.include === undefined) return undefined;
+  if (!context || tools.include === undefined) return undefined;
   const exclude = tools.policy?.exclude ?? [];
   const has = (name: string) =>
     (tools.include!.includes(name) || tools.include!.includes("*")) &&
     !exclude.includes(name);
-  if (editing === "transcript" && !has("bash"))
+  if (context.editing === "transcript" && !has("bash"))
     return "session.context.editing transcript is edited with bash; select bash in tools";
-  if (editing === "files" && !has("bash") && !(has("edit") && has("write")))
+  if (
+    context.editing === "files" &&
+    !has("bash") &&
+    !(has("edit") && has("write"))
+  )
     return "session.context.editing files is edited with file tools; select bash, or edit and write, in tools";
+  if (context.offload && !has("bash") && !has("read"))
+    return "session.context.offload results are read back from files; select bash or read in tools";
   return undefined;
 }
 
@@ -870,10 +876,7 @@ function readRecipeAgentSources(
     }
 
     const parsedTools = parseTools(data);
-    const missing = contextToolsMissing(
-      sessionConfig?.context?.editing,
-      parsedTools,
-    );
+    const missing = contextToolsMissing(sessionConfig?.context, parsedTools);
     if (missing) {
       opts.onInvalidFile?.(
         path,

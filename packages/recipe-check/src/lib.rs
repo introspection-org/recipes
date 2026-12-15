@@ -4477,7 +4477,7 @@ fn validate_session_context(
         value,
         path,
         "context",
-        &["meter", "editing", "transcript_path"],
+        &["meter", "editing", "transcript_path", "offload"],
         &["meter"],
         &[],
         ctx,
@@ -4517,6 +4517,9 @@ fn validate_session_context(
             );
         }
     }
+    let offload = context
+        .get("offload")
+        .is_some_and(|value| validate_session_context_offload(value, path, ctx));
     // Omitted tools are Pi's defaults or the parent's, which are not checked here.
     let selected = |name: &str| -> Option<bool> {
         let tools = agent.get("tools")?;
@@ -4537,6 +4540,14 @@ fn validate_session_context(
         }
         _ => false,
     };
+    if offload && selected("bash") == Some(false) && selected("read") == Some(false) {
+        ctx.error(
+            "agent.session.context.tools_missing",
+            path,
+            "Agent session.context.offload results are read back from files and need bash or read in tools",
+            Some("add the tools to the agent's tools"),
+        );
+    }
     if missing {
         ctx.error(
             "agent.session.context.tools_missing",
@@ -4552,6 +4563,125 @@ fn validate_session_context(
             Some("add the tools to the agent's tools"),
         );
     }
+}
+
+const OFFLOAD_DEFAULT_KEEP_TOKENS: u64 = 250;
+
+/// Whether `session.context.offload` turns offloading on; reports what is invalid.
+fn validate_session_context_offload(value: &JsonValue, path: &str, ctx: &mut CheckContext) -> bool {
+    match value {
+        JsonValue::Bool(on) => return *on,
+        JsonValue::String(mode) if matches!(mode.as_str(), "on" | "auto") => return true,
+        JsonValue::String(mode) if mode == "off" => return false,
+        JsonValue::Object(_) => (),
+        _ => {
+            ctx.error(
+                "agent.session.context.offload_invalid",
+                path,
+                "Agent session.context.offload must be true, false, auto, or a mapping",
+                None::<String>,
+            );
+            return false;
+        }
+    }
+    let Some(offload) = validate_session_settings_object(
+        value,
+        path,
+        "context.offload",
+        &[
+            "mode",
+            "max_result_tokens",
+            "keep_tokens",
+            "model_overrides",
+        ],
+        &[],
+        &[("max_result_tokens", true), ("keep_tokens", true)],
+        ctx,
+    ) else {
+        return false;
+    };
+    let mode = match offload.get("mode") {
+        None => "on",
+        Some(value) => match value.as_str() {
+            Some(mode @ ("off" | "on" | "auto")) => mode,
+            _ => {
+                ctx.error(
+                    "agent.session.context.offload.mode_invalid",
+                    path,
+                    "Agent session.context.offload.mode must be off, on, or auto",
+                    None::<String>,
+                );
+                return false;
+            }
+        },
+    };
+    let size = |settings: &JsonMap, key: &str| settings.get(key).and_then(JsonValue::as_u64);
+    let default_max = if mode == "auto" { 8000 } else { 2000 };
+    let block_max = size(offload, "max_result_tokens").unwrap_or(default_max);
+    let block_keep = size(offload, "keep_tokens").unwrap_or(OFFLOAD_DEFAULT_KEEP_TOKENS);
+    if block_keep >= block_max {
+        ctx.error(
+            "agent.session.context.offload.keep_tokens_invalid",
+            path,
+            format!("Agent session.context.offload.keep_tokens must be less than max_result_tokens ({block_max})"),
+            None::<String>,
+        );
+    }
+    if let Some(value) = offload.get("model_overrides") {
+        let Some(overrides) = value.as_object() else {
+            ctx.error(
+                "agent.session.context.offload.model_overrides_invalid",
+                path,
+                "Agent session.context.offload.model_overrides must be an object keyed by '<provider>/<model_id>'",
+                None::<String>,
+            );
+            return mode != "off";
+        };
+        for (model, settings) in overrides {
+            if !valid_model_spec(model) {
+                ctx.error(
+                    "agent.session.context.offload.model_overrides_invalid",
+                    path,
+                    format!(
+                        "Agent session.context.offload.model_overrides key '{model}' must be '<provider>/<model_id>'"
+                    ),
+                    None::<String>,
+                );
+            }
+            let Some(settings) = settings.as_object().filter(|settings| {
+                !settings.is_empty()
+                    && settings.iter().all(|(key, value)| {
+                        matches!(key.as_str(), "max_result_tokens" | "keep_tokens")
+                            && value
+                                .as_u64()
+                                .is_some_and(|number| (1..=9_007_199_254_740_991).contains(&number))
+                    })
+            }) else {
+                ctx.error(
+                    "agent.session.context.offload.model_overrides_invalid",
+                    path,
+                    format!(
+                        "Agent session.context.offload.model_overrides['{model}'] must set max_result_tokens or keep_tokens to integers >= 1"
+                    ),
+                    None::<String>,
+                );
+                continue;
+            };
+            let max = size(settings, "max_result_tokens").unwrap_or(block_max);
+            let keep = size(settings, "keep_tokens").unwrap_or(block_keep);
+            if keep >= max {
+                ctx.error(
+                    "agent.session.context.offload.model_overrides_invalid",
+                    path,
+                    format!(
+                        "Agent session.context.offload.model_overrides['{model}'] keep_tokens must be less than max_result_tokens ({max})"
+                    ),
+                    None::<String>,
+                );
+            }
+        }
+    }
+    mode != "off"
 }
 
 fn validate_session_retry(value: &JsonValue, path: &str, ctx: &mut CheckContext) {

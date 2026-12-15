@@ -6,23 +6,34 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 
-import type {
-  ExtensionAPI,
-  ExtensionContext,
-  ExtensionFactory,
-  SessionBoundaryDraft,
-  ToolDefinition,
+import {
+  estimateTokens as estimatePiTokens,
+  type ExtensionAPI,
+  type ExtensionContext,
+  type ExtensionFactory,
+  type SessionBoundaryDraft,
+  type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
 
-import type {
-  RecipeAgentSessionConfig,
-  RecipeContextConfig,
+import {
+  offloadLimits,
+  type RecipeAgentSessionConfig,
+  type RecipeContextConfig,
 } from "../recipe/session.js";
 import type { ContextArguments } from "./arguments.js";
 import { CONTEXT_ARGUMENTS } from "./arguments.generated.js";
+import {
+  OFFLOAD_FOLDER,
+  OffloadManifest,
+  offloadContent,
+  offloadDir,
+  piTruncation,
+  resultText,
+  shownPath,
+} from "./offload.js";
 
 export const CONTEXT_TOOL_NAME = "context";
 export const DEFAULT_TRANSCRIPT_PATH = ".context/transcript.json";
@@ -96,12 +107,40 @@ function entry(
   };
 }
 
+/** Pi's estimate for a tool result of `text`. */
+function estimateTokens(text: string): number {
+  return estimatePiTokens({
+    role: "toolResult",
+    content: [{ type: "text", text }],
+  } as never);
+}
+
 /** What the model is told the harness does with its context, or undefined when it does nothing. */
 export function contextNote(
   config: RecipeContextConfig,
   transcriptPath: string,
+  offload: { folder: string; model?: string } = {
+    folder: `outputs/${OFFLOAD_FOLDER}`,
+  },
 ): string | undefined {
   const lines: string[] = [];
+  if (config.offload) {
+    const { maxResultTokens, keepTokens } = offloadLimits(
+      config.offload,
+      offload.model,
+    );
+    if (config.offload.mode === "auto") {
+      lines.push(
+        `Send any output you expect to be large straight to a file in ${offload.folder}/ (for example \`command > ${offload.folder}/name.txt 2>&1\`), ` +
+          "then read only what you need with head, tail, grep or sed -n. Files you write there are yours to keep or delete.",
+      );
+    }
+    lines.push(
+      `A tool result above about ${maxResultTokens} tokens is saved in full to a file in ${offload.folder}/, ` +
+        `and your context keeps about ${keepTokens} tokens of its start and end with the file's path between them. ` +
+        "Search or page through the file for the rest. A file saved this way is deleted once your context no longer mentions its path.",
+    );
+  }
   if (config.editing === "transcript") {
     lines.push(
       `Your editable context is stored in ${transcriptPath}. The framework writes it after every turn. ` +
@@ -545,6 +584,10 @@ export function registerContextManagement(
   };
   // `editing: files`: the folder and the entry files written into it.
   let folder: { path: string; files: EntryFile[] } = { path: "", files: [] };
+  // `offload`: the files this session wrote, and whether an edit or a
+  // compaction since the last sweep may have dropped a mention of one.
+  let offloads: OffloadManifest | undefined;
+  let sweepPending = false;
 
   // The model's changes to the transcript file, as session entries: its
   // edits, or a note saying why they were not applied.
@@ -602,6 +645,26 @@ export function registerContextManagement(
     });
     transcript = { sha: "", path: "", written: [] };
     folder = { path: "", files: [] };
+    offloads = undefined;
+    sweepPending = false;
+  };
+
+  const manifest = (current: RecipeContextConfig, ctx: ExtensionContext) => {
+    if (!current.offload) return undefined;
+    offloads ??= new OffloadManifest(
+      offloadDir(ctx.cwd),
+      sessionId ?? "session",
+    );
+    return offloads;
+  };
+
+  // Reads the context as it will next be sent; without a projection to read,
+  // nothing can be shown unmentioned, so nothing is swept.
+  const sweep = (current: RecipeContextConfig, ctx: ExtensionContext) => {
+    sweepPending = false;
+    const projection = ctx.sessionManager?.buildSessionProjection?.();
+    if (!projection) return;
+    manifest(current, ctx)?.sweep(JSON.stringify(projection.messages));
   };
 
   const status = () =>
@@ -658,7 +721,12 @@ export function registerContextManagement(
     const current = config(ctx);
     if (current) forSession(ctx);
     const content = current
-      ? contextNote(current, contextPath(current))
+      ? contextNote(current, contextPath(current), {
+          folder: shownPath(ctx.cwd, offloadDir(ctx.cwd)),
+          ...(ctx.model
+            ? { model: `${ctx.model.provider}/${ctx.model.id}` }
+            : {}),
+        })
       : undefined;
     if (!content) return;
     const options = event.systemPromptOptions;
@@ -780,8 +848,24 @@ export function registerContextManagement(
         display: false,
       });
     }
+    if (drafts.some((draft) => draft.type === "context_edit"))
+      sweepPending = true;
     if (drafts.length === 0) return undefined;
     return { entries: [...event.entries, ...drafts] };
+  });
+
+  pi.on("session_start", (_event, ctx) => {
+    const current = config(ctx);
+    if (!current?.offload) return;
+    forSession(ctx);
+    sweep(current, ctx);
+  });
+
+  pi.on("session_compact", (_event, ctx) => {
+    const current = config(ctx);
+    if (!current?.offload) return;
+    forSession(ctx);
+    sweep(current, ctx);
   });
 
   // The editable transcript: written before each request, each item naming
@@ -790,6 +874,10 @@ export function registerContextManagement(
   // projection sends it from then on and the session keeps every edit.
   pi.on("context", (event, ctx) => {
     const current = config(ctx);
+    if (current?.offload) {
+      forSession(ctx);
+      if (sweepPending) sweep(current, ctx);
+    }
     if (current?.editing === "files") {
       forSession(ctx);
       const path = resolve(ctx.cwd, contextPath(current));
@@ -828,29 +916,85 @@ export function registerContextManagement(
     return undefined;
   });
 
-  // An edit or write to an entry file says it took, in its own result.
+  // An edit or write to an entry file says it took, in its own result; a
+  // large result is offloaded to a file, leaving its start, end and path.
   pi.on("tool_result", (event, ctx) => {
     const current = config(ctx);
-    if (current?.editing !== "files" || !folder.path) return undefined;
-    if (event.toolName !== "edit" && event.toolName !== "write")
-      return undefined;
-    const target = (event.input as { path?: unknown }).path;
-    if (typeof target !== "string") return undefined;
-    const path = resolve(ctx.cwd, target);
-    if (!folder.files.some((file) => join(folder.path, file.name) === path))
-      return undefined;
-    return {
-      content: [
-        ...event.content,
+    if (!current) return undefined;
+    forSession(ctx);
+    let content = event.content;
+    if (
+      current.editing === "files" &&
+      folder.path &&
+      editsEntryFile(event, ctx)
+    )
+      content = [
+        ...content,
         {
           type: "text" as const,
           text: "Saved as a context edit; applies from your next turn.",
         },
-      ],
-    };
+      ];
+    const offloaded = manifest(current, ctx);
+    if (
+      offloaded &&
+      current.offload &&
+      event.toolName !== CONTEXT_TOOL_NAME &&
+      !readsOffloadedFile(event, ctx, offloaded.dir)
+    ) {
+      const model = ctx.model
+        ? `${ctx.model.provider}/${ctx.model.id}`
+        : undefined;
+      const limits = offloadLimits(current.offload, model);
+      const text = resultText(content);
+      const cut =
+        event.toolName === "bash"
+          ? piTruncation(text, (event as { details?: unknown }).details)
+          : undefined;
+      const piFile =
+        cut?.fullOutputPath && existsSync(cut.fullOutputPath)
+          ? cut.fullOutputPath
+          : undefined;
+      const saved = piFile ? readFileSync(piFile, "utf8") : undefined;
+      const full = cut ? `${saved ?? cut.kept}${cut.status}` : text;
+      if (cut || estimateTokens(full) > limits.maxResultTokens) {
+        const path = offloaded.write(event.toolCallId, full);
+        if (piFile) rmSync(piFile, { force: true });
+        content = offloadContent(
+          content,
+          full,
+          limits.keepTokens * CHARS_PER_TOKEN,
+          shownPath(ctx.cwd, path),
+          cut !== undefined && saved === undefined,
+        );
+      }
+    }
+    return content === event.content ? undefined : { content };
   });
 
+  const editsEntryFile = (
+    event: { toolName: string; input: Record<string, unknown> },
+    ctx: ExtensionContext,
+  ) => {
+    if (event.toolName !== "edit" && event.toolName !== "write") return false;
+    const target = event.input.path;
+    if (typeof target !== "string") return false;
+    const path = resolve(ctx.cwd, target);
+    return folder.files.some((file) => join(folder.path, file.name) === path);
+  };
+
   return { tool, note };
+}
+
+/** A `read` of an offloaded file, whose result is not offloaded again. */
+function readsOffloadedFile(
+  event: { toolName: string; input: Record<string, unknown> },
+  ctx: ExtensionContext,
+  dir: string,
+): boolean {
+  const target = event.input.path;
+  if (event.toolName !== "read" || typeof target !== "string") return false;
+  return !relative(dir, resolve(ctx.cwd, target)).startsWith("..");
 }
 
 /**

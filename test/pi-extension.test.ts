@@ -354,7 +354,7 @@ describe("Recipes extension for Pi", () => {
           { type: "session_start", reason: "startup" } as any,
           ctx,
         ),
-      ).resolves.toEqual([undefined]);
+      ).resolves.toEqual([undefined, undefined]);
 
       expect(notify).toHaveBeenCalledWith(
         expect.stringContaining('Recipe "missing-recipe" was not found.'),

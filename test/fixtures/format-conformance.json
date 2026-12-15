@@ -378,5 +378,77 @@
       "package.json": "{\"name\":\"context-transcript-no-bash\",\"pi\":{}}",
       "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [read, edit, write]\nsession:\n  context:\n    editing: transcript\n"
     }
+  },
+  {
+    "name": "session context offload shorthand",
+    "valid": true,
+    "files": {
+      "package.json": "{\"name\":\"context-offload\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [read]\nsession:\n  context:\n    offload: true\n"
+    }
+  },
+  {
+    "name": "session context offload auto shorthand",
+    "valid": true,
+    "files": {
+      "package.json": "{\"name\":\"context-offload-auto\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    offload: auto\n"
+    }
+  },
+  {
+    "name": "session context offload with sizes and a model override",
+    "valid": true,
+    "files": {
+      "package.json": "{\"name\":\"context-offload-sizes\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    offload:\n      mode: auto\n      max_result_tokens: 2000\n      keep_tokens: 250\n      model_overrides:\n        anthropic/claude-haiku-5-5:\n          max_result_tokens: 1000\n"
+    }
+  },
+  {
+    "name": "session context offload without a tool that reads files",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"context-offload-no-tools\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [edit, write]\nsession:\n  context:\n    offload: true\n"
+    }
+  },
+  {
+    "name": "session context offload keeps as much as its limit",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"context-offload-keep\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    offload:\n      max_result_tokens: 200\n      keep_tokens: 200\n"
+    }
+  },
+  {
+    "name": "session context offload override keeps as much as its limit",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"context-offload-override-keep\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    offload:\n      keep_tokens: 500\n      model_overrides:\n        anthropic/claude-haiku-5-5:\n          max_result_tokens: 400\n"
+    }
+  },
+  {
+    "name": "session context offload takes no path",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"context-offload-path\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    offload:\n      path: outputs/.tool-outputs\n"
+    }
+  },
+  {
+    "name": "session context offload with an unknown mode",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"context-offload-mode\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    offload:\n      mode: always\n"
+    }
+  },
+  {
+    "name": "session context offload override with an unknown key",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"context-offload-override-key\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    offload:\n      model_overrides:\n        anthropic/claude-haiku-5-5:\n          min_chars: 100\n"
+    }
   }
 ]
