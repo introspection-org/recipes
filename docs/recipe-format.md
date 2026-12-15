@@ -274,7 +274,7 @@ it is willing to rewrite.
 session:
   context:
     meter: true
-    editing: tool # off, tool or transcript
+    editing: tool # off, tool, transcript or files
 ```
 
 `session.context` keeps what each turn re-sends small, before compaction is
@@ -301,6 +301,22 @@ alike, and an agent's block replaces its parent's whole.
   not make a valid request, or that reorders items or changes one that is not
   a user, assistant, tool result or custom message, is refused with a note
   and the context stays as it was.
+- `files` writes, before every request, one plain-text file per entry to the
+  folder `transcript_path` (default `.context`), named
+  `NNNN-<role>[-<tool>].md`, with an `index.md` listing each file's role,
+  calls, size and a preview. An assistant entry's file ends with one
+  `[call <id>] <name> <arguments>` line per tool call. At the end of each turn
+  the model's changes are saved as `context_edit` entries: a changed file
+  replaces its entry's text and keeps its calls; an emptied or deleted file
+  omits its entry, except that a tool result becomes `[omitted]` and an
+  assistant entry keeps its calls. A call goes, with its result, when its
+  `[call]` line is removed and its result file emptied. New files are ignored.
+  An `edit` or `write` to an entry file ends its result with a line saying
+  the change applies from the next turn.
+
+The tools edit with: `transcript` needs `bash` in the agent's `tools`, and
+`files` needs `bash`, or `edit` and `write`. Omitted `tools` (Pi's defaults,
+or the parent's) are not checked.
 
 `meter` adds one line to the conversation after each turn: the turn number,
 the context size, the tokens and cost so far, and the time elapsed.
@@ -313,8 +329,9 @@ describe it. Edits are recorded as Pi
 | Code                                            | Severity | Rule                                                                                 |
 | ----------------------------------------------- | -------- | ------------------------------------------------------------------------------------ |
 | `agent.session.context_invalid`                 | error    | `context` is not an object; `agent.session.context_key_unknown` reports another key. |
-| `agent.session.context.editing_invalid`         | error    | `editing` is not `off`, `tool` or `transcript`.                                      |
-| `agent.session.context.transcript_path_invalid` | error    | `transcript_path` is empty, or set while `editing` is not `transcript`.              |
+| `agent.session.context.editing_invalid`         | error    | `editing` is not `off`, `tool`, `transcript` or `files`.                             |
+| `agent.session.context.transcript_path_invalid` | error    | `transcript_path` is empty, or set while `editing` is not `transcript` or `files`.   |
+| `agent.session.context.tools_missing`           | error    | `tools` lacks what `editing` edits with: `bash`, or for `files` `edit` and `write`.  |
 | `agent.session.context.meter_invalid`           | error    | `meter` is not a boolean.                                                            |
 
 ## First-party packages

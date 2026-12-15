@@ -17,15 +17,15 @@ type RecipeCacheWarming = "off" | "streaming" | "idle";
 
 type RecipeToolExecutionMode = "parallel" | "sequential";
 
-/** How the model may edit its own context: not at all, with the `context` tool, or in a transcript file. */
-export type RecipeContextEditing = "off" | "tool" | "transcript";
+/** How the model may edit its own context: not at all, with the `context` tool, in a transcript file, or in one file per entry. */
+export type RecipeContextEditing = "off" | "tool" | "transcript" | "files";
 
 /** `session.context`: what each turn re-sends, kept small by the model. */
 export interface RecipeContextConfig {
   /** A status line after each turn: context size, tokens and cost so far, time elapsed. */
   meter: boolean;
   editing: RecipeContextEditing;
-  /** `transcript`: the file's path, relative to the session's working directory. */
+  /** `transcript`: the file's path; `files`: the folder's. Relative to the session's working directory. */
   transcriptPath?: string;
 }
 
@@ -233,9 +233,14 @@ function parseContext(context: string, value: unknown): RecipeContextConfig {
   const data = sessionObject(context, value);
   assertKnownKeys(context, data, ["meter", "editing", "transcript_path"]);
   const editing = data.editing ?? "off";
-  if (editing !== "off" && editing !== "tool" && editing !== "transcript") {
+  if (
+    editing !== "off" &&
+    editing !== "tool" &&
+    editing !== "transcript" &&
+    editing !== "files"
+  ) {
     throw new RecipeSessionConfigError(
-      `${context}.editing: expected off, tool or transcript`,
+      `${context}.editing: expected off, tool, transcript or files`,
     );
   }
   const transcriptPath = data.transcript_path;
@@ -245,9 +250,9 @@ function parseContext(context: string, value: unknown): RecipeContextConfig {
         `${context}.transcript_path: expected non-empty string`,
       );
     }
-    if (editing !== "transcript") {
+    if (editing !== "transcript" && editing !== "files") {
       throw new RecipeSessionConfigError(
-        `${context}.transcript_path: applies only when editing is transcript`,
+        `${context}.transcript_path: applies only when editing is transcript or files`,
       );
     }
   }

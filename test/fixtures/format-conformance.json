@@ -354,5 +354,29 @@
       "package.json": "{\"name\":\"context-prune\",\"pi\":{}}",
       "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    prune: auto\n"
     }
+  },
+  {
+    "name": "session context entry files with file tools",
+    "valid": true,
+    "files": {
+      "package.json": "{\"name\":\"context-files\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [read, edit, write]\nsession:\n  context:\n    editing: files\n    transcript_path: .context\n"
+    }
+  },
+  {
+    "name": "session context entry files without file tools",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"context-files-no-tools\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [read, edit]\nsession:\n  context:\n    editing: files\n"
+    }
+  },
+  {
+    "name": "session context transcript without bash",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"context-transcript-no-bash\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [read, edit, write]\nsession:\n  context:\n    editing: transcript\n"
+    }
   }
 ]

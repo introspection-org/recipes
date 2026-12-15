@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 import type {
   ExtensionAPI,
@@ -20,6 +26,15 @@ import { CONTEXT_ARGUMENTS } from "./arguments.generated.js";
 
 export const CONTEXT_TOOL_NAME = "context";
 export const DEFAULT_TRANSCRIPT_PATH = ".context/transcript.json";
+export const DEFAULT_FILES_PATH = ".context";
+
+/** Where `editing: transcript` writes its file, or `editing: files` its folder. */
+export function contextPath(config: RecipeContextConfig): string {
+  return (
+    config.transcriptPath ??
+    (config.editing === "files" ? DEFAULT_FILES_PATH : DEFAULT_TRANSCRIPT_PATH)
+  );
+}
 
 const CHARS_PER_TOKEN = 4;
 const PREVIEW_CHARS = 100;
@@ -92,6 +107,13 @@ export function contextNote(
       `Your editable context is stored in ${transcriptPath}. The framework writes it after every turn. ` +
         "You can edit it to remove or shorten anything; if the file changes, your version is what gets sent next. " +
         'Keep each item\'s "id" on the items you keep; a new item without an id takes the place of the items you removed just before it.',
+    );
+  }
+  if (config.editing === "files") {
+    lines.push(
+      `Your context is in ${transcriptPath}/, one plain-text file per entry, listed in ${transcriptPath}/index.md and rewritten before every request. ` +
+        "You can shorten an entry by editing its file, or drop it by emptying the file, with your file tools; changes apply from your next turn. " +
+        "An assistant entry's file ends with one [call ...] line per tool call: emptying that entry's file and its calls' result files removes the calls too.",
     );
   }
   if (config.editing === "tool") {
@@ -273,6 +295,164 @@ export function transcriptItems(
   });
 }
 
+/** One entry's file under `editing: files`. */
+export interface EntryFile {
+  name: string;
+  id: string;
+  role: string;
+  /** The file's content as written: the entry's text, then one marker line per tool call. */
+  written: string;
+  /** Whether the entry's content was a string rather than parts. */
+  stringContent: boolean;
+  /** The parts besides text (tool calls, thinking, images), kept on every edit. */
+  keep: (Part & { id?: string })[];
+  /** A tool result's call. */
+  toolCallId?: string;
+}
+
+const CALL_MARKER = /^\[call ([^\]]+)\]/;
+
+/** The marker line naming one tool call in an assistant entry's file. */
+function callMarker(part: Part & { id?: string; name?: string }): string {
+  const args =
+    part.arguments === undefined ? "" : JSON.stringify(part.arguments);
+  return `[call ${part.id}] ${part.name ?? "tool"} ${args.length > 200 ? `${args.slice(0, 200)}…` : args}`.trimEnd();
+}
+
+/** The editable items, as one file each, numbered in context order. */
+export function entryFiles(written: WrittenItem[]): EntryFile[] {
+  let n = 0;
+  return written.flatMap(({ item, editable }) => {
+    if (!editable || !item.id) return [];
+    n += 1;
+    const message = item as TranscriptItem & { toolName?: string };
+    const parts = Array.isArray(message.content)
+      ? (message.content as (Part & { id?: string; name?: string })[])
+      : [];
+    const keep = parts.filter((part) => part?.type !== "text");
+    const calls = keep.filter((part) => part.type === "toolCall");
+    const body = textOf(message.content);
+    const tool =
+      message.role === "toolResult" ? `-${message.toolName ?? "tool"}` : "";
+    return [
+      {
+        name: `${String(n).padStart(4, "0")}-${message.role}${tool}.md`,
+        id: item.id,
+        role: message.role,
+        written: [body, ...calls.map(callMarker)].filter(Boolean).join("\n"),
+        stringContent: typeof message.content === "string",
+        keep,
+        ...(message.toolCallId ? { toolCallId: message.toolCallId } : {}),
+      },
+    ];
+  });
+}
+
+/** `index.md`: every entry's file, role and calls, size and a preview. */
+export function entryIndex(files: EntryFile[]): string {
+  const lines = files.map((file) => {
+    const calls = file.keep
+      .filter((part) => part.type === "toolCall")
+      .map((part) => (part as { name?: string }).name ?? "tool");
+    const body = file.written
+      .split("\n")
+      .filter((line) => !CALL_MARKER.test(line))
+      .join(" ");
+    return `${file.name} | ${file.role}${calls.length ? ` (calls ${calls.join(", ")})` : ""} | ${body.length} chars | ${body.replace(/\s+/g, " ").slice(0, PREVIEW_CHARS)}`;
+  });
+  return ["file | role | size | preview", ...lines].join("\n") + "\n";
+}
+
+/**
+ * The `context_edit`s the model's changes to the entry files make. `read`
+ * gives a file's content now, or undefined when it was deleted. A changed
+ * file replaces its entry's text and keeps everything else; an emptied or
+ * deleted one omits the entry, except that a tool result becomes
+ * `[omitted]` and an assistant entry keeps its calls. A call goes, with its
+ * result, only when its marker line is gone and its result emptied too.
+ */
+export function fileEdits(
+  files: EntryFile[],
+  read: (name: string) => string | undefined,
+): TranscriptEdit[] {
+  const now = new Map(files.map((file) => [file.name, read(file.name) ?? ""]));
+  const emptied = (file: EntryFile) => now.get(file.name)!.trim() === "";
+  const resultOf = new Map(
+    files.flatMap((file) =>
+      file.toolCallId ? [[file.toolCallId, file] as const] : [],
+    ),
+  );
+  // Calls whose marker the model took out and whose result it emptied.
+  const removed = new Set<string>();
+  for (const file of files) {
+    if (file.role !== "assistant") continue;
+    const markers = new Set(
+      now
+        .get(file.name)!
+        .split("\n")
+        .flatMap((line) => CALL_MARKER.exec(line)?.[1] ?? []),
+    );
+    for (const part of file.keep) {
+      if (part.type !== "toolCall" || !part.id || markers.has(part.id))
+        continue;
+      const result = resultOf.get(part.id);
+      if (result && emptied(result)) removed.add(part.id);
+    }
+  }
+  const edits: TranscriptEdit[] = [];
+  for (const file of files) {
+    const content = now.get(file.name)!;
+    if (file.role === "toolResult") {
+      if (file.toolCallId && removed.has(file.toolCallId)) {
+        edits.push({ targetId: file.id, replacement: null });
+      } else if (content !== file.written) {
+        edits.push({
+          targetId: file.id,
+          replacement: {
+            content: emptied(file)
+              ? [{ type: "text", text: "[omitted]" }]
+              : [{ type: "text", text: content }, ...file.keep],
+          },
+        });
+      }
+      continue;
+    }
+    const callsGone = file.keep.some(
+      (part) => part.type === "toolCall" && part.id && removed.has(part.id),
+    );
+    if (content === file.written && !callsGone) continue;
+    const body = content
+      .split("\n")
+      .filter((line) => !CALL_MARKER.test(line))
+      .join("\n")
+      .trim();
+    const kept = file.keep.filter(
+      (part) => !(part.type === "toolCall" && part.id && removed.has(part.id)),
+    );
+    const hasCalls = kept.some((part) => part.type === "toolCall");
+    if (!body && !hasCalls) {
+      edits.push({ targetId: file.id, replacement: null });
+      continue;
+    }
+    const writtenBody = file.written
+      .split("\n")
+      .filter((line) => !CALL_MARKER.test(line))
+      .join("\n")
+      .trim();
+    if (body === writtenBody && !callsGone) continue;
+    edits.push({
+      targetId: file.id,
+      replacement: {
+        content:
+          file.stringContent && kept.length === 0
+            ? body
+            : [...(body ? [{ type: "text", text: body }] : []), ...kept],
+      },
+    });
+  }
+  return edits;
+}
+
 /** The part of Pi's `before_agent_start` event the note writes to. */
 export interface SystemPromptNoteEvent {
   systemPromptOptions: { appendSystemPrompt?: string };
@@ -324,6 +504,8 @@ export function registerContextManagement(
     path: "",
     written: [],
   };
+  // `editing: files`: the folder and the entry files written into it.
+  let folder: { path: string; files: EntryFile[] } = { path: "", files: [] };
 
   // The model's changes to the transcript file, as session entries: its
   // edits, or a note saying why they were not applied.
@@ -380,6 +562,7 @@ export function registerContextManagement(
       started: Date.now(),
     });
     transcript = { sha: "", path: "", written: [] };
+    folder = { path: "", files: [] };
   };
 
   const status = () =>
@@ -436,7 +619,7 @@ export function registerContextManagement(
     const current = config(ctx);
     if (current) forSession(ctx);
     const content = current
-      ? contextNote(current, current.transcriptPath ?? DEFAULT_TRANSCRIPT_PATH)
+      ? contextNote(current, contextPath(current))
       : undefined;
     if (!content) return;
     const options = event.systemPromptOptions;
@@ -500,9 +683,22 @@ export function registerContextManagement(
 
     const drafts: SessionBoundaryDraft[] = [];
     if (current.editing === "transcript" && transcript.sha) {
-      drafts.push(
-        ...transcriptDrafts(current.transcriptPath ?? DEFAULT_TRANSCRIPT_PATH),
-      );
+      drafts.push(...transcriptDrafts(contextPath(current)));
+    }
+    if (current.editing === "files" && folder.path) {
+      const read = (name: string) => {
+        const path = join(folder.path, name);
+        return existsSync(path) ? readFileSync(path, "utf8") : undefined;
+      };
+      for (const edit of fileEdits(folder.files, read)) {
+        drafts.push({
+          type: "context_edit",
+          targetId: edit.targetId,
+          replacement: edit.replacement as never,
+        });
+      }
+      // Read once: the next request rewrites the folder from the edited context.
+      folder.files = [];
     }
     for (const edit of edits) {
       const target = entries.find((e) => e.id === edit.targetId);
@@ -555,12 +751,28 @@ export function registerContextManagement(
   // projection sends it from then on and the session keeps every edit.
   pi.on("context", (event, ctx) => {
     const current = config(ctx);
+    if (current?.editing === "files") {
+      forSession(ctx);
+      const path = resolve(ctx.cwd, contextPath(current));
+      mkdirSync(path, { recursive: true });
+      for (const file of [...folder.files.map((f) => f.name), "index.md"]) {
+        rmSync(join(path, file), { force: true });
+      }
+      const files = entryFiles(
+        transcriptItems(
+          event.messages as Message[],
+          ctx.sessionManager?.buildSessionProjection?.().entries ?? [],
+        ),
+      );
+      for (const file of files)
+        writeFileSync(join(path, file.name), file.written);
+      writeFileSync(join(path, "index.md"), entryIndex(files));
+      folder = { path, files };
+      return undefined;
+    }
     if (current?.editing !== "transcript") return undefined;
     forSession(ctx);
-    const path = resolve(
-      ctx.cwd,
-      current.transcriptPath ?? DEFAULT_TRANSCRIPT_PATH,
-    );
+    const path = resolve(ctx.cwd, contextPath(current));
     mkdirSync(dirname(path), { recursive: true });
     transcript.written = transcriptItems(
       event.messages as Message[],
@@ -575,6 +787,28 @@ export function registerContextManagement(
     transcript.path = path;
     transcript.sha = sha(raw);
     return undefined;
+  });
+
+  // An edit or write to an entry file says it took, in its own result.
+  pi.on("tool_result", (event, ctx) => {
+    const current = config(ctx);
+    if (current?.editing !== "files" || !folder.path) return undefined;
+    if (event.toolName !== "edit" && event.toolName !== "write")
+      return undefined;
+    const target = (event.input as { path?: unknown }).path;
+    if (typeof target !== "string") return undefined;
+    const path = resolve(ctx.cwd, target);
+    if (!folder.files.some((file) => join(folder.path, file.name) === path))
+      return undefined;
+    return {
+      content: [
+        ...event.content,
+        {
+          type: "text" as const,
+          text: "Saved as a context edit; applies from your next turn.",
+        },
+      ],
+    };
   });
 
   return { tool, note };

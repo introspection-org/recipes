@@ -9,6 +9,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   contextNote,
   invalidTranscript,
+  entryFiles,
+  entryIndex,
+  fileEdits,
   pairedToolResults,
   transcriptEdits,
   type WrittenItem,
@@ -105,6 +108,14 @@ describe("session.context format", () => {
     expect(parse({})).toEqual({ meter: false, editing: "off" });
   });
 
+  it("reads an entry-files block with its folder", () => {
+    expect(parse({ editing: "files", transcript_path: "ctx" })).toEqual({
+      meter: false,
+      editing: "files",
+      transcriptPath: "ctx",
+    });
+  });
+
   it("reads a tool block with the meter", () => {
     expect(parse({ meter: true, editing: "tool" })).toEqual({
       meter: true,
@@ -113,7 +124,7 @@ describe("session.context format", () => {
   });
 
   it.each([
-    [{ editing: "file" }, "editing: expected off, tool or transcript"],
+    [{ editing: "file" }, "editing: expected off, tool, transcript or files"],
     [{ transcript_path: "t.json" }, "applies only when editing is transcript"],
     [{ prune: "auto" }, "unsupported key(s): prune"],
     [{ size: 1 }, "unsupported key(s): size"],
@@ -126,6 +137,14 @@ describe("session.context format", () => {
 describe("contextNote", () => {
   it("says nothing when the harness does nothing", () => {
     expect(contextNote(config({}), "t.json")).toBeUndefined();
+  });
+
+  it("names the entry folder and how to remove a call", () => {
+    const note = contextNote(config({ editing: "files" }), ".context");
+    expect(note).toContain(
+      "Your context is in .context/, one plain-text file per entry",
+    );
+    expect(note).toContain("removes the calls too");
   });
 
   it("names the transcript file and the meter", () => {
@@ -164,6 +183,167 @@ describe("invalidTranscript", () => {
     expect(invalidTranscript([{ role: "assistant", content: [] }])).toContain(
       "first item",
     );
+  });
+});
+
+describe("session.context tools", () => {
+  const cleanups: Array<() => void> = [];
+  afterEach(() => {
+    for (const cleanup of cleanups.splice(0)) cleanup();
+  });
+  const resolveWith = (tools: string, editing: string) => {
+    const created = writeFixtureRecipe();
+    cleanups.push(created.cleanup);
+    writeFileSync(
+      join(created.recipeDir, "agents", "agent.yaml"),
+      [
+        "name: agent",
+        "ai:",
+        "  model: anthropic/claude-haiku-5-5",
+        `tools: ${tools}`,
+        "session:",
+        "  context:",
+        `    editing: ${editing}`,
+      ].join("\n"),
+    );
+    return () => resolveRecipe({ recipeDir: created.recipeDir });
+  };
+
+  it.each([
+    ["[bash]", "transcript"],
+    ["[bash]", "files"],
+    ["[read, edit, write]", "files"],
+    ["{include: ['*']}", "files"],
+  ])("accepts tools %s for editing %s", (tools, editing) => {
+    expect(resolveWith(tools, editing)).not.toThrow();
+  });
+
+  it.each([
+    ["[read, edit, write]", "transcript"],
+    ["[read, edit]", "files"],
+    ["{include: ['*'], exclude: [bash, write]}", "files"],
+  ])("refuses tools %s for editing %s", (tools, editing) => {
+    expect(resolveWith(tools, editing)).toThrow("invalid agents");
+  });
+});
+
+describe("entry files", () => {
+  const w = (
+    id: string,
+    role: string,
+    content: unknown,
+    extra: Record<string, unknown> = {},
+  ): WrittenItem => ({ item: { id, role, content, ...extra }, editable: true });
+  const written = [
+    w("u", "user", "go"),
+    w("a1", "assistant", [
+      {
+        type: "toolCall",
+        id: "c1",
+        name: "bash",
+        arguments: { command: "echo one" },
+      },
+    ]),
+    w("r1", "toolResult", [{ type: "text", text: "one" }], {
+      toolCallId: "c1",
+      toolName: "bash",
+    }),
+    w("a2", "assistant", [
+      { type: "text", text: "now two" },
+      {
+        type: "toolCall",
+        id: "c2",
+        name: "bash",
+        arguments: { command: "seq 1 9" },
+      },
+    ]),
+    w("r2", "toolResult", [{ type: "text", text: "1\n2\n3" }], {
+      toolCallId: "c2",
+      toolName: "bash",
+    }),
+  ];
+  const files = entryFiles(written);
+  const edited =
+    (changes: Record<string, string | undefined>) => (name: string) =>
+      Object.hasOwn(changes, name)
+        ? changes[name]
+        : files.find((f) => f.name === name)!.written;
+
+  it("names each entry's file and marks its calls", () => {
+    expect(files.map((f) => f.name)).toEqual([
+      "0001-user.md",
+      "0002-assistant.md",
+      "0003-toolResult-bash.md",
+      "0004-assistant.md",
+      "0005-toolResult-bash.md",
+    ]);
+    expect(files[3]!.written).toBe(
+      'now two\n[call c2] bash {"command":"seq 1 9"}',
+    );
+    expect(entryIndex(files)).toContain(
+      "0004-assistant.md | assistant (calls bash) | 7 chars | now two",
+    );
+  });
+
+  it("finds nothing to do in the files as written", () => {
+    expect(fileEdits(files, edited({}))).toEqual([]);
+  });
+
+  it("replaces an edited file's text and keeps its call", () => {
+    expect(
+      fileEdits(files, edited({ "0004-assistant.md": "two\n[call c2] bash" })),
+    ).toEqual([
+      {
+        targetId: "a2",
+        replacement: {
+          content: [
+            { type: "text", text: "two" },
+            written[3]!.item.content![1],
+          ],
+        },
+      },
+    ]);
+  });
+
+  it("turns an emptied result into [omitted] and keeps its call", () => {
+    expect(fileEdits(files, edited({ "0005-toolResult-bash.md": "" }))).toEqual(
+      [
+        {
+          targetId: "r2",
+          replacement: { content: [{ type: "text", text: "[omitted]" }] },
+        },
+      ],
+    );
+  });
+
+  it("removes a call and its result when both files are emptied", () => {
+    expect(
+      fileEdits(
+        files,
+        edited({
+          "0002-assistant.md": "",
+          "0003-toolResult-bash.md": undefined,
+        }),
+      ),
+    ).toEqual([
+      { targetId: "a1", replacement: null },
+      { targetId: "r1", replacement: null },
+    ]);
+  });
+
+  it("keeps a call whose result was not emptied", () => {
+    expect(fileEdits(files, edited({ "0004-assistant.md": "" }))).toEqual([
+      {
+        targetId: "a2",
+        replacement: { content: [written[3]!.item.content![1]] },
+      },
+    ]);
+  });
+
+  it("omits an emptied user entry", () => {
+    expect(fileEdits(files, edited({ "0001-user.md": " " }))).toEqual([
+      { targetId: "u", replacement: null },
+    ]);
   });
 });
 
@@ -269,7 +449,10 @@ describe("session.context in a session", () => {
     for (const cleanup of cleanups.splice(0)) cleanup();
   });
 
-  async function open(context: string[] | null): Promise<{
+  async function open(
+    context: string[] | null,
+    tools = "[bash]",
+  ): Promise<{
     handle: RecipeSessionHandle;
     workspaceDir: string;
   }> {
@@ -281,7 +464,7 @@ describe("session.context in a session", () => {
         "name: agent",
         "ai:",
         "  model: anthropic/claude-haiku-5-5",
-        "tools: [bash]",
+        `tools: ${tools}`,
         ...(context
           ? ["session:", "  context:", ...context.map((line) => `    ${line}`)]
           : []),
@@ -586,5 +769,101 @@ describe("session.context in a session", () => {
     expect(requests[2]).toContain(
       "was edited but not applied (tool calls without results",
     );
+  });
+
+  it("omits an emptied result file and says so in the write's result", async () => {
+    const { handle } = await open(["editing: files"], "[bash, write]");
+    const requests: string[] = [];
+    script(
+      handle,
+      [
+        message([call("t1", "bash", { command: "seq 1 20000" })], 0),
+        message(
+          [
+            call("t2", "write", {
+              path: ".context/0003-toolResult-bash.md",
+              content: "",
+            }),
+          ],
+          0,
+        ),
+      ],
+      requests,
+    );
+    await handle.session.prompt("go");
+
+    expect(requests[1]).toContain("19999");
+    expect(requests[2]).not.toContain("19999");
+    expect(requests[2]).toContain("[omitted]");
+    expect(requests[2]).toContain(
+      "Saved as a context edit; applies from your next turn.",
+    );
+    expect(
+      handle.session.sessionManager
+        .getEntries()
+        .filter((entry) => entry.type === "context_edit"),
+    ).toHaveLength(1);
+  });
+
+  it("removes a call and its output when both files are emptied", async () => {
+    const { handle } = await open(["editing: files"]);
+    const requests: string[] = [];
+    script(
+      handle,
+      [
+        message([call("t1", "bash", { command: "echo STEP-ONE" })], 0),
+        message(
+          [
+            call("t2", "bash", {
+              command: "seq 1 3000 | sed 's/^/STEP-TWO-/'",
+            }),
+          ],
+          0,
+        ),
+        message([call("t3", "bash", { command: "echo STEP-THREE" })], 0),
+        message(
+          [
+            call("t4", "bash", {
+              command:
+                ": > .context/0004-assistant.md; rm .context/0005-toolResult-bash.md",
+            }),
+          ],
+          0,
+        ),
+      ],
+      requests,
+    );
+    await handle.session.prompt("go");
+
+    expect(requests[3]).toContain("STEP-TWO-1500");
+    expect(requests[4]).not.toContain("STEP-TWO");
+    expect(requests[4]).not.toContain('"id":"t2"');
+    expect(requests[4]).toContain("STEP-ONE");
+    expect(requests[4]).toContain("STEP-THREE");
+  });
+
+  it("sends an entry file's shortened text, and ignores new files", async () => {
+    const { handle } = await open(["editing: files"]);
+    const shorten =
+      "printf 'first lines only' > .context/0003-toolResult-bash.md; echo note > .context/9999-mine.md";
+    const requests: string[] = [];
+    script(
+      handle,
+      [
+        message([call("t1", "bash", { command: "seq 1 20000" })], 0),
+        message([call("t2", "bash", { command: shorten })], 0),
+      ],
+      requests,
+    );
+    await handle.session.prompt("go");
+
+    expect(requests[2]).not.toContain("19999");
+    expect(requests[2]).toContain("first lines only");
+    expect(requests[2]).not.toContain('"text":"note');
+    expect(
+      handle.session.sessionManager
+        .getEntries()
+        .filter((entry) => entry.type === "context_edit"),
+    ).toHaveLength(1);
   });
 });

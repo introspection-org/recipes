@@ -4283,7 +4283,7 @@ fn validate_agent_session(map: &JsonMap, path: &str, ctx: &mut CheckContext) {
         validate_session_compaction(value, path, ctx);
     }
     if let Some(value) = session.get("context") {
-        validate_session_context(value, path, ctx);
+        validate_session_context(value, map, path, ctx);
     }
     if let Some(value) = session.get("images") {
         validate_session_settings_object(
@@ -4460,7 +4460,19 @@ fn validate_session_compaction(value: &JsonValue, path: &str, ctx: &mut CheckCon
     }
 }
 
-fn validate_session_context(value: &JsonValue, path: &str, ctx: &mut CheckContext) {
+fn tool_names(value: Option<&JsonValue>) -> Vec<&str> {
+    value
+        .and_then(JsonValue::as_array)
+        .map(|items| items.iter().filter_map(JsonValue::as_str).collect())
+        .unwrap_or_default()
+}
+
+fn validate_session_context(
+    value: &JsonValue,
+    agent: &JsonMap,
+    path: &str,
+    ctx: &mut CheckContext,
+) {
     let Some(context) = validate_session_settings_object(
         value,
         path,
@@ -4476,12 +4488,12 @@ fn validate_session_context(value: &JsonValue, path: &str, ctx: &mut CheckContex
     let editing = match context.get("editing") {
         None => "off",
         Some(value) => match value.as_str() {
-            Some(mode @ ("off" | "tool" | "transcript")) => mode,
+            Some(mode @ ("off" | "tool" | "transcript" | "files")) => mode,
             _ => {
                 ctx.error(
                     "agent.session.context.editing_invalid",
                     path,
-                    "Agent session.context.editing must be off, tool, or transcript",
+                    "Agent session.context.editing must be off, tool, transcript, or files",
                     None::<String>,
                 );
                 return;
@@ -4496,14 +4508,49 @@ fn validate_session_context(value: &JsonValue, path: &str, ctx: &mut CheckContex
                 "Agent session.context.transcript_path must be a non-empty string",
                 None::<String>,
             );
-        } else if editing != "transcript" {
+        } else if editing != "transcript" && editing != "files" {
             ctx.error(
                 "agent.session.context.transcript_path_invalid",
                 path,
-                "Agent session.context.transcript_path applies only when editing is transcript",
+                "Agent session.context.transcript_path applies only when editing is transcript or files",
                 None::<String>,
             );
         }
+    }
+    // Omitted tools are Pi's defaults or the parent's, which are not checked here.
+    let selected = |name: &str| -> Option<bool> {
+        let tools = agent.get("tools")?;
+        let (include, exclude) = match tools.as_object() {
+            Some(mapping) => (
+                tool_names(mapping.get("include")),
+                tool_names(mapping.get("exclude")),
+            ),
+            None => (tool_names(Some(tools)), Vec::new()),
+        };
+        Some((include.contains(&name) || include.contains(&"*")) && !exclude.contains(&name))
+    };
+    let missing = match editing {
+        "transcript" => selected("bash") == Some(false),
+        "files" => {
+            selected("bash") == Some(false)
+                && !(selected("edit") == Some(true) && selected("write") == Some(true))
+        }
+        _ => false,
+    };
+    if missing {
+        ctx.error(
+            "agent.session.context.tools_missing",
+            path,
+            format!(
+                "Agent session.context.editing {editing} needs {}",
+                if editing == "files" {
+                    "bash, or edit and write, in tools"
+                } else {
+                    "bash in tools"
+                }
+            ),
+            Some("add the tools to the agent's tools"),
+        );
     }
 }
 
