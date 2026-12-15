@@ -951,12 +951,11 @@ export function registerContextManagement(
       forSession(ctx);
       const path = resolve(ctx.cwd, CONTEXT_FOLDER);
       mkdirSync(path, { recursive: true });
-      for (const file of [
-        ...folder.files.map((f) => f.name),
-        "index.md",
-        METER_FILE,
-      ]) {
-        rmSync(join(path, file), { force: true });
+      // Every plain file goes, not only the last write's: an omission
+      // renumbers the entries, and a file left behind would read as a note.
+      for (const name of readdirSync(path)) {
+        if (!name.startsWith(".") && statSync(join(path, name)).isFile())
+          rmSync(join(path, name), { force: true });
       }
       const items = transcriptItems(
         event.messages as Message[],

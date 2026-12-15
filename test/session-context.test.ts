@@ -733,6 +733,27 @@ describe("session.context in a session", () => {
     expect(requests[4]).toContain("STEP-THREE");
   });
 
+  it("leaves no stale entry file behind when an omission renumbers the folder", async () => {
+    const { handle } = await open(["editing: files"]);
+    const omit = [2, 3, 4, 5]
+      .map(
+        (n) =>
+          `: > .context/000${n}-${n % 2 ? "toolResult-bash" : "assistant"}.md`,
+      )
+      .join("; ");
+    const { requests } = await afterBigOutput(
+      handle,
+      "echo one",
+      "echo two",
+      omit,
+      "ls .context",
+      "ls .context",
+    );
+
+    expect(requests.join("\n")).not.toContain("[note:");
+    expect(requests.at(-1)).not.toContain("19999");
+  });
+
   it("sends an entry file's shortened text, and adds a new file as a note", async () => {
     const { handle } = await open(["editing: files"]);
     const shorten =
