@@ -733,16 +733,20 @@ describe("session.context in a session", () => {
     expect(requests[4]).toContain("STEP-THREE");
   });
 
-  it("sends an entry file's shortened text, and ignores new files", async () => {
+  it("sends an entry file's shortened text, and adds a new file as a note", async () => {
     const { handle } = await open(["editing: files"]);
     const shorten =
-      "printf 'first lines only' > .context/0003-toolResult-bash.md; echo note > .context/9999-mine.md";
-    const { requests } = await afterBigOutput(handle, shorten);
+      "printf 'first lines only' > .context/0003-toolResult-bash.md; echo 'my findings' > .context/notes.md";
+    const { requests } = await afterBigOutput(handle, shorten, "ls .context");
 
     expect(requests[2]).not.toContain("19999");
     expect(requests[2]).toContain("first lines only");
-    expect(requests[2]).not.toContain('"text":"note');
+    expect(requests[3]!.split("[note: notes.md]")).toHaveLength(2);
+    expect(requests[3]).toMatch(/\d{4}-custom\.md/);
+    expect(requests[3]).not.toMatch(/notes\.md\\n/);
+    expect(requests[2]).toContain("[note: notes.md]\\nmy findings");
     expect(contextEdits(handle)).toHaveLength(1);
+    expect(requests[2]!.split("[note: notes.md]")).toHaveLength(2);
   });
 });
 

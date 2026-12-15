@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -144,7 +146,8 @@ export function contextNote(
     lines.push(
       `Your context is in ${CONTEXT_FOLDER}/, one plain-text file per entry, listed in ${CONTEXT_FOLDER}/index.md and rewritten before every request. ` +
         "You can shorten an entry by editing its file, or drop it by emptying the file, with your file tools; changes apply from your next turn. " +
-        "An assistant entry's file ends with one [call ...] line per tool call: emptying that entry's file and its calls' result files removes the calls too." +
+        "An assistant entry's file ends with one [call ...] line per tool call: emptying that entry's file and its calls' result files removes the calls too. " +
+        "A new file you add there is added to your context as a note, then listed like any entry." +
         (config.meter
           ? ` The meter's status lines are collected in ${CONTEXT_FOLDER}/${METER_FILE}, not one file each.`
           : ""),
@@ -433,6 +436,26 @@ export function entryFiles(written: WrittenItem[]): EntryFile[] {
       },
     ];
   });
+}
+
+/**
+ * The files the model added to the folder since it was written, each to be
+ * added to the context as a note; an empty one is ignored.
+ */
+function folderNotes(
+  path: string,
+  files: readonly EntryFile[],
+): { name: string; text: string }[] {
+  const known = new Set([...files.map((f) => f.name), "index.md", METER_FILE]);
+  return readdirSync(path)
+    .filter((name) => !known.has(name) && !name.startsWith("."))
+    .filter((name) => statSync(join(path, name)).isFile())
+    .sort()
+    .map((name) => ({
+      name,
+      text: readFileSync(join(path, name), "utf8").trimEnd(),
+    }))
+    .filter((note) => note.text);
 }
 
 /** `index.md`: every entry's file, role and calls, size and a preview. */
@@ -814,6 +837,15 @@ export function registerContextManagement(
           targetId: edit.targetId,
           replacement: edit.replacement as never,
         });
+      }
+      for (const note of folderNotes(folder.path, folder.files)) {
+        drafts.push({
+          type: "custom_message",
+          customType: "context-note",
+          content: `[note: ${note.name}]\n${note.text}`,
+          display: false,
+        });
+        rmSync(join(folder.path, note.name), { force: true });
       }
       // Read once: the next request rewrites the folder from the edited context.
       folder.files = [];

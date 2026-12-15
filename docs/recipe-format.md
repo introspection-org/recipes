@@ -311,7 +311,10 @@ alike, and an agent's block replaces its parent's whole.
   replaces its entry's text and keeps its calls; an emptied or deleted file
   omits its entry, except that a tool result becomes `[omitted]` and an
   assistant entry keeps its calls. A call goes, with its result, when its
-  `[call]` line is removed and its result file emptied. New files are ignored.
+  `[call]` line is removed and its result file emptied. A new file the model
+  adds is added to the context at the end of the turn as a note (a custom
+  message starting `[note: <file name>]`) and removed; from the next request it
+  is listed like any other entry. An empty new file is ignored.
   An `edit` or `write` to an entry file ends its result with a line saying
   the change applies from the next turn.
 
