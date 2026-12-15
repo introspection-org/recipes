@@ -371,7 +371,9 @@ turn that saved context edits, and when a session starts or resumes, reads
 the context as it will next be sent. A listed file whose path it does not
 mention, in a message or a compaction summary, for two sweeps in a row is
 deleted. A file the runtime did not write, such as one the model wrote there
-itself, is never deleted.
+itself, is never deleted, and a listed file already gone is dropped from the
+list. Each sweep appends one JSON line to `.tool-outputs/.sweep.log`: its
+time, the session, and the files kept, deleted and already gone.
 
 Offloaded files are read back with `bash` or `read`, so the agent's `tools`
 must select one of them when listed.

@@ -6,7 +6,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -15,6 +15,7 @@ import {
 } from "../src/context/index.js";
 import {
   OFFLOAD_MANIFEST,
+  OFFLOAD_SWEEP_LOG,
   OffloadManifest,
   headAndTail,
   offloadContent,
@@ -33,6 +34,7 @@ import {
 import type { RecipeSessionHandle } from "../src/session.js";
 import { createMockExtensionAPI } from "./helpers/mock-extension.js";
 import {
+  agentYaml,
   answer,
   bashCalls,
   call,
@@ -40,8 +42,13 @@ import {
   message,
   recipeSessions,
   sent,
+  text as reply,
   type Part,
 } from "./helpers/recipe-session.js";
+
+/** Whether each of `names` is in `dir`. */
+const present = (dir: string, ...names: string[]) =>
+  names.map((name) => existsSync(join(dir, name)));
 
 /** Answers request n with a call from `reply(n, request)`, or "done", recording each request. */
 function drive(
@@ -343,6 +350,44 @@ describe("sweeping offloaded files", () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+  const sweepLog = (at: string) =>
+    readFileSync(join(at, OFFLOAD_SWEEP_LOG), "utf8")
+      .trim()
+      .split("\n")
+      .map(
+        (line) =>
+          JSON.parse(line) as {
+            kept: string[];
+            deleted: string[];
+            gone: string[];
+          },
+      );
+
+  it("drops an entry whose file is already gone, without failing", () => {
+    const manifest = new OffloadManifest(dir, "s1");
+    manifest.write("t1", "one");
+    rmSync(join(dir, "t1.txt"));
+
+    expect(manifest.sweep("")).toEqual([]);
+    expect([...manifest.files.keys()]).toEqual([]);
+    expect(sweepLog(dir)).toEqual([
+      expect.objectContaining({ kept: [], deleted: [], gone: ["t1.txt"] }),
+    ]);
+  });
+
+  it("logs each sweep's kept and deleted files", () => {
+    const manifest = new OffloadManifest(dir, "s1");
+    manifest.write("t1", "one");
+    manifest.write("t2", "two");
+    manifest.sweep(".tool-outputs/t1.txt");
+    manifest.sweep(".tool-outputs/t1.txt");
+
+    expect(sweepLog(dir)).toEqual([
+      expect.objectContaining({ kept: ["t1.txt", "t2.txt"], deleted: [] }),
+      expect.objectContaining({ kept: ["t1.txt"], deleted: ["t2.txt"] }),
+    ]);
+  });
+
   it("keeps a mentioned file and removes one unmentioned for the grace", () => {
     const owned = new Map([
       ["a.txt", 1],
@@ -369,9 +414,11 @@ describe("sweeping offloaded files", () => {
     expect(manifest.sweep(".tool-outputs/t1.txt")).toEqual([]);
     expect(manifest.sweep(".tool-outputs/t1.txt")).toEqual(["t2.txt"]);
 
-    expect(existsSync(join(dir, "t1.txt"))).toBe(true);
-    expect(existsSync(join(dir, "t2.txt"))).toBe(false);
-    expect(existsSync(join(dir, "mine.txt"))).toBe(true);
+    expect(present(dir, "t1.txt", "t2.txt", "mine.txt")).toEqual([
+      true,
+      false,
+      true,
+    ]);
   });
 
   it("keeps a file a compaction summary mentions", () => {
@@ -447,7 +494,11 @@ describe("session.context.offload in a session", () => {
       exists.push(existsSync(file));
       const id = (tool: string) =>
         request.match(new RegExp(`([0-9a-f]{8}) \\| toolResult ${tool}`))?.[1];
-      if (n === 0) return [call("t1", "bash", big)];
+      if (n === 0)
+        return [
+          call("t1", "bash", big),
+          call("t6", "bash", { command: "seq 20001 21500" }),
+        ];
       if (n === 1) return [call("t2", "context", { action: "list" })];
       if (n === 2)
         return [call("t3", "context", { action: "omit", ids: [id("bash")!] })];
@@ -469,6 +520,8 @@ describe("session.context.offload in a session", () => {
     expect(requests[3]).not.toContain("t1.txt");
     // Swept after the first edit (one miss) and the second (deleted).
     expect(exists).toEqual([false, true, true, true, true, false]);
+    // The result still in the context keeps its file.
+    expect(existsSync(join(dirname(file), "t6.txt"))).toBe(true);
   });
 
   it("saves every line of a result Pi cut, and shows its start and end", async () => {
@@ -514,6 +567,48 @@ describe("session.context.offload in a session", () => {
     expect(systems[0]).toContain(
       `straight to a file in ${join(persisted, ".tool-outputs")}/`,
     );
+  });
+
+  it("after each compaction, keeps what the summary mentions and deletes the rest after the grace", async () => {
+    const created = sessions.fixture(
+      agentYaml("[bash]", [
+        "session:",
+        "  compaction:",
+        "    keep_recent_tokens: 1",
+        "  context:",
+        "    offload: true",
+      ]),
+    );
+    const handle = await open(created);
+    const dir = join(created.workspaceDir, "outputs", ".tool-outputs");
+    const summary = reply("The log is in outputs/.tool-outputs/t1.txt.");
+    const replies = [...bashCalls(big.command, "seq 20001 21500")];
+    answer(handle, (n) =>
+      n < 2 ? replies[n] : n === 3 || n === 5 ? summary : undefined,
+    );
+    await handle.session.prompt("go");
+    writeFileSync(join(dir, "mine.txt"), "the model's own notes");
+
+    await handle.session.compact();
+    expect(present(dir, "t1.txt", "t2.txt")).toEqual([true, true]);
+
+    await handle.session.prompt("again");
+    await handle.session.compact();
+    expect(present(dir, "t1.txt", "t2.txt", "mine.txt")).toEqual([
+      true,
+      false,
+      true,
+    ]);
+    // Only the summary still names t1's file.
+    const projected = handle.session.sessionManager.buildSessionProjection()
+      .messages as { role: string }[];
+    expect(
+      JSON.stringify(projected.filter((m) => m.role !== "compactionSummary")),
+    ).not.toContain("t1.txt");
+    expect(JSON.stringify(projected)).toContain("t1.txt");
+    expect(
+      readFileSync(join(dir, OFFLOAD_SWEEP_LOG), "utf8").trim().split("\n"),
+    ).toHaveLength(2);
   });
 
   it("finds its files and their pointers again when the session resumes", async () => {

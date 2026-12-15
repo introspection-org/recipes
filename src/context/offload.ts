@@ -1,4 +1,5 @@
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -11,6 +12,8 @@ import { outputsDir } from "../outputs.js";
 
 export const OFFLOAD_FOLDER = ".tool-outputs";
 export const OFFLOAD_MANIFEST = ".manifest.json";
+/** One JSON line per sweep: when, the session, and the files kept, deleted and already gone. */
+export const OFFLOAD_SWEEP_LOG = ".sweep.log";
 /** Sweeps in a row a file may go unmentioned before it is deleted. */
 const OFFLOAD_GRACE = 2;
 
@@ -177,14 +180,31 @@ export class OffloadManifest {
     return join(this.dir, name);
   }
 
-  /** Sweeps against `context`, deleting only files this manifest holds. */
-  sweep(context: string): string[] {
+  /**
+   * Sweeps against `context`, deleting only files this manifest holds; an
+   * entry whose file is already gone is dropped. Logs each sweep.
+   */
+  sweep(context: string, now: Date = new Date()): string[] {
     if (this.files.size === 0) return [];
+    const gone = [...this.files.keys()].filter(
+      (name) => !existsSync(join(this.dir, name)),
+    );
+    for (const name of gone) this.files.delete(name);
     const { kept, removed } = sweepOffloads(this.files, context);
     for (const name of removed) rmSync(join(this.dir, name), { force: true });
     this.files.clear();
     for (const [name, misses] of kept) this.files.set(name, misses);
     this.save();
+    appendFileSync(
+      join(this.dir, OFFLOAD_SWEEP_LOG),
+      `${JSON.stringify({
+        at: now.toISOString(),
+        session: this.session,
+        kept: [...kept.keys()],
+        deleted: removed,
+        gone,
+      })}\n`,
+    );
     return removed;
   }
 
