@@ -129,6 +129,7 @@ import {
 } from "./model-binding.js";
 import { PLATFORM_TOOL_NAMES, platformToolExposure } from "./recipe/agent.js";
 import { loadRecipeExtensionFactory } from "./recipe/extensions.js";
+import { embeddedSessionSettings } from "./recipe/session.js";
 import { recipeSkillMatcher } from "./recipe/skills.js";
 import {
   bindRecipeExtensionFactory,
@@ -1143,7 +1144,7 @@ async function createSessionForAgent(
       opts.settingsManager ?? SettingsManager.create(cwd, recipe.recipeDir);
     const settingsManager = sessionSettingsManager(
       baseSettingsManager,
-      recipe.sessionConfig?.settings,
+      embeddedSessionSettings(recipe.sessionConfig),
     );
     const offeredSkillPaths = [
       ...(opts.materializedSkillPaths ?? recipe.skillPaths),

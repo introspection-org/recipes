@@ -579,6 +579,37 @@ export function parseRecipeAgentSessionConfig(
   return Object.keys(parsed).length > 0 ? parsed : undefined;
 }
 
+/**
+ * Compaction when the model edits its own context: kept on, so Pi's overflow
+ * recovery still runs, and pinned at Pi 1.10's last-resort defaults so a later
+ * Pi default cannot summarize what the model manages itself.
+ */
+const EDITING_COMPACTION = {
+  enabled: true,
+  reserveTokens: 16384,
+  keepRecentTokens: 20000,
+};
+
+/**
+ * The Pi settings an embedded session applies: the agent's own, under the
+ * pinned compaction when `session.context` edits. `pi --recipe` cannot set
+ * settings, so it keeps the host's.
+ */
+export function embeddedSessionSettings(
+  config: RecipeAgentSessionConfig | undefined,
+): Record<string, unknown> | undefined {
+  const settings = config?.settings;
+  const editing = config?.context?.editing;
+  if (!editing || editing === "off") return settings;
+  return {
+    ...settings,
+    compaction: {
+      ...EDITING_COMPACTION,
+      ...(settings?.compaction as Record<string, unknown> | undefined),
+    },
+  };
+}
+
 export function mergeRecipeAgentSessionConfig(
   base: RecipeAgentSessionConfig | undefined,
   overlay: RecipeAgentSessionConfig | undefined,

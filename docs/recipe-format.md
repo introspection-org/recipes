@@ -282,7 +282,12 @@ needed. Every field is optional and off by default. It is applied by the
 Recipe runtime's own hooks, in an embedded session and under `pi --recipe`
 alike, and an agent's block replaces its parent's whole.
 
-`editing` is how the model may edit its own context.
+`editing` is how the model may edit its own context. With any mode but `off`,
+compaction stays on only as a last resort: `session.compaction` defaults to
+`enabled: true`, `reserve_tokens: 16384` and `keep_recent_tokens: 20000` (Pi
+1.10's defaults, pinned so a later Pi default cannot summarize what the model
+manages), and any value the agent sets wins. Turning it off with
+`enabled: false` also turns off Pi's recovery from a context overflow.
 
 - `off` offers nothing.
 - `tool` adds the session-generated `context` tool. `list` shows the context's

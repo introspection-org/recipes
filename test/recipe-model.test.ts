@@ -16,6 +16,7 @@ import {
   RecipeModelConfigError,
 } from "../src/recipe/model.js";
 import {
+  embeddedSessionSettings,
   mergeRecipeAgentSessionConfig,
   parseRecipeAgentSessionConfig,
 } from "../src/recipe/session.js";
@@ -181,6 +182,30 @@ describe("parseRecipeAgentSessionConfig", () => {
         compaction: { reserveTokens: 2048 },
       },
     });
+  });
+
+  it("pins last-resort compaction in an embedded session that edits context, under the agent's own values", () => {
+    const pinned = {
+      enabled: true,
+      reserveTokens: 16384,
+      keepRecentTokens: 20000,
+    };
+    const compaction = (session: Record<string, unknown>) =>
+      embeddedSessionSettings(parseRecipeAgentSessionConfig("test", session))
+        ?.compaction;
+
+    expect(compaction({ context: { editing: "files" } })).toEqual(pinned);
+    expect(
+      compaction({
+        context: { editing: "transcript" },
+        compaction: { enabled: false, reserve_tokens: 4096 },
+      }),
+    ).toEqual({ ...pinned, enabled: false, reserveTokens: 4096 });
+    expect(compaction({ context: { meter: true } })).toBeUndefined();
+    expect(
+      parseRecipeAgentSessionConfig("test", { context: { editing: "files" } })
+        ?.settings,
+    ).toBeUndefined();
   });
 
   it("maps compaction model overrides and instructions", () => {
