@@ -2,26 +2,21 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createRecipesExtension } from "../src/pi-extension.js";
-import { createMockExtensionAPI } from "./helpers/mock-extension.js";
+import {
+  extensionContext,
+  startRecipeAgent,
+} from "./helpers/recipes-extension.js";
 
 /** `pi --recipe <recipe> --agent main` in `project`, with `session.context` set to `context`. */
 async function start(root: string, context: string[], extra: string[] = []) {
   const recipeDir = join(root, "recipe");
   const projectDir = join(root, "project");
-  mkdirSync(join(recipeDir, "defs"), { recursive: true });
-  mkdirSync(projectDir, { recursive: true });
-  writeFileSync(
-    join(recipeDir, "package.json"),
-    JSON.stringify({
+  const files = {
+    "package.json": JSON.stringify({
       name: "demo",
-      version: "1.0.0",
-      pi: { agents: ["defs/*.yaml"] },
+      pi: { agents: ["*.yaml"] },
     }),
-  );
-  writeFileSync(
-    join(recipeDir, "defs", "main.yaml"),
-    [
+    "main.yaml": [
       "name: main",
       "ai:",
       "  model: anthropic/claude-haiku-5-5",
@@ -31,29 +26,17 @@ async function start(root: string, context: string[], extra: string[] = []) {
       ...extra,
       "tools: [read]",
     ].join("\n"),
-  );
+  };
+  mkdirSync(projectDir, { recursive: true });
+  mkdirSync(recipeDir, { recursive: true });
+  for (const [name, body] of Object.entries(files))
+    writeFileSync(join(recipeDir, name), body);
   const notify = vi.fn();
   const ctx = {
-    cwd: projectDir,
-    hasUI: true,
-    ui: { notify, setWidget: vi.fn() },
+    ...extensionContext(projectDir, notify),
     sessionManager: { getSessionId: () => "s1", getBranch: () => [] },
-    modelRegistry: {
-      find: vi.fn((provider: string, id: string) => ({ provider, id })),
-      getApiKeyAndHeaders: vi.fn(async () => ({
-        ok: true,
-        apiKey: "test-key",
-      })),
-    },
-  } as any;
-  const pi = createMockExtensionAPI();
-  pi.flagValues.set("recipe", recipeDir);
-  pi.flagValues.set("agent", "main");
-  createRecipesExtension()(pi);
-  await pi.emitExtensionEvent(
-    { type: "session_start", reason: "startup" } as any,
-    ctx,
-  );
+  };
+  const pi = await startRecipeAgent(recipeDir, ctx);
   return { pi, ctx, notify };
 }
 

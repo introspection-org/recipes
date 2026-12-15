@@ -18,6 +18,10 @@ import { REVIEW_SKILL } from "../src/agent-tool/reviewer.js";
 import { createRecipesExtension } from "../src/pi-extension.js";
 import { createMockExtensionAPI } from "./helpers/mock-extension.js";
 import {
+  extensionContext,
+  startRecipeAgent,
+} from "./helpers/recipes-extension.js";
+import {
   installSlackRecipeConnector,
   SLACK_RECIPE_CHANNEL_PACKAGE,
 } from "./helpers/recipe-connectors.js";
@@ -31,21 +35,6 @@ const CLOCK = {
 
 beforeEach(() => {});
 
-function extensionContext(cwd: string, notify = vi.fn()) {
-  return {
-    cwd,
-    hasUI: true,
-    ui: { notify, setWidget: vi.fn() },
-    modelRegistry: {
-      find: vi.fn((provider: string, id: string) => ({ provider, id })),
-      getApiKeyAndHeaders: vi.fn(async () => ({
-        ok: true,
-        apiKey: "test-key",
-      })),
-    },
-  } as any;
-}
-
 /**
  * Starts the Recipes extension on `recipeDir`'s `main` agent, as `pi --recipe
  * <dir> --agent main` would in `projectDir`.
@@ -57,15 +46,7 @@ async function startMainAgent(
 ) {
   const notify = vi.fn();
   const ctx = extensionContext(projectDir, notify);
-  const pi = createMockExtensionAPI();
-  pi.flagValues.set("recipe", recipeDir);
-  pi.flagValues.set("agent", "main");
-
-  createRecipesExtension({ env })(pi);
-  await pi.emitExtensionEvent(
-    { type: "session_start", reason: "startup" } as any,
-    ctx,
-  );
+  const pi = await startRecipeAgent(recipeDir, ctx, { env });
   return { pi, notify, ctx };
 }
 
@@ -1302,15 +1283,7 @@ describe("Recipes extension for Pi", () => {
         reload,
         waitForIdle,
       } as any;
-      const pi = createMockExtensionAPI();
-      pi.flagValues.set("recipe", recipeDir);
-      pi.flagValues.set("agent", "main");
-
-      createRecipesExtension()(pi);
-      await pi.emitExtensionEvent(
-        { type: "session_start", reason: "startup" } as any,
-        ctx,
-      );
+      const pi = await startRecipeAgent(recipeDir, ctx);
 
       mkdirSync(join(recipeDir, "skills", "new-skill"), { recursive: true });
       writeFileSync(

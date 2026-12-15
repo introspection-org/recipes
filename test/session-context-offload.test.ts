@@ -7,14 +7,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
-import {
-  createAssistantMessageEventStream,
-  type AssistantMessage,
-} from "@earendil-works/pi-ai/compat";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { contextNote } from "../src/context/index.js";
+import {
+  contextNote,
+  registerContextManagement,
+} from "../src/context/index.js";
 import {
   OFFLOAD_MANIFEST,
   OffloadManifest,
@@ -27,85 +25,48 @@ import {
   sweepOffloads,
 } from "../src/context/offload.js";
 import { OUTPUTS_DIR_ENV } from "../src/outputs.js";
-import { resolveRecipe } from "../src/recipe/resolve.js";
 import {
   offloadLimits,
   parseRecipeAgentSessionConfig,
+  type RecipeContextConfig,
 } from "../src/recipe/session.js";
+import type { RecipeSessionHandle } from "../src/session.js";
+import { createMockExtensionAPI } from "./helpers/mock-extension.js";
 import {
-  createAgentSession,
-  type RecipeSessionHandle,
-} from "../src/session.js";
-import { cleanEnv, writeFixtureRecipe } from "../src/test-utils.js";
+  answer,
+  bashCalls,
+  call,
+  contextAgent,
+  message,
+  recipeSessions,
+  sent,
+  type Part,
+} from "./helpers/recipe-session.js";
 
-type Part = AssistantMessage["content"][number];
-
-function message(content: Part[]): AssistantMessage {
-  return {
-    role: "assistant",
-    content,
-    api: "anthropic-messages",
-    provider: "anthropic",
-    model: "claude-haiku-5-5",
-    usage: {
-      input: 0,
-      output: 10,
-      cacheRead: 0,
-      cacheWrite: 0,
-      totalTokens: 10,
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-    },
-    stopReason: content.some((part) => part.type === "toolCall")
-      ? "toolUse"
-      : "stop",
-    timestamp: Date.now(),
-  };
-}
-
-const call = (id: string, name: string, args: Record<string, unknown>): Part =>
-  ({ type: "toolCall", id, name, arguments: args }) as Part;
-
-const sent = (messages: readonly unknown[]): string =>
-  JSON.stringify(
-    (messages as { role: string; content?: unknown }[]).map(
-      ({ role, content }) => ({ role, content }),
-    ),
-  );
-
-/** Answers request n with `reply(n, request)`, or "done", recording each request. */
+/** Answers request n with a call from `reply(n, request)`, or "done", recording each request. */
 function drive(
   handle: RecipeSessionHandle,
   requests: string[],
   reply: (n: number, request: string) => Part[] | undefined,
   systems: string[] = [],
 ): void {
-  handle.session.agent.streamFunction = (_model, context) => {
-    const request = sent(context.messages);
-    requests.push(request);
-    systems.push(
-      JSON.stringify(
-        (context as { systemPrompt?: unknown }).systemPrompt ??
+  answer(
+    handle,
+    (n) => {
+      const parts = reply(n, requests[n]!);
+      return parts ? message(parts) : undefined;
+    },
+    (context) => {
+      requests.push(sent(context.messages));
+      systems.push(
+        JSON.stringify(
           (context.messages as { role: string }[]).filter(
             (m) => m.role === "system",
           ),
-      ),
-    );
-    const next = message(
-      reply(requests.length - 1, request) ?? [
-        { type: "text", text: "done" } as Part,
-      ],
-    );
-    const stream = createAssistantMessageEventStream();
-    queueMicrotask(() => {
-      stream.push({ type: "start", partial: { ...next, content: [] } });
-      stream.push({
-        type: "done",
-        reason: next.stopReason === "toolUse" ? "toolUse" : "stop",
-        message: next,
-      });
-    });
-    return stream;
-  };
+        ),
+      );
+    },
+  );
 }
 
 describe("session.context.offload format", () => {
@@ -196,27 +157,10 @@ describe("session.context.offload format", () => {
 });
 
 describe("session.context.offload tools", () => {
-  const cleanups: Array<() => void> = [];
-  afterEach(() => {
-    for (const cleanup of cleanups.splice(0)) cleanup();
-  });
-  const resolveWith = (tools: string) => {
-    const created = writeFixtureRecipe();
-    cleanups.push(created.cleanup);
-    writeFileSync(
-      join(created.recipeDir, "agents", "agent.yaml"),
-      [
-        "name: agent",
-        "ai:",
-        "  model: anthropic/claude-haiku-5-5",
-        `tools: ${tools}`,
-        "session:",
-        "  context:",
-        "    offload: true",
-      ].join("\n"),
-    );
-    return () => resolveRecipe({ recipeDir: created.recipeDir });
-  };
+  const sessions = recipeSessions();
+  afterEach(() => sessions.dispose());
+  const resolveWith = (tools: string) =>
+    sessions.resolves(contextAgent(tools, ["offload: true"]));
 
   it.each(["[bash]", "[read]", "{include: ['*'], exclude: [bash]}"])(
     "accepts tools %s",
@@ -328,6 +272,70 @@ describe("offloading a result", () => {
   });
 });
 
+describe("offloading any tool's result", () => {
+  let cwd: string;
+  beforeEach(() => {
+    cwd = mkdtempSync(join(tmpdir(), "recipe-offload-tool-"));
+  });
+  afterEach(() => rmSync(cwd, { recursive: true, force: true }));
+
+  const resultOf = async (
+    toolName: string,
+    content: unknown[],
+    input: Record<string, unknown> = {},
+  ) => {
+    const pi = createMockExtensionAPI();
+    const config: RecipeContextConfig = {
+      meter: false,
+      editing: "off",
+      offload: { mode: "on" },
+    };
+    registerContextManagement(pi, () => config);
+    const [result] = await pi.emitExtensionEvent(
+      {
+        type: "tool_result",
+        toolName,
+        toolCallId: "call-9",
+        input,
+        content,
+        isError: false,
+        details: undefined,
+      } as never,
+      { cwd, sessionManager: { getSessionId: () => "s1" } } as never,
+    );
+    return result as { content: { type: string; text?: string }[] } | undefined;
+  };
+
+  it("offloads an MCP tool's text and keeps its image", async () => {
+    const body = Array.from({ length: 3000 }, (_, i) => `hit ${i}`).join("\n");
+    const image = { type: "image", data: "AAAA", mimeType: "image/png" };
+    const result = await resultOf("docs_search", [
+      { type: "text", text: body },
+      image,
+    ]);
+
+    const file = join(cwd, "outputs", ".tool-outputs", "call-9.txt");
+    expect(readFileSync(file, "utf8")).toBe(body);
+    expect(result!.content[0]!.text).toContain("hit 0\n");
+    expect(result!.content[0]!.text).toContain("hit 2999");
+    expect(result!.content[0]!.text).toContain(
+      "saved to outputs/.tool-outputs/call-9.txt",
+    );
+    expect(result!.content[1]).toEqual(image);
+  });
+
+  it("leaves a small result, and a read of an offloaded file, as they are", async () => {
+    expect(
+      await resultOf("docs_search", [{ type: "text", text: "small" }]),
+    ).toBeUndefined();
+    expect(
+      await resultOf("read", [{ type: "text", text: "x".repeat(20_000) }], {
+        path: "outputs/.tool-outputs/call-1.txt",
+      }),
+    ).toBeUndefined();
+  });
+});
+
 describe("sweeping offloaded files", () => {
   let dir: string;
   beforeEach(() => {
@@ -399,8 +407,7 @@ describe("sweeping offloaded files", () => {
 });
 
 describe("session.context.offload in a session", () => {
-  const cleanups: Array<() => void> = [];
-  const handles: RecipeSessionHandle[] = [];
+  const sessions = recipeSessions();
   const saved = process.env[OUTPUTS_DIR_ENV];
 
   beforeEach(() => {
@@ -408,50 +415,19 @@ describe("session.context.offload in a session", () => {
   });
 
   afterEach(async () => {
-    for (const handle of handles.splice(0)) await handle.dispose();
-    for (const cleanup of cleanups.splice(0)) cleanup();
+    await sessions.dispose();
     if (saved === undefined) delete process.env[OUTPUTS_DIR_ENV];
     else process.env[OUTPUTS_DIR_ENV] = saved;
   });
 
-  function fixture(context: string[]) {
-    const created = writeFixtureRecipe();
-    cleanups.push(created.cleanup);
-    writeFileSync(
-      join(created.recipeDir, "agents", "agent.yaml"),
-      [
-        "name: agent",
-        "ai:",
-        "  model: anthropic/claude-haiku-5-5",
-        "tools: [bash]",
-        "session:",
-        "  context:",
-        ...context.map((line) => `    ${line}`),
-      ].join("\n"),
-    );
-    return created;
-  }
-
-  async function open(
-    created: ReturnType<typeof writeFixtureRecipe>,
-    sessionManager?: SessionManager,
-  ): Promise<RecipeSessionHandle> {
-    const credentials = new InMemoryCredentialStore();
-    await credentials.modify("anthropic", async () => ({
-      type: "api_key",
-      key: "test-key",
-    }));
-    const handle = await createAgentSession({
-      recipe: resolveRecipe({ recipeDir: created.recipeDir }),
-      cwd: created.workspaceDir,
-      credentials,
-      env: cleanEnv(),
-      runController: null,
-      ...(sessionManager ? { sessionManager } : {}),
-    });
-    handles.push(handle);
-    return handle;
-  }
+  const fixture = (context: string[]) =>
+    sessions.fixture(contextAgent("[bash]", context));
+  const open = sessions.open;
+  const tempDir = (prefix: string) => {
+    const dir = mkdtempSync(join(tmpdir(), prefix));
+    sessions.cleanup(() => rmSync(dir, { recursive: true, force: true }));
+    return dir;
+  };
 
   // 1,500 lines of 6 chars: about 2,250 tokens, over the default 2,000.
   const big = { command: "seq 10001 11500" };
@@ -497,8 +473,7 @@ describe("session.context.offload in a session", () => {
 
   it("saves every line of a result Pi cut, and shows its start and end", async () => {
     const created = fixture(["offload: auto"]);
-    const persisted = mkdtempSync(join(tmpdir(), "recipe-persisted-outputs-"));
-    cleanups.push(() => rmSync(persisted, { recursive: true, force: true }));
+    const persisted = tempDir("recipe-persisted-outputs-");
     process.env[OUTPUTS_DIR_ENV] = persisted;
     const handle = await open(created);
     const requests: string[] = [];
@@ -543,8 +518,7 @@ describe("session.context.offload in a session", () => {
 
   it("finds its files and their pointers again when the session resumes", async () => {
     const created = fixture(["offload: true"]);
-    const sessionDir = mkdtempSync(join(tmpdir(), "recipe-offload-sessions-"));
-    cleanups.push(() => rmSync(sessionDir, { recursive: true, force: true }));
+    const sessionDir = tempDir("recipe-offload-sessions-");
     const dir = join(created.workspaceDir, "outputs", ".tool-outputs");
     const file = join(dir, "t1.txt");
 
@@ -552,7 +526,7 @@ describe("session.context.offload in a session", () => {
       created,
       SessionManager.create(created.workspaceDir, sessionDir),
     );
-    drive(first, [], (n) => (n === 0 ? [call("t1", "bash", big)] : undefined));
+    answer(first, (n) => (n === 0 ? bashCalls(big.command)[0] : undefined));
     await first.session.prompt("go");
     const sessionFile = first.session.sessionManager.getSessionFile()!;
     const sessionId = first.session.sessionManager.getSessionId();
