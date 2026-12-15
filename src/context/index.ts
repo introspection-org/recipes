@@ -36,16 +36,9 @@ import {
 } from "./offload.js";
 
 export const CONTEXT_TOOL_NAME = "context";
-export const DEFAULT_TRANSCRIPT_PATH = ".context/transcript.json";
-export const DEFAULT_FILES_PATH = ".context";
-
-/** Where `editing: transcript` writes its file, or `editing: files` its folder. */
-export function contextPath(config: RecipeContextConfig): string {
-  return (
-    config.transcriptPath ??
-    (config.editing === "files" ? DEFAULT_FILES_PATH : DEFAULT_TRANSCRIPT_PATH)
-  );
-}
+/** The editable copy of the context, rebuilt every turn and kept out of the outputs folder. */
+const CONTEXT_FOLDER = ".context";
+const TRANSCRIPT_PATH = `${CONTEXT_FOLDER}/transcript.json`;
 
 const CHARS_PER_TOKEN = 4;
 const PREVIEW_CHARS = 100;
@@ -118,7 +111,6 @@ function estimateTokens(text: string): number {
 /** What the model is told the harness does with its context, or undefined when it does nothing. */
 export function contextNote(
   config: RecipeContextConfig,
-  transcriptPath: string,
   offload: { folder: string; model?: string } = {
     folder: `outputs/${OFFLOAD_FOLDER}`,
   },
@@ -143,14 +135,14 @@ export function contextNote(
   }
   if (config.editing === "transcript") {
     lines.push(
-      `Your editable context is stored in ${transcriptPath}. The framework writes it after every turn. ` +
+      `Your editable context is stored in ${TRANSCRIPT_PATH}. The framework writes it after every turn. ` +
         "You can edit it to remove or shorten anything; if the file changes, your version is what gets sent next. " +
         'Keep each item\'s "id" on the items you keep; a new item without an id takes the place of the items you removed just before it.',
     );
   }
   if (config.editing === "files") {
     lines.push(
-      `Your context is in ${transcriptPath}/, one plain-text file per entry, listed in ${transcriptPath}/index.md and rewritten before every request. ` +
+      `Your context is in ${CONTEXT_FOLDER}/, one plain-text file per entry, listed in ${CONTEXT_FOLDER}/index.md and rewritten before every request. ` +
         "You can shorten an entry by editing its file, or drop it by emptying the file, with your file tools; changes apply from your next turn. " +
         "An assistant entry's file ends with one [call ...] line per tool call: emptying that entry's file and its calls' result files removes the calls too.",
     );
@@ -721,7 +713,7 @@ export function registerContextManagement(
     const current = config(ctx);
     if (current) forSession(ctx);
     const content = current
-      ? contextNote(current, contextPath(current), {
+      ? contextNote(current, {
           folder: shownPath(ctx.cwd, offloadDir(ctx.cwd)),
           ...(ctx.model
             ? { model: `${ctx.model.provider}/${ctx.model.id}` }
@@ -790,7 +782,7 @@ export function registerContextManagement(
 
     const drafts: SessionBoundaryDraft[] = [];
     if (current.editing === "transcript" && transcript.sha) {
-      drafts.push(...transcriptDrafts(contextPath(current)));
+      drafts.push(...transcriptDrafts(TRANSCRIPT_PATH));
     }
     if (current.editing === "files" && folder.path) {
       const read = (name: string) => {
@@ -880,7 +872,7 @@ export function registerContextManagement(
     }
     if (current?.editing === "files") {
       forSession(ctx);
-      const path = resolve(ctx.cwd, contextPath(current));
+      const path = resolve(ctx.cwd, CONTEXT_FOLDER);
       mkdirSync(path, { recursive: true });
       for (const file of [...folder.files.map((f) => f.name), "index.md"]) {
         rmSync(join(path, file), { force: true });
@@ -899,7 +891,7 @@ export function registerContextManagement(
     }
     if (current?.editing !== "transcript") return undefined;
     forSession(ctx);
-    const path = resolve(ctx.cwd, contextPath(current));
+    const path = resolve(ctx.cwd, TRANSCRIPT_PATH);
     mkdirSync(dirname(path), { recursive: true });
     transcript.written = transcriptItems(
       event.messages as Message[],

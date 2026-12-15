@@ -306,7 +306,6 @@ describe("offloading a result", () => {
   it("tells the model the folder, and in auto mode to use it itself", () => {
     const on = contextNote(
       { meter: false, editing: "off", offload: { mode: "on" } },
-      "",
       { folder: "outputs/.tool-outputs" },
     );
     expect(on).toContain("above about 2000 tokens is saved in full");
@@ -320,7 +319,6 @@ describe("offloading a result", () => {
           modelOverrides: { "a/b": { maxResultTokens: 1000 } },
         },
       },
-      "",
       { folder: "/persist/.tool-outputs", model: "a/b" },
     );
     expect(auto).toContain(

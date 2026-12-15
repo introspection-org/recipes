@@ -344,7 +344,7 @@
     "valid": true,
     "files": {
       "package.json": "{\"name\":\"context-transcript\",\"pi\":{}}",
-      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    editing: transcript\n    transcript_path: .context/transcript.json\n    meter: true\n"
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    editing: transcript\n    meter: true\n"
     }
   },
   {
@@ -360,7 +360,7 @@
     "valid": true,
     "files": {
       "package.json": "{\"name\":\"context-files\",\"pi\":{}}",
-      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [read, edit, write]\nsession:\n  context:\n    editing: files\n    transcript_path: .context\n"
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [read, edit, write]\nsession:\n  context:\n    editing: files\n"
     }
   },
   {
@@ -449,6 +449,14 @@
     "files": {
       "package.json": "{\"name\":\"context-offload-override-key\",\"pi\":{}}",
       "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    offload:\n      model_overrides:\n        anthropic/claude-haiku-5-5:\n          min_chars: 100\n"
+    }
+  },
+  {
+    "name": "session context takes no transcript_path",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"context-transcript-path\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    editing: transcript\n    transcript_path: .context/transcript.json\n"
     }
   }
 ]

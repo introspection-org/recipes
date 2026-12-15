@@ -109,11 +109,10 @@ describe("session.context format", () => {
     expect(parse({})).toEqual({ meter: false, editing: "off" });
   });
 
-  it("reads an entry-files block with its folder", () => {
-    expect(parse({ editing: "files", transcript_path: "ctx" })).toEqual({
+  it("reads an entry-files block", () => {
+    expect(parse({ editing: "files" })).toEqual({
       meter: false,
       editing: "files",
-      transcriptPath: "ctx",
     });
   });
 
@@ -126,7 +125,10 @@ describe("session.context format", () => {
 
   it.each([
     [{ editing: "file" }, "editing: expected off, tool, transcript or files"],
-    [{ transcript_path: "t.json" }, "applies only when editing is transcript"],
+    [
+      { editing: "transcript", transcript_path: "t.json" },
+      "unsupported key(s): transcript_path",
+    ],
     [{ prune: "auto" }, "unsupported key(s): prune"],
     [{ size: 1 }, "unsupported key(s): size"],
     [{ meter: "on" }, "meter: expected boolean"],
@@ -137,11 +139,11 @@ describe("session.context format", () => {
 
 describe("contextNote", () => {
   it("says nothing when the harness does nothing", () => {
-    expect(contextNote(config({}), "t.json")).toBeUndefined();
+    expect(contextNote(config({}))).toBeUndefined();
   });
 
   it("names the entry folder and how to remove a call", () => {
-    const note = contextNote(config({ editing: "files" }), ".context");
+    const note = contextNote(config({ editing: "files" }));
     expect(note).toContain(
       "Your context is in .context/, one plain-text file per entry",
     );
@@ -149,12 +151,9 @@ describe("contextNote", () => {
   });
 
   it("names the transcript file and the meter", () => {
-    const note = contextNote(
-      config({ editing: "transcript", meter: true }),
-      "/freehand/transcript.json",
-    );
+    const note = contextNote(config({ editing: "transcript", meter: true }));
     expect(note).toContain(
-      "Your editable context is stored in /freehand/transcript.json",
+      "Your editable context is stored in .context/transcript.json",
     );
     expect(note).toContain("After each turn the framework appends one line");
   });
@@ -741,12 +740,9 @@ describe("session.context in a session", () => {
   });
 
   it("writes the transcript and sends the model's edit", async () => {
-    const { handle } = await open([
-      "editing: transcript",
-      "transcript_path: .ctx/transcript.json",
-    ]);
+    const { handle } = await open(["editing: transcript"]);
     const trim =
-      "python3 -c \"import json; p='.ctx/transcript.json'; d=json.load(open(p)); " +
+      "python3 -c \"import json; p='.context/transcript.json'; d=json.load(open(p)); " +
       "[i.update(content=[{'type':'text','text':'trimmed'}]) for i in d['items'] if i['role']=='toolResult']; " +
       "json.dump(d, open(p, 'w'))\"";
     const requests: string[] = [];
@@ -763,7 +759,7 @@ describe("session.context in a session", () => {
     await handle.session.prompt("go");
 
     expect(systems[0]).toContain(
-      "Your editable context is stored in .ctx/transcript.json",
+      "Your editable context is stored in .context/transcript.json",
     );
     expect(requests[1]).toContain("19999");
     expect(requests[2]).not.toContain("19999");

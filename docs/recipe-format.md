@@ -291,8 +291,7 @@ alike, and an agent's block replaces its parent's whole.
   tool result keeps its call, and an edited reply keeps its tool calls, so the
   request stays valid. `tools` MUST NOT name `context` for this.
 - `transcript` writes the conversation, before every request, to
-  `transcript_path` (default `.context/transcript.json`, relative to the
-  session's working directory) as `{"items": [...]}` in Pi's message format,
+  `.context/transcript.json` in the session's working directory as `{"items": [...]}` in Pi's message format,
   each item carrying the `id` of the session entry it came from. At the end of
   each turn the model's changes are saved as `context_edit` session entries,
   as `tool` saves them: an item left out is omitted, an item whose content
@@ -301,8 +300,8 @@ alike, and an agent's block replaces its parent's whole.
   not make a valid request, or that reorders items or changes one that is not
   a user, assistant, tool result or custom message, is refused with a note
   and the context stays as it was.
-- `files` writes, before every request, one plain-text file per entry to the
-  folder `transcript_path` (default `.context`), named
+- `files` writes, before every request, one plain-text file per entry to
+  `.context/` in the session's working directory, named
   `NNNN-<role>[-<tool>].md`, with an `index.md` listing each file's role,
   calls, size and a preview. An assistant entry's file ends with one
   `[call <id>] <name> <arguments>` line per tool call. At the end of each turn
@@ -313,6 +312,9 @@ alike, and an agent's block replaces its parent's whole.
   `[call]` line is removed and its result file emptied. New files are ignored.
   An `edit` or `write` to an entry file ends its result with a line saying
   the change applies from the next turn.
+
+`.context/` is rebuilt every turn and is not kept: it sits outside the outputs
+folder, and a resumed session rewrites it from the session file.
 
 The tools edit with: `transcript` needs `bash` in the agent's `tools`, and
 `files` needs `bash`, or `edit` and `write`. Omitted `tools` (Pi's defaults,
@@ -380,7 +382,6 @@ describe it. Edits are recorded as Pi
 | --------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `agent.session.context_invalid`                           | error    | `context` is not an object; `agent.session.context_key_unknown` reports another key.                                                                               |
 | `agent.session.context.editing_invalid`                   | error    | `editing` is not `off`, `tool`, `transcript` or `files`.                                                                                                           |
-| `agent.session.context.transcript_path_invalid`           | error    | `transcript_path` is empty, or set while `editing` is not `transcript` or `files`.                                                                                 |
 | `agent.session.context.tools_missing`                     | error    | `tools` lacks what `editing` edits with (`bash`, or for `files` `edit` and `write`), or `offload` reads with (`bash` or `read`).                                   |
 | `agent.session.context.meter_invalid`                     | error    | `meter` is not a boolean.                                                                                                                                          |
 | `agent.session.context.offload_invalid`                   | error    | `offload` is not a boolean, `on`, `off`, `auto` or a mapping; `agent.session.context.offload_key_unknown` reports an unknown key.                                  |

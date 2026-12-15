@@ -25,8 +25,6 @@ export interface RecipeContextConfig {
   /** A status line after each turn: context size, tokens and cost so far, time elapsed. */
   meter: boolean;
   editing: RecipeContextEditing;
-  /** `transcript`: the file's path; `files`: the folder's. Relative to the session's working directory. */
-  transcriptPath?: string;
   /** Large tool results leave the context for a file under the outputs folder. */
   offload?: RecipeContextOffload;
 }
@@ -271,12 +269,7 @@ function parseCompaction(
 
 function parseContext(context: string, value: unknown): RecipeContextConfig {
   const data = sessionObject(context, value);
-  assertKnownKeys(context, data, [
-    "meter",
-    "editing",
-    "transcript_path",
-    "offload",
-  ]);
+  assertKnownKeys(context, data, ["meter", "editing", "offload"]);
   const editing = data.editing ?? "off";
   if (
     editing !== "off" &&
@@ -288,26 +281,10 @@ function parseContext(context: string, value: unknown): RecipeContextConfig {
       `${context}.editing: expected off, tool, transcript or files`,
     );
   }
-  const transcriptPath = data.transcript_path;
-  if (transcriptPath !== undefined) {
-    if (typeof transcriptPath !== "string" || transcriptPath.trim() === "") {
-      throw new RecipeSessionConfigError(
-        `${context}.transcript_path: expected non-empty string`,
-      );
-    }
-    if (editing !== "transcript" && editing !== "files") {
-      throw new RecipeSessionConfigError(
-        `${context}.transcript_path: applies only when editing is transcript or files`,
-      );
-    }
-  }
   const offload = parseOffload(`${context}.offload`, data.offload);
   return {
     meter: optionalBoolean(context, "meter", data.meter) ?? false,
     editing,
-    ...(transcriptPath !== undefined
-      ? { transcriptPath: transcriptPath as string }
-      : {}),
     ...(offload ? { offload } : {}),
   };
 }

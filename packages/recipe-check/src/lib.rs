@@ -4477,14 +4477,13 @@ fn validate_session_context(
         value,
         path,
         "context",
-        &["meter", "editing", "transcript_path", "offload"],
+        &["meter", "editing", "offload"],
         &["meter"],
         &[],
         ctx,
     ) else {
         return;
     };
-    let text = |key: &str| context.get(key).and_then(JsonValue::as_str);
     let editing = match context.get("editing") {
         None => "off",
         Some(value) => match value.as_str() {
@@ -4500,23 +4499,6 @@ fn validate_session_context(
             }
         },
     };
-    if context.get("transcript_path").is_some() {
-        if !text("transcript_path").is_some_and(|path| !path.trim().is_empty()) {
-            ctx.error(
-                "agent.session.context.transcript_path_invalid",
-                path,
-                "Agent session.context.transcript_path must be a non-empty string",
-                None::<String>,
-            );
-        } else if editing != "transcript" && editing != "files" {
-            ctx.error(
-                "agent.session.context.transcript_path_invalid",
-                path,
-                "Agent session.context.transcript_path applies only when editing is transcript or files",
-                None::<String>,
-            );
-        }
-    }
     let offload = context
         .get("offload")
         .is_some_and(|value| validate_session_context_offload(value, path, ctx));
