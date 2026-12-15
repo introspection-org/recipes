@@ -299,7 +299,7 @@ describe("entry files", () => {
         replacement: {
           content: [
             { type: "text", text: "two" },
-            written[3]!.item.content![1],
+            (written[3]!.item.content as unknown[])[1],
           ],
         },
       },
@@ -336,7 +336,7 @@ describe("entry files", () => {
     expect(fileEdits(files, edited({ "0004-assistant.md": "" }))).toEqual([
       {
         targetId: "a2",
-        replacement: { content: [written[3]!.item.content![1]] },
+        replacement: { content: [(written[3]!.item.content as unknown[])[1]] },
       },
     ]);
   });
