@@ -409,12 +409,15 @@ export function meterLines(written: WrittenItem[]): string[] {
     .map(({ item }) => textOf(item.content));
 }
 
-/** The editable items, as one file each, numbered in context order; meter lines go to `meter.md` instead. */
-export function entryFiles(written: WrittenItem[]): EntryFile[] {
+/** The editable items, as one file each, numbered by their place in the session; meter lines go to `meter.md` instead. */
+export function entryFiles(
+  written: WrittenItem[],
+  ordinals?: ReadonlyMap<string, number>,
+): EntryFile[] {
   let n = 0;
   return written.flatMap(({ item, editable }) => {
     if (!editable || !item.id || isMeter(item)) return [];
-    n += 1;
+    n = Math.max(n + 1, ordinals?.get(item.id) ?? 0);
     const message = item as TranscriptItem & { toolName?: string };
     const parts = Array.isArray(message.content)
       ? (message.content as (Part & { id?: string; name?: string })[])
@@ -436,6 +439,25 @@ export function entryFiles(written: WrittenItem[]): EntryFile[] {
       },
     ];
   });
+}
+
+/**
+ * Each entry's place in the session, the meter left out: an entry file is
+ * numbered by it, so an omission leaves a gap rather than renaming every file
+ * after it, and a name the model read on an earlier turn still names the same
+ * entry.
+ */
+function entryOrdinals(ctx: ExtensionContext): Map<string, number> {
+  const ordinals = new Map<string, number>();
+  for (const entry of ctx.sessionManager?.getBranch?.() ?? []) {
+    const counted =
+      entry.type === "custom_message"
+        ? entry.customType !== "context-meter"
+        : entry.type === "message" &&
+          ["user", "assistant", "toolResult"].includes(entry.message.role);
+    if (counted) ordinals.set(entry.id, ordinals.size + 1);
+  }
+  return ordinals;
 }
 
 /**
@@ -961,7 +983,7 @@ export function registerContextManagement(
         event.messages as Message[],
         ctx.sessionManager?.buildSessionProjection?.().entries ?? [],
       );
-      const files = entryFiles(items);
+      const files = entryFiles(items, entryOrdinals(ctx));
       for (const file of files)
         writeFileSync(join(path, file.name), file.written);
       writeFileSync(join(path, "index.md"), entryIndex(files));

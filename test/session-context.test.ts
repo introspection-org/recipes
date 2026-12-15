@@ -754,6 +754,22 @@ describe("session.context in a session", () => {
     expect(requests.at(-1)).not.toContain("19999");
   });
 
+  it("keeps every entry file's name when an earlier entry is omitted", async () => {
+    const { handle } = await open(["editing: files"]);
+    const { requests } = await afterBigOutput(
+      handle,
+      "echo one",
+      ": > .context/0002-assistant.md; : > .context/0003-toolResult-bash.md",
+      "ls .context",
+    );
+    const listing = requests.at(-1)!;
+
+    // `ls` output: the omitted 0002 and 0003 leave a gap, and nothing moves.
+    expect(listing).toContain(
+      "0001-user.md\\n0004-assistant.md\\n0005-toolResult-bash.md",
+    );
+  });
+
   it("sends an entry file's shortened text, and adds a new file as a note", async () => {
     const { handle } = await open(["editing: files"]);
     const shorten =

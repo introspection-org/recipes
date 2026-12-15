@@ -308,7 +308,9 @@ context overflow. Under `pi --recipe` the host's settings apply.
   and the context stays as it was.
 - `files` writes, before every request, one plain-text file per entry to
   `.context/` in the session's working directory, named
-  `NNNN-<role>[-<tool>].md`, with an `index.md` listing each file's role,
+  `NNNN-<role>[-<tool>].md`, where `NNNN` is the entry's place in the session,
+  so a file keeps its name for the whole session and an omitted entry leaves a
+  gap, with an `index.md` listing each file's role,
   calls, size (calls included) and a preview. With `meter: true`, the meter's
   status lines are collected in `meter.md`, in order, rather than a file each;
   changes to it are ignored. An assistant entry's file ends with one
