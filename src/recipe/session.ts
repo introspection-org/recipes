@@ -342,41 +342,15 @@ function parseOffload(
     ...parseOffloadLimits(context, data),
   };
   if (data.model_overrides !== undefined) {
-    const overridesContext = `${context}.model_overrides`;
-    if (!isRecord(data.model_overrides)) {
-      throw new RecipeSessionConfigError(
-        `${overridesContext}: expected object`,
-      );
-    }
-    const overrides: Record<string, RecipeContextOffloadLimits> = {};
-    for (const [model, entry] of Object.entries(data.model_overrides)) {
-      const slash = model.indexOf("/");
-      if (
-        slash <= 0 ||
-        slash === model.length - 1 ||
-        /[\s:]/.test(model.slice(0, slash))
-      ) {
-        throw new RecipeSessionConfigError(
-          `${overridesContext} has invalid key "${model}": expected <provider>/<model_id>`,
-        );
-      }
-      const entryContext = `${overridesContext}["${model}"]`;
-      if (!isRecord(entry)) {
-        throw new RecipeSessionConfigError(`${entryContext}: expected object`);
-      }
-      assertKnownKeys(entryContext, entry, [
-        "max_result_tokens",
-        "keep_tokens",
-      ]);
-      const limits = parseOffloadLimits(entryContext, entry);
-      if (Object.keys(limits).length === 0) {
-        throw new RecipeSessionConfigError(
-          `${entryContext}: expected max_result_tokens or keep_tokens`,
-        );
-      }
-      overrides[model] = limits;
-    }
-    offload.modelOverrides = overrides;
+    offload.modelOverrides = parseModelOverrides(
+      `${context}.model_overrides`,
+      data.model_overrides,
+      ["max_result_tokens", "keep_tokens"],
+      (entryContext, entry) => {
+        const limits = parseOffloadLimits(entryContext, entry);
+        return Object.keys(limits).length > 0 ? limits : undefined;
+      },
+    );
   }
   for (const model of [
     undefined,
@@ -425,15 +399,23 @@ function parseCache(
   };
 }
 
-/** Keys are Pi's `<provider>/<model_id>`, matched case-sensitively. */
-function parseCompactionModelOverrides(
+/**
+ * `model_overrides`: keys are Pi's `<provider>/<model_id>`, matched
+ * case-sensitively, and each entry sets at least one of `keys`.
+ */
+function parseModelOverrides<T>(
   context: string,
   value: unknown,
-): Record<string, unknown> {
+  keys: string[],
+  parse: (
+    entryContext: string,
+    entry: Record<string, unknown>,
+  ) => T | undefined,
+): Record<string, T> {
   if (!isRecord(value)) {
     throw new RecipeSessionConfigError(`${context}: expected object`);
   }
-  const overrides: Record<string, unknown> = {};
+  const overrides: Record<string, T> = {};
   for (const [model, entry] of Object.entries(value)) {
     const slash = model.indexOf("/");
     if (
@@ -449,32 +431,42 @@ function parseCompactionModelOverrides(
     if (!isRecord(entry)) {
       throw new RecipeSessionConfigError(`${entryContext}: expected object`);
     }
-    assertKnownKeys(entryContext, entry, [
-      "reserve_tokens",
-      "keep_recent_tokens",
-    ]);
-    const parsed = definedObject({
-      reserveTokens: optionalInteger(
-        entryContext,
-        "reserve_tokens",
-        entry.reserve_tokens,
-        0,
-      ),
-      keepRecentTokens: optionalInteger(
-        entryContext,
-        "keep_recent_tokens",
-        entry.keep_recent_tokens,
-        0,
-      ),
-    });
-    if (!parsed) {
+    assertKnownKeys(entryContext, entry, keys);
+    const parsed = parse(entryContext, entry);
+    if (parsed === undefined) {
       throw new RecipeSessionConfigError(
-        `${entryContext}: expected reserve_tokens or keep_recent_tokens`,
+        `${entryContext}: expected ${keys.join(" or ")}`,
       );
     }
     overrides[model] = parsed;
   }
   return overrides;
+}
+
+function parseCompactionModelOverrides(
+  context: string,
+  value: unknown,
+): Record<string, unknown> {
+  return parseModelOverrides(
+    context,
+    value,
+    ["reserve_tokens", "keep_recent_tokens"],
+    (entryContext, entry) =>
+      definedObject({
+        reserveTokens: optionalInteger(
+          entryContext,
+          "reserve_tokens",
+          entry.reserve_tokens,
+          0,
+        ),
+        keepRecentTokens: optionalInteger(
+          entryContext,
+          "keep_recent_tokens",
+          entry.keep_recent_tokens,
+          0,
+        ),
+      }),
+  );
 }
 
 function parseImages(

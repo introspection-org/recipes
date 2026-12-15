@@ -341,14 +341,17 @@ session:
 `mode: on` and `auto` is `mode: auto`, each with the defaults; `false` or no
 `offload` is off.
 
-- `on`: a tool result whose text Pi estimates above `max_result_tokens`
-  (default 2000) is written whole to `.tool-outputs/<tool call id>.txt` in the
-  outputs folder. The context keeps `keep_tokens` (default 250) of it, half
-  from its start and half from its end, with one line between them naming the
-  file and its size. Images in the result stay. Error results are offloaded
-  too, since a failing command's output is often the largest. A `bash` result
-  Pi already cut to its tail is offloaded whatever its size, from the full
-  output Pi saved, so the file holds every line.
+- `on`: the result of any tool, MCP tools included, whose text Pi estimates
+  above `max_result_tokens` (default 2000) is written whole to
+  `.tool-outputs/<tool call id>.txt` in the outputs folder. The context keeps
+  `keep_tokens` (default 250) of it, half from its start and half from its
+  end, with one line between them naming the file and its size. Only text is
+  offloaded; images and other parts stay as they are. Error results are
+  offloaded too, since a failing command's output is often the largest. A call
+  whose `path` is in the folder, such as reading a file back, is not
+  offloaded again. A `bash` result Pi already cut to its tail is offloaded
+  whatever its size, from the full output Pi saved, so the file holds every
+  line, and Pi's temporary file is deleted.
 - `auto` does the same with `max_result_tokens` defaulting to 8000, and the
   system prompt also tells the model to send output it expects to be large
   straight to that folder and read only what it needs.

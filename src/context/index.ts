@@ -931,8 +931,7 @@ export function registerContextManagement(
     if (
       offloaded &&
       current.offload &&
-      event.toolName !== CONTEXT_TOOL_NAME &&
-      !readsOffloadedFile(event, ctx, offloaded.dir)
+      !namesOffloadedFile(event.input, ctx, offloaded.dir)
     ) {
       const model = ctx.model
         ? `${ctx.model.provider}/${ctx.model.id}`
@@ -978,14 +977,14 @@ export function registerContextManagement(
   return { tool, note };
 }
 
-/** A `read` of an offloaded file, whose result is not offloaded again. */
-function readsOffloadedFile(
-  event: { toolName: string; input: Record<string, unknown> },
+/** A call on a file in the offload folder, such as reading one back, whose result is not offloaded again. */
+function namesOffloadedFile(
+  input: Record<string, unknown>,
   ctx: ExtensionContext,
   dir: string,
 ): boolean {
-  const target = event.input.path;
-  if (event.toolName !== "read" || typeof target !== "string") return false;
+  const target = input.path;
+  if (typeof target !== "string") return false;
   return !relative(dir, resolve(ctx.cwd, target)).startsWith("..");
 }
 
