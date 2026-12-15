@@ -292,10 +292,15 @@ alike, and an agent's block replaces its parent's whole.
   request stays valid. `tools` MUST NOT name `context` for this.
 - `transcript` writes the conversation, before every request, to
   `transcript_path` (default `.context/transcript.json`, relative to the
-  session's working directory) as `{"items": [...]}` in Pi's message format.
-  When the model changes the file, its version is what gets sent, with later
-  messages appended to it; an edit that would not make a valid request is
-  refused with a note and the previous transcript is sent.
+  session's working directory) as `{"items": [...]}` in Pi's message format,
+  each item carrying the `id` of the session entry it came from. At the end of
+  each turn the model's changes are saved as `context_edit` session entries,
+  as `tool` saves them: an item left out is omitted, an item whose content
+  changed is replaced, and a new item without an `id` replaces the first
+  entry removed just before it, keeping that entry's role. An edit that would
+  not make a valid request, or that reorders items or changes one that is not
+  a user, assistant, tool result or custom message, is refused with a note
+  and the context stays as it was.
 
 `meter` adds one line to the conversation after each turn: the turn number,
 the context size, the tokens and cost so far, and the time elapsed.

@@ -90,7 +90,8 @@ export function contextNote(
   if (config.editing === "transcript") {
     lines.push(
       `Your editable context is stored in ${transcriptPath}. The framework writes it after every turn. ` +
-        "You can edit it to remove, shorten or reorganize anything; if the file changes, your version is what gets sent next.",
+        "You can edit it to remove or shorten anything; if the file changes, your version is what gets sent next. " +
+        'Keep each item\'s "id" on the items you keep; a new item without an id takes the place of the items you removed just before it.',
     );
   }
   if (config.editing === "tool") {
@@ -136,6 +137,140 @@ export function invalidTranscript(items: unknown): string | null {
   return open.size
     ? `tool calls without results: ${[...open].join(", ")}`
     : null;
+}
+
+/** One message in the transcript file; `id` names the session entry it came from. */
+export type TranscriptItem = Message & { id?: string };
+
+/** A transcript item the model may change: one entry's only message, of an editable kind. */
+export interface WrittenItem {
+  item: TranscriptItem;
+  editable: boolean;
+}
+
+export type TranscriptEdit = {
+  targetId: string;
+  replacement: { content: unknown } | null;
+};
+
+const textOf = (content: unknown) =>
+  typeof content === "string"
+    ? content
+    : Array.isArray(content)
+      ? (content as Part[])
+          .flatMap((part) =>
+            part?.type === "text" && part.text ? [part.text] : [],
+          )
+          .join("\n")
+      : "";
+
+/**
+ * The `context_edit`s that turn the transcript as written into the model's
+ * version, or why the model's version cannot be applied. An item keeps its
+ * entry by keeping its `id`; one left out is omitted; one whose content
+ * changed is replaced. A new item, without an `id`, takes the place of the
+ * first entry removed just before it.
+ */
+export function transcriptEdits(
+  written: WrittenItem[],
+  items: unknown,
+): { edits: TranscriptEdit[] } | { problem: string } {
+  const problem = invalidTranscript(
+    Array.isArray(items)
+      ? items.map((item) => {
+          if (!item || typeof item !== "object") return item;
+          const { id: _id, ...message } = item as TranscriptItem;
+          return message;
+        })
+      : items,
+  );
+  if (problem) return { problem };
+  const byId = new Map(written.map((w, index) => [w.item.id, { ...w, index }]));
+  const edits: TranscriptEdit[] = [];
+  let next = 0;
+  let added: string[] = [];
+  const close = (until: number) => {
+    const removed = written.slice(next, until);
+    for (const gone of removed) {
+      if (!gone.editable) return `${gone.item.id} cannot be removed`;
+    }
+    const host = removed[0];
+    if (added.length > 0 && !host)
+      return "a new item must stand where items were removed";
+    removed.forEach((gone, i) =>
+      edits.push({
+        targetId: gone.item.id!,
+        replacement:
+          i === 0 && added.length > 0 ? { content: added.join("\n\n") } : null,
+      }),
+    );
+    added = [];
+    next = until + 1;
+    return null;
+  };
+  for (const raw of items as TranscriptItem[]) {
+    if (raw.id === undefined) {
+      added.push(textOf(raw.content));
+      continue;
+    }
+    const known = byId.get(raw.id);
+    if (!known) return { problem: `unknown id ${raw.id}` };
+    if (known.index < next)
+      return { problem: `${raw.id} is out of order or repeated` };
+    const failed = close(known.index);
+    if (failed) return { problem: failed };
+    const { id: _id, ...message } = raw;
+    const { id: _written, ...before } = known.item;
+    if (JSON.stringify(message) === JSON.stringify(before)) continue;
+    if (!known.editable) return { problem: `${raw.id} cannot be edited` };
+    if (message.role !== before.role)
+      return { problem: `${raw.id} changed its role` };
+    edits.push({ targetId: raw.id, replacement: { content: message.content } });
+  }
+  const failed = close(written.length);
+  return failed ? { problem: failed } : { edits };
+}
+
+type ProjectedEntry = {
+  sourceEntry: { id: string; type: string; message?: { role?: string } };
+  messages: unknown[];
+};
+
+/**
+ * `messages` as transcript items, each naming the session entry Pi projected
+ * it from. An entry is editable when it is a user, assistant or tool result
+ * message or a custom message and gives one message; anything else, and a
+ * message no entry gave, must stay as written.
+ */
+export function transcriptItems(
+  messages: Message[],
+  projected: readonly ProjectedEntry[],
+): WrittenItem[] {
+  const sources = projected.flatMap((entry) =>
+    entry.messages.map((message) => ({
+      key: JSON.stringify(message),
+      entry: entry.sourceEntry,
+      editable:
+        entry.messages.length === 1 &&
+        (entry.sourceEntry.type === "custom_message" ||
+          (entry.sourceEntry.type === "message" &&
+            ["user", "assistant", "toolResult"].includes(
+              entry.sourceEntry.message?.role ?? "",
+            ))),
+    })),
+  );
+  let next = 0;
+  return messages.map((message, index) => {
+    const key = JSON.stringify(message);
+    const at = sources.findIndex((s, i) => i >= next && s.key === key);
+    if (at < 0)
+      return { item: { id: `fixed-${index}`, ...message }, editable: false };
+    next = at + 1;
+    return {
+      item: { id: sources[at]!.entry.id, ...message },
+      editable: sources[at]!.editable,
+    };
+  });
 }
 
 /** The part of Pi's `before_agent_start` event the note writes to. */
@@ -184,8 +319,48 @@ export function registerContextManagement(
     context: 0,
     started: Date.now(),
   };
-  let transcript = { sha: "", covered: 0, originals: 0 };
-  let edited: Message[] | null = null;
+  let transcript: { sha: string; path: string; written: WrittenItem[] } = {
+    sha: "",
+    path: "",
+    written: [],
+  };
+
+  // The model's changes to the transcript file, as session entries: its
+  // edits, or a note saying why they were not applied.
+  const transcriptDrafts = (shown: string): SessionBoundaryDraft[] => {
+    let raw: string;
+    try {
+      raw = readFileSync(transcript.path, "utf8");
+    } catch {
+      return [];
+    }
+    if (!raw || sha(raw) === transcript.sha) return [];
+    transcript.sha = sha(raw);
+    let result: ReturnType<typeof transcriptEdits>;
+    try {
+      result = transcriptEdits(
+        transcript.written,
+        (JSON.parse(raw) as { items?: unknown }).items,
+      );
+    } catch (error) {
+      result = { problem: (error as Error).message };
+    }
+    if ("problem" in result) {
+      return [
+        {
+          type: "custom_message",
+          customType: "context-transcript",
+          content: `[harness] ${shown} was edited but not applied (${result.problem}); your context is unchanged.`,
+          display: false,
+        },
+      ];
+    }
+    return result.edits.map((edit) => ({
+      type: "context_edit" as const,
+      targetId: edit.targetId,
+      replacement: edit.replacement as never,
+    }));
+  };
 
   // State belongs to one session: it starts over when the session changes,
   // read from each hook's context rather than a session_start handler of its own.
@@ -204,8 +379,7 @@ export function registerContextManagement(
       context: 0,
       started: Date.now(),
     });
-    transcript = { sha: "", covered: 0, originals: 0 };
-    edited = null;
+    transcript = { sha: "", path: "", written: [] };
   };
 
   const status = () =>
@@ -325,6 +499,11 @@ export function registerContextManagement(
     const edits = queued.splice(0);
 
     const drafts: SessionBoundaryDraft[] = [];
+    if (current.editing === "transcript" && transcript.sha) {
+      drafts.push(
+        ...transcriptDrafts(current.transcriptPath ?? DEFAULT_TRANSCRIPT_PATH),
+      );
+    }
     for (const edit of edits) {
       const target = entries.find((e) => e.id === edit.targetId);
       if (!target) continue;
@@ -370,10 +549,10 @@ export function registerContextManagement(
     return { entries: [...event.entries, ...drafts] };
   });
 
-  // The editable transcript: written before each request, and the model's
-  // version adopted when it changed the file, as Freehand adopts an edited
-  // transcript.json. An edit that would not make a valid request is refused
-  // with a note and the previous transcript is sent.
+  // The editable transcript: written before each request, each item naming
+  // the session entry it came from. The model's version is read back at the
+  // end of its turn and saved as Pi `context_edit` entries, so Pi's own
+  // projection sends it from then on and the session keeps every edit.
   pi.on("context", (event, ctx) => {
     const current = config(ctx);
     if (current?.editing !== "transcript") return undefined;
@@ -383,42 +562,19 @@ export function registerContextManagement(
       current.transcriptPath ?? DEFAULT_TRANSCRIPT_PATH,
     );
     mkdirSync(dirname(path), { recursive: true });
-    const messages = event.messages as Message[];
-    let note: string | null = null;
-    if (transcript.sha) {
-      let raw: string;
-      try {
-        raw = readFileSync(path, "utf8");
-      } catch {
-        raw = "";
-      }
-      if (raw && sha(raw) !== transcript.sha) {
-        let items: unknown;
-        try {
-          items = (JSON.parse(raw) as { items?: unknown }).items;
-        } catch (error) {
-          note = `[harness] ${current.transcriptPath ?? DEFAULT_TRANSCRIPT_PATH} was edited but could not be loaded (${(error as Error).message}); the previous transcript is used.`;
-        }
-        const problem = note ? null : invalidTranscript(items);
-        if (problem)
-          note = `[harness] ${current.transcriptPath ?? DEFAULT_TRANSCRIPT_PATH} was edited but could not be loaded (${problem}); the previous transcript is used.`;
-        if (!note) {
-          edited = items as Message[];
-          transcript.covered = transcript.originals;
-        }
-      }
-    }
-    const send: Message[] = edited
-      ? [...edited, ...messages.slice(transcript.covered)]
-      : [...messages];
-    const raw = JSON.stringify({ items: send }, null, 1);
+    transcript.written = transcriptItems(
+      event.messages as Message[],
+      ctx.sessionManager?.buildSessionProjection?.().entries ?? [],
+    );
+    const raw = JSON.stringify(
+      { items: transcript.written.map((w) => w.item) },
+      null,
+      1,
+    );
     writeFileSync(path, raw);
-    transcript = { ...transcript, sha: sha(raw), originals: messages.length };
-    if (note)
-      send.push({ role: "user", content: [{ type: "text", text: note }] });
-    return edited || note
-      ? { messages: send as typeof event.messages }
-      : undefined;
+    transcript.path = path;
+    transcript.sha = sha(raw);
+    return undefined;
   });
 
   return { tool, note };

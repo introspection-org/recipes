@@ -10,6 +10,8 @@ import {
   contextNote,
   invalidTranscript,
   pairedToolResults,
+  transcriptEdits,
+  type WrittenItem,
 } from "../src/context/index.js";
 import { resolveRecipe } from "../src/recipe/resolve.js";
 import {
@@ -162,6 +164,99 @@ describe("invalidTranscript", () => {
     expect(invalidTranscript([{ role: "assistant", content: [] }])).toContain(
       "first item",
     );
+  });
+});
+
+describe("transcriptEdits", () => {
+  const item = (
+    id: string,
+    role: string,
+    content: unknown,
+    editable = true,
+  ): WrittenItem => ({
+    item: {
+      id,
+      role,
+      content,
+      ...(role === "toolResult" ? { toolCallId: `c${id}` } : {}),
+    },
+    editable,
+  });
+  const written = [
+    item("u", "user", "go"),
+    item("a1", "assistant", [{ type: "toolCall", id: "ca1" }]),
+    item("a1r", "toolResult", [{ type: "text", text: "long output" }]),
+    item("a2", "assistant", [{ type: "toolCall", id: "ca2" }]),
+    item("r2", "toolResult", [{ type: "text", text: "more" }]),
+  ];
+  written[2]!.item.toolCallId = "ca1";
+  written[4]!.item.toolCallId = "ca2";
+  const as = (items: WrittenItem[]) => items.map((w) => ({ ...w.item }));
+
+  it("finds nothing to do in the file as written", () => {
+    expect(transcriptEdits(written, as(written))).toEqual({ edits: [] });
+  });
+
+  it("replaces an item whose content changed", () => {
+    const items = as(written);
+    items[2]!.content = [{ type: "text", text: "short" }];
+    expect(transcriptEdits(written, items)).toEqual({
+      edits: [
+        {
+          targetId: "a1r",
+          replacement: { content: [{ type: "text", text: "short" }] },
+        },
+      ],
+    });
+  });
+
+  it("omits removed items, and a new item takes the first one's place", () => {
+    const items = [
+      as(written)[0],
+      { role: "user", content: "SUMMARY" },
+      ...as(written).slice(3),
+    ];
+    expect(transcriptEdits(written, items)).toEqual({
+      edits: [
+        { targetId: "a1", replacement: { content: "SUMMARY" } },
+        { targetId: "a1r", replacement: null },
+      ],
+    });
+  });
+
+  it("refuses a new item with nothing removed before it", () => {
+    const items = [
+      ...as(written).slice(0, 3),
+      { role: "user", content: "note" },
+      ...as(written).slice(3),
+    ];
+    expect(transcriptEdits(written, items)).toEqual({
+      problem: "a new item must stand where items were removed",
+    });
+  });
+
+  it("refuses reordered, unknown and fixed items", () => {
+    const swapped = as(written);
+    [swapped[1], swapped[3]] = [swapped[3]!, swapped[1]!];
+    expect("problem" in transcriptEdits(written, swapped)).toBe(true);
+    const unknown = as(written);
+    unknown[4]!.id = "zz";
+    expect(transcriptEdits(written, unknown)).toEqual({
+      problem: "unknown id zz",
+    });
+    const fixed = [item("f", "user", "summary", false), ...written.slice(1)];
+    const changed = as(fixed);
+    changed[0]!.content = "other";
+    expect(transcriptEdits(fixed, changed)).toEqual({
+      problem: "f cannot be edited",
+    });
+  });
+
+  it("refuses a call left without its result", () => {
+    const items = as(written).filter((i) => i.id !== "r2");
+    expect(transcriptEdits(written, items)).toEqual({
+      problem: "tool calls without results: ca2",
+    });
   });
 });
 
@@ -432,5 +527,64 @@ describe("session.context in a session", () => {
     expect(requests[1]).toContain("19999");
     expect(requests[2]).not.toContain("19999");
     expect(requests[2]).toContain("trimmed");
+    // The edit is a session entry, so Pi's own projection sends it.
+    const sessionManager = handle.session.sessionManager;
+    const edits = sessionManager
+      .getEntries()
+      .filter((entry) => entry.type === "context_edit");
+    expect(edits.length).toBeGreaterThan(0);
+    const sent = sessionManager
+      .buildSessionProjection()
+      .messages.map((m) =>
+        JSON.stringify((m as { content?: unknown }).content),
+      );
+    expect(sent.join()).not.toContain("19999");
+  });
+
+  it("puts a summary in place of the items the model removed", async () => {
+    const { handle } = await open(["editing: transcript"]);
+    const summarise =
+      "python3 -c \"import json; p='.context/transcript.json'; d=json.load(open(p)); i=d['items']; " +
+      "d['items']=[i[0], {'role':'user','content':'SUMMARY: counted'}]+i[3:]; json.dump(d, open(p, 'w'))\"";
+    const requests: string[] = [];
+    script(
+      handle,
+      [
+        message([call("t1", "bash", { command: "seq 1 20000" })], 0),
+        message([call("t2", "bash", { command: summarise })], 0),
+      ],
+      requests,
+    );
+    await handle.session.prompt("go");
+
+    expect(requests[2]).not.toContain("19999");
+    expect(requests[2]).toContain("SUMMARY: counted");
+    // The summary takes the removed assistant entry's place, and the call that wrote it stays.
+    expect(requests[2]).toContain(
+      '"role":"assistant","content":[{"type":"text","text":"SUMMARY: counted"}]',
+    );
+    expect(requests[2]).toContain('"id":"t2"');
+  });
+
+  it("refuses an edit that would break the request, with a note", async () => {
+    const { handle } = await open(["editing: transcript"]);
+    const breakIt =
+      "python3 -c \"import json; p='.context/transcript.json'; d=json.load(open(p)); " +
+      "d['items']=[x for x in d['items'] if x['role']!='toolResult']; json.dump(d, open(p, 'w'))\"";
+    const requests: string[] = [];
+    script(
+      handle,
+      [
+        message([call("t1", "bash", { command: "seq 1 20000" })], 0),
+        message([call("t2", "bash", { command: breakIt })], 0),
+      ],
+      requests,
+    );
+    await handle.session.prompt("go");
+
+    expect(requests[2]).toContain("19999");
+    expect(requests[2]).toContain(
+      "was edited but not applied (tool calls without results",
+    );
   });
 });
