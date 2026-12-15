@@ -283,11 +283,12 @@ Recipe runtime's own hooks, in an embedded session and under `pi --recipe`
 alike, and an agent's block replaces its parent's whole.
 
 `editing` is how the model may edit its own context. With any mode but `off`,
-compaction stays on only as a last resort: `session.compaction` defaults to
-`enabled: true`, `reserve_tokens: 16384` and `keep_recent_tokens: 20000` (Pi
-1.10's defaults, pinned so a later Pi default cannot summarize what the model
-manages), and any value the agent sets wins. Turning it off with
-`enabled: false` also turns off Pi's recovery from a context overflow.
+an embedded session keeps compaction on only as a last resort: its Pi settings
+default to `enabled: true`, `reserve_tokens: 16384` and
+`keep_recent_tokens: 20000` (Pi 1.10's defaults, pinned so that a later Pi
+default cannot summarize what the model manages), and any `session.compaction`
+value the agent sets wins. `enabled: false` also turns off Pi's recovery from a
+context overflow. Under `pi --recipe` the host's settings apply.
 
 - `off` offers nothing.
 - `tool` adds the session-generated `context` tool. `list` shows the context's
