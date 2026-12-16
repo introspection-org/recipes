@@ -346,6 +346,29 @@ describe("offloading any tool's result", () => {
     expect(result!.content[1]).toEqual(image);
   });
 
+  it("creates the folder before telling the model, in auto mode, to write there", async () => {
+    const pi = createMockExtensionAPI();
+    registerContextManagement(pi, () => ({
+      meter: false,
+      editing: "off",
+      offload: { mode: "auto" },
+    }));
+    const event = { type: "before_agent_start", systemPromptOptions: {} };
+    await pi.emitExtensionEvent(
+      event as never,
+      {
+        cwd,
+        sessionManager: { getSessionId: () => "s1" },
+      } as never,
+    );
+
+    expect(existsSync(join(cwd, "outputs", ".tool-outputs"))).toBe(true);
+    expect(
+      (event.systemPromptOptions as { appendSystemPrompt?: string })
+        .appendSystemPrompt,
+    ).toContain("straight to a file in outputs/.tool-outputs/");
+  });
+
   it("leaves a small result, and a read of an offloaded file, as they are", async () => {
     expect(
       await resultOf("docs_search", [{ type: "text", text: "small" }]),

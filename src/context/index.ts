@@ -776,6 +776,9 @@ export function registerContextManagement(
   const note = (event: SystemPromptNoteEvent, ctx: ExtensionContext) => {
     const current = config(ctx);
     if (current) forSession(ctx);
+    // `auto` tells the model to redirect output into the folder, so it must exist before the first command.
+    if (current?.offload?.mode === "auto")
+      mkdirSync(offloadDir(ctx.cwd), { recursive: true });
     const content = current
       ? contextNote(current, {
           folder: shownPath(ctx.cwd, offloadDir(ctx.cwd)),
