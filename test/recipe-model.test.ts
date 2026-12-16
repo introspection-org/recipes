@@ -19,6 +19,7 @@ import {
   embeddedSessionSettings,
   mergeRecipeAgentSessionConfig,
   parseRecipeAgentSessionConfig,
+  resolveContextConfig,
 } from "../src/recipe/session.js";
 
 describe("parseRecipeAgentAiConfig", () => {
@@ -278,6 +279,34 @@ describe("parseRecipeAgentSessionConfig", () => {
         retry: { maxRetries: 2 },
         images: { autoResize: false },
       },
+    });
+  });
+
+  it("keeps the context keys a derived agent leaves out", () => {
+    const parent = parseRecipeAgentSessionConfig("parent", {
+      context: { editing: "files", offload: true, meter: true },
+    });
+    const merged = (child: Record<string, unknown>) =>
+      resolveContextConfig(
+        mergeRecipeAgentSessionConfig(
+          parent,
+          parseRecipeAgentSessionConfig("child", { context: child }),
+        )?.context,
+      );
+
+    expect(merged({ meter: false })).toEqual({
+      meter: false,
+      editing: "files",
+      offload: { mode: "on" },
+    });
+    expect(merged({ offload: "off" })).toEqual({
+      meter: true,
+      editing: "files",
+    });
+    expect(resolveContextConfig(parent?.context)).toEqual({
+      meter: true,
+      editing: "files",
+      offload: { mode: "on" },
     });
   });
 

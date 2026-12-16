@@ -14,6 +14,7 @@ import {
   RecipeSessionConfigError,
   type RecipeAgentSessionConfig,
   type RecipeContextConfig,
+  resolveContextConfig,
 } from "./session.js";
 import {
   assertRecipePathContained,
@@ -876,7 +877,10 @@ function readRecipeAgentSources(
     }
 
     const parsedTools = parseTools(data);
-    const missing = contextToolsMissing(sessionConfig?.context, parsedTools);
+    const missing = contextToolsMissing(
+      resolveContextConfig(sessionConfig?.context),
+      parsedTools,
+    );
     if (missing) {
       opts.onInvalidFile?.(
         path,

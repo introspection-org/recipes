@@ -24,6 +24,7 @@ import {
   offloadLimits,
   type RecipeAgentSessionConfig,
   type RecipeContextConfig,
+  resolveContextConfig,
 } from "../recipe/session.js";
 import type { ContextArguments } from "./arguments.js";
 import { CONTEXT_ARGUMENTS } from "./arguments.generated.js";
@@ -1192,7 +1193,7 @@ export function contextToolNames(session?: RecipeAgentSessionConfig): string[] {
 export function contextExtensions(
   session?: RecipeAgentSessionConfig,
 ): ExtensionFactory[] {
-  const config = session?.context;
+  const config = resolveContextConfig(session?.context);
   return [
     (pi) => {
       if (config) {
@@ -1236,7 +1237,10 @@ export function piContextManagement(): PiContextManagement {
     install(pi, load) {
       const management = registerContextManagement(
         pi,
-        (ctx) => load(pi, ctx.cwd)?.resolved.sessionConfig?.context,
+        (ctx) =>
+          resolveContextConfig(
+            load(pi, ctx.cwd)?.resolved.sessionConfig?.context,
+          ),
         { noteHook: false },
       );
       registerToolPairing(pi);

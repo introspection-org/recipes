@@ -29,6 +29,7 @@ import { OUTPUTS_DIR_ENV } from "../src/outputs.js";
 import {
   offloadLimits,
   parseRecipeAgentSessionConfig,
+  resolveContextConfig,
   type RecipeContextConfig,
 } from "../src/recipe/session.js";
 import type { RecipeSessionHandle } from "../src/session.js";
@@ -78,8 +79,10 @@ function drive(
 
 describe("session.context.offload format", () => {
   const parse = (block: unknown) =>
-    parseRecipeAgentSessionConfig("agent", { context: { offload: block } })
-      ?.context?.offload;
+    resolveContextConfig(
+      parseRecipeAgentSessionConfig("agent", { context: { offload: block } })
+        ?.context,
+    )?.offload;
 
   it.each([
     [true, { mode: "on" }],

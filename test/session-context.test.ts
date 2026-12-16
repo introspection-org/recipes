@@ -13,6 +13,7 @@ import {
 } from "../src/context/index.js";
 import {
   parseRecipeAgentSessionConfig,
+  resolveContextConfig,
   type RecipeContextConfig,
 } from "../src/recipe/session.js";
 import type { RecipeSessionHandle } from "../src/session.js";
@@ -35,7 +36,9 @@ const config = (fields: Partial<RecipeContextConfig>): RecipeContextConfig => ({
 
 describe("session.context format", () => {
   const parse = (block: unknown) =>
-    parseRecipeAgentSessionConfig("agent", { context: block })?.context;
+    resolveContextConfig(
+      parseRecipeAgentSessionConfig("agent", { context: block })?.context,
+    );
 
   it("defaults every field off", () => {
     expect(parse({})).toEqual({ meter: false, editing: "off" });

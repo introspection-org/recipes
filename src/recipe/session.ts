@@ -29,6 +29,29 @@ export interface RecipeContextConfig {
   offload?: RecipeContextOffload;
 }
 
+/**
+ * `session.context` as one agent file wrote it: only the keys it set, so an
+ * agent `from` another keeps the keys it leaves out. `offload: null` is an
+ * explicit `off`. Defaults apply once, in `resolveContextConfig`.
+ */
+export interface RecipeContextSettings {
+  meter?: boolean;
+  editing?: RecipeContextEditing;
+  offload?: RecipeContextOffload | null;
+}
+
+/** `session.context` with its defaults: no meter, no editing, no offload. Undefined when the agent set none. */
+export function resolveContextConfig(
+  settings: RecipeContextSettings | undefined,
+): RecipeContextConfig | undefined {
+  if (!settings) return undefined;
+  return {
+    meter: settings.meter ?? false,
+    editing: settings.editing ?? "off",
+    ...(settings.offload ? { offload: settings.offload } : {}),
+  };
+}
+
 /** The sizes `session.context.offload` sets, in the block or for one model. */
 export interface RecipeContextOffloadLimits {
   /** A tool result estimated above this many tokens is offloaded. */
@@ -76,8 +99,8 @@ export interface RecipeAgentSessionConfig {
   compactionInstructions?: string;
   /** `session.cache.retention`, applied as the `cacheRetention` request option. */
   cacheRetention?: RecipeCacheRetention;
-  /** `session.context`, applied by the context extension rather than Pi's settings. */
-  context?: RecipeContextConfig;
+  /** `session.context`, applied by the context extension rather than Pi's settings; see `resolveContextConfig`. */
+  context?: RecipeContextSettings;
 }
 
 export class RecipeSessionConfigError extends Error {
@@ -267,11 +290,12 @@ function parseCompaction(
   };
 }
 
-function parseContext(context: string, value: unknown): RecipeContextConfig {
+function parseContext(context: string, value: unknown): RecipeContextSettings {
   const data = sessionObject(context, value);
   assertKnownKeys(context, data, ["meter", "editing", "offload"]);
-  const editing = data.editing ?? "off";
+  const editing = data.editing;
   if (
+    editing !== undefined &&
     editing !== "off" &&
     editing !== "tool" &&
     editing !== "transcript" &&
@@ -282,10 +306,11 @@ function parseContext(context: string, value: unknown): RecipeContextConfig {
     );
   }
   const offload = parseOffload(`${context}.offload`, data.offload);
+  const meter = optionalBoolean(context, "meter", data.meter);
   return {
-    meter: optionalBoolean(context, "meter", data.meter) ?? false,
-    editing,
-    ...(offload ? { offload } : {}),
+    ...(meter !== undefined ? { meter } : {}),
+    ...(editing !== undefined ? { editing } : {}),
+    ...(data.offload !== undefined ? { offload: offload ?? null } : {}),
   };
 }
 
@@ -617,10 +642,15 @@ export function mergeRecipeAgentSessionConfig(
   if (!base) return overlay;
   if (!overlay) return base;
   const settings = mergeObjects(base.settings ?? {}, overlay.settings ?? {});
+  const context =
+    base.context && overlay.context
+      ? { ...base.context, ...overlay.context }
+      : (overlay.context ?? base.context);
   return {
     ...base,
     ...overlay,
     ...(Object.keys(settings).length > 0 ? { settings } : {}),
+    ...(context ? { context } : {}),
   };
 }
 
