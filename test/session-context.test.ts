@@ -395,6 +395,15 @@ describe("transcriptEdits", () => {
     ]);
   });
 
+  it("refuses a change to anything but content, such as a renamed tool call", () => {
+    const items = as(written);
+    items[3]!.content = [{ type: "toolCall", id: "renamed" }];
+    items[4]!.toolCallId = "renamed";
+    expect(transcriptEdits(written, items)).toEqual({
+      problem: "r2 changed toolCallId: only content can be edited",
+    });
+  });
+
   it("replaces an item whose content changed", () => {
     const items = as(written);
     items[2]!.content = [{ type: "text", text: "short" }];

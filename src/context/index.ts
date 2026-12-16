@@ -316,6 +316,20 @@ export function transcriptEdits(
     if (!known.editable) return { problem: `${raw.id} cannot be edited` };
     if (message.role !== before.role)
       return { problem: `${raw.id} changed its role` };
+    // Only content is saved, so a change elsewhere (a tool call id) would not reach the next request.
+    const changed = [
+      ...new Set([...Object.keys(message), ...Object.keys(before)]),
+    ]
+      .filter((key) => key !== "content")
+      .filter(
+        (key) =>
+          JSON.stringify((message as Record<string, unknown>)[key]) !==
+          JSON.stringify((before as Record<string, unknown>)[key]),
+      );
+    if (changed.length > 0)
+      return {
+        problem: `${raw.id} changed ${changed.join(", ")}: only content can be edited`,
+      };
     edits.push({
       targetId: raw.id,
       replacement: { content: withThinking(message.content, known.thinking) },
