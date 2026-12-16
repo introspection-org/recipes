@@ -6,7 +6,8 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
 
 import { outputsDir } from "../outputs.js";
 
@@ -77,8 +78,10 @@ const PI_TRUNCATION_NOTE =
 
 /**
  * A bash result Pi cut to its tail: the output it kept, the status after its
- * note (an exit code), and the file it saved the whole output to, when it
- * did. Undefined when Pi did not cut it.
+ * note (an exit code), and the file it saved the whole output to. Only Pi's
+ * own `details` say a result was cut and where its output went; the note in
+ * the text is matched only to split it off, since command output can print
+ * one too. Undefined when Pi did not cut it.
  */
 export function piTruncation(
   text: string,
@@ -87,14 +90,27 @@ export function piTruncation(
   const fromDetails = details as
     | { truncation?: { truncated?: boolean }; fullOutputPath?: string }
     | undefined;
-  const note = PI_TRUNCATION_NOTE.exec(text);
-  if (!note && !fromDetails?.truncation?.truncated) return undefined;
-  const fullOutputPath = fromDetails?.fullOutputPath ?? note?.[1];
+  if (fromDetails?.truncation?.truncated !== true) return undefined;
+  // Pi appends its note after the output, so the last match is Pi's.
+  const notes = [...text.matchAll(new RegExp(PI_TRUNCATION_NOTE, "g"))];
+  const note = notes.at(-1);
+  const fullOutputPath = fromDetails.fullOutputPath;
   return {
     kept: note ? text.slice(0, note.index) : text,
-    status: note ? text.slice(note.index + note[0].length) : "",
-    ...(fullOutputPath ? { fullOutputPath } : {}),
+    status: note ? text.slice(note.index! + note[0].length) : "",
+    ...(typeof fullOutputPath === "string" && isPiTempOutput(fullOutputPath)
+      ? { fullOutputPath }
+      : {}),
   };
+}
+
+/** A file Pi's bash tool writes its full output to: `pi-bash-*.log` directly in the system temp folder. */
+function isPiTempOutput(path: string): boolean {
+  return (
+    isAbsolute(path) &&
+    dirname(path) === tmpdir() &&
+    /^pi-bash-[0-9a-f]+\.log$/.test(basename(path))
+  );
 }
 
 /**
