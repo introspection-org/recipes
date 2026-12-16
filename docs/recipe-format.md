@@ -211,7 +211,8 @@ branch summaries, UI, shell, resource loading, persistence, networking,
 analytics, telemetry, and model-default settings are
 not portable session policy and remain host-owned or belong under `ai`.
 
-`session.cache` is described in [Prompt cache](#prompt-cache).
+`session.cache` is described in [Prompt cache](#prompt-cache), and
+`session.context` in [Context](#context).
 
 `tools` MUST NOT contain `agent`. The host materializes that session-generated
 tool for a session whose effective `subagents` list is non-empty and whose
@@ -266,6 +267,153 @@ it is willing to rewrite.
 | `agent.session.cache.retention_conflict`      | error    | The agent declares `session.cache.retention` and `ai.options.cache_retention` (or `model.cache_retention`).     |
 | `agent.ai.options.cache_retention_deprecated` | warning  | The agent declares `ai.options.cache_retention`; move it to `session.cache.retention`.                          |
 | `agent.model.cache_retention_deprecated`      | warning  | The agent declares `model.cache_retention`; move it to `session.cache.retention`.                               |
+
+### Context
+
+```yaml
+session:
+  context:
+    meter: true
+    editing: tool # off, tool, transcript or files
+```
+
+`session.context` keeps what each turn re-sends small, before compaction is
+needed. Every field is optional and off by default. It is applied by the
+Recipe runtime's own hooks, in an embedded session and under `pi --recipe`
+alike, and an agent's block replaces its parent's whole.
+
+`editing` is how the model may edit its own context. With any mode but `off`,
+an embedded session keeps compaction on only as a last resort: its Pi settings
+default to `enabled: true`, `reserve_tokens: 16384` and
+`keep_recent_tokens: 20000` (Pi 1.10's defaults, pinned so that a later Pi
+default cannot summarize what the model manages), and any `session.compaction`
+value the agent sets wins. `enabled: false` also turns off Pi's recovery from a
+context overflow. Under `pi --recipe` the host's settings apply.
+
+- `off` offers nothing.
+- `tool` adds the session-generated `context` tool. `list` shows the context's
+  size and every entry by id, role, size and a preview; `omit` drops entries
+  and `replace` swaps them for a shorter text, from the next turn. An edited
+  tool result keeps its call, and an edited reply keeps its tool calls, so the
+  request stays valid. `tools` MUST NOT name `context` for this.
+- `transcript` writes the conversation, before every request, to
+  `.context/transcript.json` in the session's working directory as `{"items": [...]}` in Pi's message format,
+  each item carrying the `id` of the session entry it came from. At the end of
+  each turn the model's changes are saved as `context_edit` session entries,
+  as `tool` saves them: an item left out is omitted, an item whose content
+  changed is replaced, and a new item without an `id` replaces the first
+  entry removed just before it, keeping that entry's role. An edit that would
+  not make a valid request, or that reorders items or changes one that is not
+  a user, assistant, tool result or custom message, is refused with a note
+  and the context stays as it was.
+- `files` writes, before every request, one plain-text file per entry to
+  `.context/` in the session's working directory, named
+  `NNNN-<role>[-<tool>].md`, where `NNNN` is the entry's place in the session,
+  so a file keeps its name for the whole session and an omitted entry leaves a
+  gap, with an `index.md` listing each file's role,
+  calls, size (calls included) and a preview. With `meter: true`, the meter's
+  status lines are collected in `meter.md`, in order, rather than a file each;
+  changes to it are ignored. An assistant entry's file ends with one
+  `[call <id>] <name> <arguments>` line per tool call. At the end of each turn
+  the model's changes are saved as `context_edit` entries: a changed file
+  replaces its entry's text and keeps its calls; an emptied or deleted file
+  omits its entry, except that a tool result becomes `[omitted]` and an
+  assistant entry keeps its calls. A call goes, with its result, when its
+  `[call]` line is removed and its result file emptied. A new file the model
+  adds is added to the context at the end of the turn as a note (a custom
+  message starting `[note: <file name>]`) and removed; from the next request it
+  is listed like any other entry. An empty new file is ignored.
+  An `edit` or `write` to an entry file ends its result with a line saying
+  the change applies from the next turn.
+
+In every mode, an edit may shorten the newest assistant entry the model saw
+but not remove it: an edit that would is dropped, with the tool results of
+its calls, the model's other edits are saved, and a note says the latest step
+was kept. A turn's new messages are told apart by the last assistant message,
+so removing it would count earlier messages again.
+
+`.context/` is rebuilt every turn and is not kept: it sits outside the outputs
+folder, and a resumed session rewrites it from the session file. A subagent
+runs in its parent's working directory, so its files go in a folder of its own,
+`.context/<session>/`, named for its session; the parent's files are left alone.
+
+The tools edit with: `transcript` needs `bash` in the agent's `tools`, and
+`files` needs `bash`, or `edit` and `write`. Omitted `tools` (Pi's defaults,
+or the parent's) are not checked.
+
+`meter` adds one line to the conversation after each turn: the turn number,
+the context size, the tokens and cost so far, and the time elapsed.
+
+#### Offload
+
+```yaml
+session:
+  context:
+    offload:
+      mode: auto # off, on or auto
+      max_result_tokens: 2000
+      keep_tokens: 250
+      model_overrides:
+        anthropic/claude-haiku-5-5:
+          max_result_tokens: 1000
+```
+
+`offload` moves large tool results out of the context into files. `true` is
+`mode: on` and `auto` is `mode: auto`, each with the defaults; `false` or no
+`offload` is off.
+
+- `on`: the result of any tool, MCP tools included, whose text Pi estimates
+  above `max_result_tokens` (default 2000) is written whole to
+  `.tool-outputs/<tool call id>.txt` in the outputs folder. The context keeps
+  `keep_tokens` (default 250) of it, half from its start and half from its
+  end, with one line between them naming the file and its size. Only text is
+  offloaded; images and other parts stay as they are. Error results are
+  offloaded too, since a failing command's output is often the largest. A call
+  whose `path` is in the folder, such as reading a file back, is not
+  offloaded again. A `bash` result Pi already cut to its tail is offloaded
+  whatever its size, from the full output Pi saved, so the file holds every
+  line, and Pi's temporary file is deleted.
+- `auto` does the same with `max_result_tokens` defaulting to 8000, and the
+  system prompt also tells the model to send output it expects to be large
+  straight to that folder and read only what it needs.
+
+`model_overrides`, keyed by Pi's exact `<provider>/<model_id>`, may set
+`max_result_tokens` and `keep_tokens` for one model; each falls back to the
+block's value, then the default. `keep_tokens` must be below
+`max_result_tokens` wherever both apply.
+
+The outputs folder is `outputs/` in the session's working directory, unless
+the runtime names its outputs folder in `INTROSPECTION_RUNTIME_OUTPUTS_DIR`.
+Use the folder the runtime persists, so a resumed agent still finds its files.
+
+Files are swept. The runtime lists the files it wrote in
+`.tool-outputs/.manifest.json`, by session, and after a compaction, after a
+turn that saved context edits, and when a session starts or resumes, reads
+the context as it will next be sent. A listed file whose path it does not
+mention, in a message or a compaction summary, for two sweeps in a row is
+deleted. A file the runtime did not write, such as one the model wrote there
+itself, is never deleted, and a listed file already gone is dropped from the
+list. Each sweep appends one JSON line to `.tool-outputs/.sweep.log`: its
+time, the session, and the files kept, deleted and already gone.
+
+Offloaded files are read back with `bash` or `read`, so the agent's `tools`
+must select one of them when listed.
+
+The system prompt tells the model what each enabled field does, after the
+agent's own instructions (a `replace` prompt included), so those need not
+describe it. Edits are recorded as Pi
+`context_edit` entries; the session file keeps every original message.
+
+| Code                                                      | Severity | Rule                                                                                                                                                               |
+| --------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `agent.session.context_invalid`                           | error    | `context` is not an object; `agent.session.context_key_unknown` reports another key.                                                                               |
+| `agent.session.context.editing_invalid`                   | error    | `editing` is not `off`, `tool`, `transcript` or `files`.                                                                                                           |
+| `agent.session.context.tools_missing`                     | error    | `tools` lacks what `editing` edits with (`bash`, or for `files` `edit` and `write`), or `offload` reads with (`bash` or `read`).                                   |
+| `agent.session.context.meter_invalid`                     | error    | `meter` is not a boolean.                                                                                                                                          |
+| `agent.session.context.offload_invalid`                   | error    | `offload` is not a boolean, `on`, `off`, `auto` or a mapping; `agent.session.context.offload_key_unknown` reports an unknown key.                                  |
+| `agent.session.context.offload.mode_invalid`              | error    | `mode` is not `off`, `on` or `auto`.                                                                                                                               |
+| `agent.session.context.offload.max_result_tokens_invalid` | error    | `max_result_tokens` is not an integer >= 1; `keep_tokens_invalid` likewise, or `keep_tokens` is not below `max_result_tokens`.                                     |
+| `agent.session.context.offload.model_overrides_invalid`   | error    | A key is not `<provider>/<model_id>`, or an entry does not set `max_result_tokens` or `keep_tokens` to integers >= 1 with `keep_tokens` below `max_result_tokens`. |
 
 ## First-party packages
 

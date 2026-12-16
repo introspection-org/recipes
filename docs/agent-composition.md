@@ -91,7 +91,7 @@ Omission means "inherit" for a derived agent. Declaring a field means
 | --------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `description`         | Child value replaces the base; omission inherits it                                                                 |
 | `ai`                  | Merges by key when `model` is omitted; declaring `ai.model` starts a fresh AI configuration                         |
-| `session`             | Merges by key; nested settings objects merge recursively                                                            |
+| `session`             | Merges by key; nested settings objects merge recursively; `context` merges by key, `offload` as a whole             |
 | `tools`               | Child array replaces the inherited allowlist; `[]` clears it                                                        |
 | `skills`              | Child array replaces the inherited selection; `[]` clears it                                                        |
 | `phases`              | Child array replaces the inherited phases, the skills they list included; omission inherits them                    |

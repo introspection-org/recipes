@@ -16,8 +16,10 @@ import {
   RecipeModelConfigError,
 } from "../src/recipe/model.js";
 import {
+  embeddedSessionSettings,
   mergeRecipeAgentSessionConfig,
   parseRecipeAgentSessionConfig,
+  resolveContextConfig,
 } from "../src/recipe/session.js";
 
 describe("parseRecipeAgentAiConfig", () => {
@@ -183,6 +185,30 @@ describe("parseRecipeAgentSessionConfig", () => {
     });
   });
 
+  it("pins last-resort compaction in an embedded session that edits context, under the agent's own values", () => {
+    const pinned = {
+      enabled: true,
+      reserveTokens: 16384,
+      keepRecentTokens: 20000,
+    };
+    const compaction = (session: Record<string, unknown>) =>
+      embeddedSessionSettings(parseRecipeAgentSessionConfig("test", session))
+        ?.compaction;
+
+    expect(compaction({ context: { editing: "files" } })).toEqual(pinned);
+    expect(
+      compaction({
+        context: { editing: "transcript" },
+        compaction: { enabled: false, reserve_tokens: 4096 },
+      }),
+    ).toEqual({ ...pinned, enabled: false, reserveTokens: 4096 });
+    expect(compaction({ context: { meter: true } })).toBeUndefined();
+    expect(
+      parseRecipeAgentSessionConfig("test", { context: { editing: "files" } })
+        ?.settings,
+    ).toBeUndefined();
+  });
+
   it("maps compaction model overrides and instructions", () => {
     expect(
       parseRecipeAgentSessionConfig("test", {
@@ -253,6 +279,34 @@ describe("parseRecipeAgentSessionConfig", () => {
         retry: { maxRetries: 2 },
         images: { autoResize: false },
       },
+    });
+  });
+
+  it("keeps the context keys a derived agent leaves out", () => {
+    const parent = parseRecipeAgentSessionConfig("parent", {
+      context: { editing: "files", offload: true, meter: true },
+    });
+    const merged = (child: Record<string, unknown>) =>
+      resolveContextConfig(
+        mergeRecipeAgentSessionConfig(
+          parent,
+          parseRecipeAgentSessionConfig("child", { context: child }),
+        )?.context,
+      );
+
+    expect(merged({ meter: false })).toEqual({
+      meter: false,
+      editing: "files",
+      offload: { mode: "on" },
+    });
+    expect(merged({ offload: "off" })).toEqual({
+      meter: true,
+      editing: "files",
+    });
+    expect(resolveContextConfig(parent?.context)).toEqual({
+      meter: true,
+      editing: "files",
+      offload: { mode: "on" },
     });
   });
 
