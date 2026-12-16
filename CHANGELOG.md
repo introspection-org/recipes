@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.73.0](https://github.com/introspection-org/recipes/compare/v0.72.1...v0.73.0) (2026-12-16)
+
+
+### ⚠ BREAKING CHANGES
+
+* an agent that relied on the injected progress_updates section must add the rule to its system_instructions.
+
+### Features
+
+* a Recipe's prompt is its own instructions: stop adding a progress rule and the date ([#677](https://github.com/introspection-org/recipes/issues/677)) ([eecccf9](https://github.com/introspection-org/recipes/commit/eecccf9d24ebc9e5705226a763f9e33fb20fcebb))
+* **documents:** add xlsx and pptx formats on paper-xlsx and paper-pptx ([#680](https://github.com/introspection-org/recipes/issues/680)) ([c9fa80c](https://github.com/introspection-org/recipes/commit/c9fa80cf7b2e3c567f3b5cab3161e6e76ae79606))
+* **session:** match Freehand for harness adaptability with session.context ([#685](https://github.com/introspection-org/recipes/issues/685)) ([bc71ec7](https://github.com/introspection-org/recipes/commit/bc71ec7092673ed03b370e1ff88aed7c4b0c239e))
+
+
+### Bug Fixes
+
+* give Pi the Recipe's prompt as prompt options, so Pi's sections such as codemode's reach the model ([#679](https://github.com/introspection-org/recipes/issues/679)) ([e7adeae](https://github.com/introspection-org/recipes/commit/e7adeaece0153e40911f3d3d35535426e5882e2f))
+
 ## [0.72.1](https://github.com/introspection-org/recipes/compare/v0.72.0...v0.72.1) (2026-12-12)
 
 
