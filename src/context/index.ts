@@ -789,10 +789,24 @@ export function registerContextManagement(
     offloads = undefined;
     sweepPending = false;
     lastSeenAssistant = "";
-    // A resumed session already holds turns: list them too, so the model can edit what it is sent.
+    fromProjection(ctx);
+  };
+
+  // The entries Pi still sends: a resumed session's earlier turns are added,
+  // and those a compaction took out are dropped, so the model is offered only
+  // what it can still edit.
+  const fromProjection = (ctx: ExtensionContext) => {
+    const projection =
+      ctx.sessionManager?.buildSessionProjection?.().entries ?? [];
+    const live = new Set(projection.map((p) => p.sourceEntry.id));
+    const kept = entries.filter((e) => live.has(e.id));
+    entries.length = 0;
+    entries.push(...kept);
+    const pending = queued.filter((q) => live.has(q.targetId));
+    queued.length = 0;
+    queued.push(...pending);
     let turn = 0;
-    for (const projected of ctx.sessionManager?.buildSessionProjection?.()
-      .entries ?? []) {
+    for (const projected of projection) {
       const source = projected.sourceEntry;
       const message = projected.messages[0] as
         { role?: string; content?: unknown; toolName?: string } | undefined;
@@ -1061,9 +1075,10 @@ export function registerContextManagement(
 
   pi.on("session_compact", (_event, ctx) => {
     const current = config(ctx);
-    if (!current?.offload) return;
+    if (!current) return;
     forSession(ctx);
-    sweep(current, ctx);
+    fromProjection(ctx);
+    if (current.offload) sweep(current, ctx);
   });
 
   // The editable transcript: written before each request, each item naming

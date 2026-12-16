@@ -127,6 +127,67 @@ describe("the context tool in a resumed session", () => {
     const omitted = await run("t", { action: "omit", ids: ["r1"] });
     expect(JSON.stringify(omitted)).not.toContain("unknown ids");
   });
+
+  it("offers only the entries a compaction kept", async () => {
+    const pi = createMockExtensionAPI();
+    const { tool } = registerContextManagement(pi, () => ({
+      meter: false,
+      editing: "tool",
+    }));
+    const projected = (id: string, message: Record<string, unknown>) => ({
+      sourceEntry: { id, type: "message", message },
+      messages: [message],
+    });
+    const turn = (n: number) => [
+      projected(`a${n}`, {
+        role: "assistant",
+        content: [{ type: "toolCall", id: `c${n}`, name: "bash" }],
+      }),
+      projected(`r${n}`, {
+        role: "toolResult",
+        toolName: "bash",
+        toolCallId: `c${n}`,
+        content: [{ type: "text", text: `output ${n}` }],
+      }),
+    ];
+    let entries = [
+      projected("u", { role: "user", content: "go" }),
+      ...turn(1),
+      ...turn(2),
+    ];
+    const ctx = {
+      cwd: "/tmp",
+      sessionManager: {
+        getSessionId: () => "compacted",
+        buildSessionProjection: () => ({ entries }),
+      },
+    };
+    await pi.emitExtensionEvent(
+      { type: "context", messages: [] } as never,
+      ctx as never,
+    );
+    const run = tool.execute as unknown as (
+      id: string,
+      params: unknown,
+    ) => Promise<unknown>;
+    await run("t", { action: "omit", ids: ["r1"] });
+
+    // The compaction summarised turn 1 away: only turn 2 is still sent.
+    entries = [
+      { sourceEntry: { id: "s", type: "compaction" }, messages: [] } as never,
+      ...turn(2),
+    ];
+    await pi.emitExtensionEvent(
+      { type: "session_compact" } as never,
+      ctx as never,
+    );
+    const shown = JSON.stringify(await run("t", { action: "list" }));
+    expect(shown).not.toContain("r1");
+    expect(shown).toContain("r2");
+    expect(
+      JSON.stringify(await run("t", { action: "omit", ids: ["a1"] })),
+    ).toContain("unknown ids a1");
+  });
 });
 
 describe("a subagent's editable folder", () => {
