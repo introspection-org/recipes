@@ -74,7 +74,20 @@ interface ContextEntry {
   tool?: string;
   /** An assistant entry's tool calls, which an edit keeps so every result still has its call. */
   toolCalls?: Part[];
+  /** An assistant entry's thinking blocks, put back on a replacement that keeps the entry. */
+  thinking?: Part[];
   edited?: boolean;
+}
+
+/** The tool calls and thinking blocks an assistant entry keeps through an edit. */
+function assistantParts(content: unknown): Partial<ContextEntry> {
+  const parts = Array.isArray(content) ? (content as Part[]) : [];
+  const calls = parts.filter((part) => part.type === "toolCall");
+  const thinking = parts.filter((part) => part.type === "thinking");
+  return {
+    ...(calls.length > 0 ? { toolCalls: calls } : {}),
+    ...(thinking.length > 0 ? { thinking } : {}),
+  };
 }
 
 function text(content: unknown): string {
@@ -755,13 +768,14 @@ export function registerContextManagement(
         continue;
       if (message?.role === "assistant") {
         turn += 1;
-        const calls = Array.isArray(message.content)
-          ? (message.content as Part[]).filter((p) => p.type === "toolCall")
-          : [];
         addEntry(
-          entry(source.id, "assistant", text(message.content), turn, {
-            ...(calls.length > 0 ? { toolCalls: calls } : {}),
-          }),
+          entry(
+            source.id,
+            "assistant",
+            text(message.content),
+            turn,
+            assistantParts(message.content),
+          ),
         );
       } else if (message?.role === "toolResult") {
         addEntry(
@@ -876,18 +890,13 @@ export function registerContextManagement(
       content?: unknown;
       usage?: Record<string, number> & { cost?: { total?: number } };
     };
-    const calls = Array.isArray(message.content)
-      ? (message.content as Part[]).filter((part) => part.type === "toolCall")
-      : [];
     addEntry(
       entry(
         event.messageEntryId,
         "assistant",
         text(message.content),
         event.turnIndex,
-        {
-          ...(calls.length > 0 ? { toolCalls: calls } : {}),
-        },
+        assistantParts(message.content),
       ),
     );
     event.toolResults.forEach((result, index) => {
@@ -956,7 +965,11 @@ export function registerContextManagement(
         const textPart =
           edit.text === null ? [] : [{ type: "text", text: edit.text }];
         content = [...textPart, ...(target.toolCalls ?? [])];
-        if (content.length === 0) content = null;
+        // A kept entry keeps its signed reasoning, as the transcript and file edits do.
+        content =
+          content.length === 0
+            ? null
+            : [...(target.thinking ?? []), ...content];
       }
       Object.assign(
         target,
@@ -965,6 +978,7 @@ export function registerContextManagement(
           edited: true,
           tool: undefined,
           ...(target.toolCalls ? { toolCalls: target.toolCalls } : {}),
+          ...(target.thinking ? { thinking: target.thinking } : {}),
         },
       );
       drafts.push({

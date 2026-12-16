@@ -1019,6 +1019,39 @@ describe("the latest step", () => {
     },
   );
 
+  it("with the context tool, keeps an entry's thinking when it replaces it", async () => {
+    const handle = await open(["editing: tool"]);
+    const thought = {
+      type: "thinking",
+      thinking: "",
+      thinkingSignature: "sig-plan",
+    };
+    const requests = await run(handle, [
+      () =>
+        message([
+          thought as never,
+          { type: "text", text: "a long plan" } as never,
+          ...bashCalls("echo one")[0]!.content.filter(
+            (part) => part.type === "toolCall",
+          ),
+        ]),
+      () =>
+        message([
+          call("t2", "context", {
+            action: "replace",
+            ids: [newest(handle, "assistant")],
+            text: "short plan",
+          }),
+        ]),
+      () => message([{ type: "text", text: "checked" } as never]),
+    ]);
+
+    const last = requests.at(-1)!;
+    expect(last).toContain("short plan");
+    expect(last).not.toContain("a long plan");
+    expect(last).toContain("sig-plan");
+  });
+
   const transcriptEdit = (body: string) =>
     "python3 -c \"import json; p='.context/transcript.json'; d=json.load(open(p)); i=d['items']; " +
     `${body}; json.dump(d, open(p, 'w'))"`;
