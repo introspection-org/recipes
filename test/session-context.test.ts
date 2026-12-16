@@ -373,6 +373,26 @@ describe("transcriptEdits", () => {
         },
       ],
     });
+
+    // The same in entry files: the file holds no signature, and a shortened entry keeps its thinking.
+    const files = entryFiles(written);
+    const file = files.find((f) => f.id === "a")!;
+    expect(file.written).not.toContain("sig");
+    const shortened = file.written.replace("plan", "short");
+    expect(
+      fileEdits(files, (name) =>
+        name === file.name
+          ? shortened
+          : files.find((f) => f.name === name)!.written,
+      ),
+    ).toEqual([
+      {
+        targetId: "a",
+        replacement: {
+          content: [thought, { type: "text", text: "short" }, call],
+        },
+      },
+    ]);
   });
 
   it("replaces an item whose content changed", () => {

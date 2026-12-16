@@ -386,6 +386,8 @@ export interface EntryFile {
   keep: (Part & { id?: string })[];
   /** A tool result's call. */
   toolCallId?: string;
+  /** An assistant entry's thinking blocks: never in the file, put back on every edit. */
+  thinking?: Part[];
 }
 
 const CALL_MARKER = /^\[call ([^\]]+)\]/;
@@ -416,7 +418,7 @@ export function entryFiles(
   ordinals?: ReadonlyMap<string, number>,
 ): EntryFile[] {
   let n = 0;
-  return written.flatMap(({ item, editable }) => {
+  return written.flatMap(({ item, editable, thinking }) => {
     if (!editable || !item.id || isMeter(item)) return [];
     n = Math.max(n + 1, ordinals?.get(item.id) ?? 0);
     const message = item as TranscriptItem & { toolName?: string };
@@ -437,6 +439,7 @@ export function entryFiles(
         stringContent: typeof message.content === "string",
         keep,
         ...(message.toolCallId ? { toolCallId: message.toolCallId } : {}),
+        ...(thinking ? { thinking } : {}),
       },
     ];
   });
@@ -575,10 +578,12 @@ export function fileEdits(
     edits.push({
       targetId: file.id,
       replacement: {
-        content:
+        content: withThinking(
           file.stringContent && kept.length === 0
             ? body
             : [...(body ? [{ type: "text", text: body }] : []), ...kept],
+          file.thinking,
+        ),
       },
     });
   }
