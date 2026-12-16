@@ -548,6 +548,40 @@ describe("transcriptEdits", () => {
     });
   });
 
+  it("puts a summary where a user or assistant item was removed, not on a tool result", () => {
+    const items = [
+      as(written)[0],
+      as(written)[1],
+      { role: "user", content: "SUMMARY" },
+    ];
+    items[1] = { ...items[1]!, content: [{ type: "text", text: "looked" }] };
+    // a1r alone held no place a summary survives on: its call is gone. a2 is an assistant entry, so it hosts it.
+    expect(transcriptEdits(written, items)).toEqual({
+      edits: [
+        {
+          targetId: "a1",
+          replacement: { content: [{ type: "text", text: "looked" }] },
+        },
+        { targetId: "a1r", replacement: null },
+        { targetId: "a2", replacement: { content: "SUMMARY" } },
+        { targetId: "r2", replacement: null },
+      ],
+    });
+  });
+
+  it("refuses a summary that only a tool result whose call is gone could hold", () => {
+    const items = [
+      as(written)[0],
+      { ...as(written)[1]!, content: [{ type: "text", text: "looked" }] },
+      { role: "user", content: "SUMMARY" },
+      ...as(written).slice(3),
+    ];
+    expect(transcriptEdits(written, items)).toEqual({
+      problem:
+        "a1r would be sent as a tool result with no call before it, and dropped: keep the call, or put the text where a user or assistant item was removed",
+    });
+  });
+
   it("refuses a new item with nothing removed before it", () => {
     const items = [
       ...as(written).slice(0, 3),

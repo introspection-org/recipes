@@ -283,8 +283,10 @@ const textOf = (content: unknown) =>
  * The `context_edit`s that turn the transcript as written into the model's
  * version, or why the model's version cannot be applied. An item keeps its
  * entry by keeping its `id`; one left out is omitted; one whose content
- * changed is replaced. A new item, without an `id`, takes the place of the
- * first entry removed just before it.
+ * changed is replaced. A new item, without an `id`, takes the place of an
+ * entry removed just before it, keeping that entry's role: a user or
+ * assistant one where there is one, as a tool result is sent only after its
+ * call. A version whose edits Pi would drop for that reason is refused.
  */
 export function transcriptEdits(
   written: WrittenItem[],
@@ -309,14 +311,17 @@ export function transcriptEdits(
     for (const gone of removed) {
       if (!gone.editable) return `${gone.item.id} cannot be removed`;
     }
-    const host = removed[0];
+    const host =
+      removed.find((gone) => gone.item.role !== "toolResult") ?? removed[0];
     if (added.length > 0 && !host)
       return "a new item must stand where items were removed";
-    removed.forEach((gone, i) =>
+    removed.forEach((gone) =>
       edits.push({
         targetId: gone.item.id!,
         replacement:
-          i === 0 && added.length > 0 ? { content: added.join("\n\n") } : null,
+          gone === host && added.length > 0
+            ? { content: added.join("\n\n") }
+            : null,
       }),
     );
     added = [];
@@ -360,7 +365,34 @@ export function transcriptEdits(
     });
   }
   const failed = close(written.length);
-  return failed ? { problem: failed } : { edits };
+  if (failed) return { problem: failed };
+  const lost = unpairedReplacements(written, edits);
+  return lost.length > 0
+    ? {
+        problem: `${lost.join(", ")} would be sent as a tool result with no call before it, and dropped: keep the call, or put the text where a user or assistant item was removed`,
+      }
+    : { edits };
+}
+
+/** Ids of the replaced entries that, once `edits` apply, are tool results without their call, which `pairedToolResults` drops. */
+function unpairedReplacements(
+  written: WrittenItem[],
+  edits: TranscriptEdit[],
+): string[] {
+  const byTarget = new Map(edits.map((edit) => [edit.targetId, edit]));
+  const effective = written.flatMap(({ item }) => {
+    const edit = byTarget.get(item.id!);
+    if (!edit) return [item];
+    return edit.replacement
+      ? [{ ...item, content: edit.replacement.content }]
+      : [];
+  });
+  const kept = new Set(pairedToolResults(effective as Message[]) ?? effective);
+  return effective.flatMap((item) =>
+    !kept.has(item as Message) && byTarget.get(item.id!)?.replacement
+      ? [item.id!]
+      : [],
+  );
 }
 
 type ProjectedEntry = {
