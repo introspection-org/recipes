@@ -770,6 +770,23 @@ describe("session.context in a session", () => {
     );
   });
 
+  it("writes the same names again when the folder is deleted", async () => {
+    const { handle } = await open(["editing: files"]);
+    const { requests } = await afterBigOutput(
+      handle,
+      "echo one",
+      ": > .context/0002-assistant.md; : > .context/0003-toolResult-bash.md",
+      "rm -rf .context",
+      "ls .context",
+    );
+
+    expect(requests.at(-1)).toContain(
+      "0001-user.md\\n0004-assistant.md\\n0005-toolResult-bash.md",
+    );
+    expect(requests.at(-1)).not.toContain("19999");
+    expect(requests.join("\n")).not.toContain("[note:");
+  });
+
   it("sends an entry file's shortened text, and adds a new file as a note", async () => {
     const { handle } = await open(["editing: files"]);
     const shorten =
