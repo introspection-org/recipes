@@ -1,5 +1,9 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  contextExtensions,
   contextNote,
   invalidTranscript,
   entryFiles,
@@ -122,6 +126,66 @@ describe("the context tool in a resumed session", () => {
     expect(shown).toContain("earlier output");
     const omitted = await run("t", { action: "omit", ids: ["r1"] });
     expect(JSON.stringify(omitted)).not.toContain("unknown ids");
+  });
+});
+
+describe("a subagent's editable folder", () => {
+  it("writes a subagent's files in its own folder, apart from its parent's", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "recipe-context-child-"));
+    try {
+      const user = { role: "user", content: "go" };
+      const answer = {
+        role: "assistant",
+        content: [{ type: "text", text: "ok" }],
+      };
+      const sessionFor = (id: string) => ({
+        getSessionId: () => id,
+        getBranch: () => [
+          { id: "u", type: "message", message: user },
+          { id: "a", type: "message", message: answer },
+        ],
+        buildSessionProjection: () => ({
+          entries: [
+            {
+              sourceEntry: { id: "u", type: "message", message: user },
+              messages: [user],
+            },
+            {
+              sourceEntry: { id: "a", type: "message", message: answer },
+              messages: [answer],
+            },
+          ],
+        }),
+      });
+      const write = async (role: string | undefined, id: string) => {
+        const pi = createMockExtensionAPI();
+        for (const factory of contextExtensions(
+          { context: { editing: "files" } },
+          role,
+        ))
+          await factory(pi as never);
+        await pi.emitExtensionEvent(
+          { type: "context", messages: [user, answer] } as never,
+          { cwd, sessionManager: sessionFor(id) } as never,
+        );
+      };
+      await write("root", "parent-session");
+      await write("subagent", "child-session-0123456789ab");
+
+      expect(readFileSync(join(cwd, ".context", "0001-user.md"), "utf8")).toBe(
+        "go",
+      );
+      expect(
+        readFileSync(
+          join(cwd, ".context", "0123456789ab", "0001-user.md"),
+          "utf8",
+        ),
+      ).toBe("go");
+      // The child's write left the parent's files alone.
+      expect(existsSync(join(cwd, ".context", "0002-assistant.md"))).toBe(true);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
 });
 

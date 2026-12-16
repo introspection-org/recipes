@@ -41,7 +41,17 @@ import {
 const CONTEXT_TOOL_NAME = "context";
 /** The editable copy of the context, rebuilt every turn and kept out of the outputs folder. */
 const CONTEXT_FOLDER = ".context";
-const TRANSCRIPT_PATH = `${CONTEXT_FOLDER}/transcript.json`;
+const TRANSCRIPT_FILE = "transcript.json";
+
+/**
+ * A subagent's own folder under `.context/`, named for its session: a child
+ * runs in its parent's working directory, and sharing the parent's files would
+ * let one session's writes read as the other's edits.
+ */
+function subagentContextFolder(ctx: ExtensionContext): string {
+  const id = ctx.sessionManager?.getSessionId?.() ?? "subagent";
+  return `${CONTEXT_FOLDER}/${id.replace(/[^\w-]/g, "").slice(-12)}`;
+}
 
 const CHARS_PER_TOKEN = 4;
 const PREVIEW_CHARS = 100;
@@ -114,10 +124,11 @@ function estimateTokens(text: string): number {
 /** What the model is told the harness does with its context, or undefined when it does nothing. */
 export function contextNote(
   config: RecipeContextConfig,
-  offload: { folder: string; model?: string } = {
+  offload: { folder: string; model?: string; contextFolder?: string } = {
     folder: `outputs/${OFFLOAD_FOLDER}`,
   },
 ): string | undefined {
+  const contextFolder = offload.contextFolder ?? CONTEXT_FOLDER;
   const lines: string[] = [];
   if (config.offload) {
     const { maxResultTokens, keepTokens } = offloadLimits(
@@ -138,19 +149,19 @@ export function contextNote(
   }
   if (config.editing === "transcript") {
     lines.push(
-      `Your editable context is stored in ${TRANSCRIPT_PATH}. The framework writes it after every turn. ` +
+      `Your editable context is stored in ${contextFolder}/${TRANSCRIPT_FILE}. The framework writes it after every turn. ` +
         "You can edit it to remove or shorten anything; if the file changes, your version is what gets sent next. " +
         'Keep each item\'s "id" on the items you keep; a new item without an id takes the place of the items you removed just before it.',
     );
   }
   if (config.editing === "files") {
     lines.push(
-      `Your context is in ${CONTEXT_FOLDER}/, one plain-text file per entry, listed in ${CONTEXT_FOLDER}/index.md and rewritten before every request. ` +
+      `Your context is in ${contextFolder}/, one plain-text file per entry, listed in ${contextFolder}/index.md and rewritten before every request. ` +
         "You can shorten an entry by editing its file, or drop it by emptying the file, with your file tools; changes apply from your next turn. " +
         "An assistant entry's file ends with one [call ...] line per tool call: emptying that entry's file and its calls' result files removes the calls too. " +
         "A new file you add there is added to your context as a note, then listed like any entry." +
         (config.meter
-          ? ` The meter's status lines are collected in ${CONTEXT_FOLDER}/${METER_FILE}, not one file each.`
+          ? ` The meter's status lines are collected in ${contextFolder}/${METER_FILE}, not one file each.`
           : ""),
     );
   }
@@ -638,8 +649,14 @@ const sha = (body: string) => createHash("sha256").update(body).digest("hex");
 export function registerContextManagement(
   pi: ExtensionAPI,
   config: (ctx: ExtensionContext) => RecipeContextConfig | undefined,
-  options: { noteHook?: boolean } = {},
+  options: {
+    noteHook?: boolean;
+    /** The session's editable folder, relative to its working directory; `.context` by default. */
+    folder?: (ctx: ExtensionContext) => string;
+  } = {},
 ): ContextManagement {
+  const folderOf = (ctx: ExtensionContext) =>
+    options.folder?.(ctx) ?? CONTEXT_FOLDER;
   const entries: ContextEntry[] = [];
   /** Adds `added` once: a resumed session's turns are read from the session, and a turn's end may name them again. */
   const addEntry = (added: ContextEntry) => {
@@ -833,6 +850,7 @@ export function registerContextManagement(
     const content = current
       ? contextNote(current, {
           folder: shownPath(ctx.cwd, offloadDir(ctx.cwd)),
+          contextFolder: folderOf(ctx),
           ...(ctx.model
             ? { model: `${ctx.model.provider}/${ctx.model.id}` }
             : {}),
@@ -900,7 +918,7 @@ export function registerContextManagement(
 
     const drafts: SessionBoundaryDraft[] = [];
     if (current.editing === "transcript" && transcript.sha) {
-      drafts.push(...transcriptDrafts(TRANSCRIPT_PATH));
+      drafts.push(...transcriptDrafts(`${folderOf(ctx)}/${TRANSCRIPT_FILE}`));
     }
     if (current.editing === "files" && folder.path) {
       const read = (name: string) => {
@@ -1025,7 +1043,7 @@ export function registerContextManagement(
     }
     if (current?.editing === "files") {
       forSession(ctx);
-      const path = resolve(ctx.cwd, CONTEXT_FOLDER);
+      const path = resolve(ctx.cwd, folderOf(ctx));
       mkdirSync(path, { recursive: true });
       // Every plain file goes, not only the last write's: an omission
       // renumbers the entries, and a file left behind would read as a note.
@@ -1049,7 +1067,7 @@ export function registerContextManagement(
     }
     if (current?.editing !== "transcript") return undefined;
     forSession(ctx);
-    const path = resolve(ctx.cwd, TRANSCRIPT_PATH);
+    const path = resolve(ctx.cwd, folderOf(ctx), TRANSCRIPT_FILE);
     mkdirSync(dirname(path), { recursive: true });
     transcript.written = transcriptItems(
       event.messages as Message[],
@@ -1242,12 +1260,17 @@ export function contextToolNames(session?: RecipeAgentSessionConfig): string[] {
 /** An embedded session's extensions for `session.context`, and the tool-pairing guard every session gets. */
 export function contextExtensions(
   session?: RecipeAgentSessionConfig,
+  role?: string,
 ): ExtensionFactory[] {
   const config = resolveContextConfig(session?.context);
   return [
     (pi) => {
       if (config) {
-        const { tool } = registerContextManagement(pi, () => config);
+        const { tool } = registerContextManagement(
+          pi,
+          () => config,
+          role === "subagent" ? { folder: subagentContextFolder } : {},
+        );
         if (config.editing === "tool") pi.registerTool(tool);
       }
       registerToolPairing(pi);

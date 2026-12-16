@@ -1137,7 +1137,9 @@ async function createSessionForAgent(
     inlineExtensions.push(
       ...compactionExtensions(recipe.sessionConfig, () => session),
     );
-    inlineExtensions.push(...contextExtensions(recipe.sessionConfig));
+    inlineExtensions.push(
+      ...contextExtensions(recipe.sessionConfig, opts.sessionRole),
+    );
     inlineExtensions.push(...(opts.extensionFactories ?? []));
 
     const baseSettingsManager =

@@ -333,7 +333,9 @@ was kept. A turn's new messages are told apart by the last assistant message,
 so removing it would count earlier messages again.
 
 `.context/` is rebuilt every turn and is not kept: it sits outside the outputs
-folder, and a resumed session rewrites it from the session file.
+folder, and a resumed session rewrites it from the session file. A subagent
+runs in its parent's working directory, so its files go in a folder of its own,
+`.context/<session>/`, named for its session; the parent's files are left alone.
 
 The tools edit with: `transcript` needs `bash` in the agent's `tools`, and
 `files` needs `bash`, or `edit` and `write`. Omitted `tools` (Pi's defaults,
