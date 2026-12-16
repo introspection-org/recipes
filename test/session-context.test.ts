@@ -7,10 +7,12 @@ import {
   fileEdits,
   meterLines,
   pairedToolResults,
+  registerContextManagement,
   transcriptEdits,
   transcriptItems,
   type WrittenItem,
 } from "../src/context/index.js";
+import { createMockExtensionAPI } from "./helpers/mock-extension.js";
 import {
   parseRecipeAgentSessionConfig,
   resolveContextConfig,
@@ -69,6 +71,57 @@ describe("session.context format", () => {
     [{ meter: "on" }, "meter: expected boolean"],
   ])("refuses %j", (block, error) => {
     expect(() => parse(block)).toThrow(error);
+  });
+});
+
+describe("the context tool in a resumed session", () => {
+  it("lists the turns the session held before it was resumed", async () => {
+    const pi = createMockExtensionAPI();
+    const { tool } = registerContextManagement(pi, () => ({
+      meter: false,
+      editing: "tool",
+    }));
+    const projected = (id: string, message: Record<string, unknown>) => ({
+      sourceEntry: { id, type: "message", message },
+      messages: [message],
+    });
+    const ctx = {
+      cwd: "/tmp",
+      sessionManager: {
+        getSessionId: () => "resumed",
+        buildSessionProjection: () => ({
+          entries: [
+            projected("u1", { role: "user", content: "go" }),
+            projected("a1", {
+              role: "assistant",
+              content: [{ type: "toolCall", id: "c1", name: "bash" }],
+            }),
+            projected("r1", {
+              role: "toolResult",
+              toolName: "bash",
+              toolCallId: "c1",
+              content: [{ type: "text", text: "earlier output" }],
+            }),
+          ],
+        }),
+      },
+    };
+    await pi.emitExtensionEvent(
+      { type: "context", messages: [] } as never,
+      ctx as never,
+    );
+
+    const run = tool.execute as unknown as (
+      id: string,
+      params: unknown,
+    ) => Promise<unknown>;
+    const listed = await run("t", { action: "list" });
+    const shown = JSON.stringify(listed);
+    expect(shown).toContain("a1");
+    expect(shown).toContain("r1");
+    expect(shown).toContain("earlier output");
+    const omitted = await run("t", { action: "omit", ids: ["r1"] });
+    expect(JSON.stringify(omitted)).not.toContain("unknown ids");
   });
 });
 

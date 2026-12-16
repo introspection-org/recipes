@@ -641,6 +641,10 @@ export function registerContextManagement(
   options: { noteHook?: boolean } = {},
 ): ContextManagement {
   const entries: ContextEntry[] = [];
+  /** Adds `added` once: a resumed session's turns are read from the session, and a turn's end may name them again. */
+  const addEntry = (added: ContextEntry) => {
+    if (!entries.some((e) => e.id === added.id)) entries.push(added);
+  };
   const queued: { targetId: string; text: string | null }[] = [];
   const totals = {
     input: 0,
@@ -723,6 +727,33 @@ export function registerContextManagement(
     offloads = undefined;
     sweepPending = false;
     lastSeenAssistant = "";
+    // A resumed session already holds turns: list them too, so the model can edit what it is sent.
+    let turn = 0;
+    for (const projected of ctx.sessionManager?.buildSessionProjection?.()
+      .entries ?? []) {
+      const source = projected.sourceEntry;
+      const message = projected.messages[0] as
+        { role?: string; content?: unknown; toolName?: string } | undefined;
+      if (source.type !== "message" || projected.messages.length !== 1)
+        continue;
+      if (message?.role === "assistant") {
+        turn += 1;
+        const calls = Array.isArray(message.content)
+          ? (message.content as Part[]).filter((p) => p.type === "toolCall")
+          : [];
+        addEntry(
+          entry(source.id, "assistant", text(message.content), turn, {
+            ...(calls.length > 0 ? { toolCalls: calls } : {}),
+          }),
+        );
+      } else if (message?.role === "toolResult") {
+        addEntry(
+          entry(source.id, "toolResult", text(message.content), turn, {
+            ...(message.toolName ? { tool: message.toolName } : {}),
+          }),
+        );
+      }
+    }
   };
 
   const manifest = (current: RecipeContextConfig, ctx: ExtensionContext) => {
@@ -830,7 +861,7 @@ export function registerContextManagement(
     const calls = Array.isArray(message.content)
       ? (message.content as Part[]).filter((part) => part.type === "toolCall")
       : [];
-    entries.push(
+    addEntry(
       entry(
         event.messageEntryId,
         "assistant",
@@ -842,7 +873,7 @@ export function registerContextManagement(
       ),
     );
     event.toolResults.forEach((result, index) => {
-      entries.push(
+      addEntry(
         entry(
           event.toolResultEntryIds[index]!,
           "toolResult",
