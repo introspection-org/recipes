@@ -57,6 +57,10 @@ const AnthropicSchema = Type.Object(
   {
     betas: Type.Optional(Type.Array(Type.String({ pattern: "\\S" }))),
     context_management: Type.Optional(openMap),
+    /** Anthropic's `thinking` object, sent in place of the one Pi builds. */
+    thinking: Type.Optional(openMap),
+    /** Anthropic's `output_config`, merged over Pi's; an `effort` here replaces Pi's per-message effort markers. */
+    output_config: Type.Optional(openMap),
   },
   strict,
 );
@@ -88,6 +92,26 @@ const AiConfigSchema = Type.Object(
             Type.Object({ routing: Type.Optional(openMap) }, strict),
           ),
           anthropic: Type.Optional(AnthropicSchema),
+          /** OpenAI Responses requests, API key and ChatGPT sign-in alike. */
+          openai: Type.Optional(
+            Type.Object(
+              {
+                /** OpenAI's `reasoning` object, sent in place of the one Pi builds. */
+                reasoning: Type.Optional(openMap),
+              },
+              strict,
+            ),
+          ),
+          /** Gemini requests, on the Gemini API and Vertex AI. */
+          google: Type.Optional(
+            Type.Object(
+              {
+                /** Gemini's `generationConfig.thinkingConfig`, in Gemini's own field names, in place of Pi's. */
+                thinking_config: Type.Optional(openMap),
+              },
+              strict,
+            ),
+          ),
           vercel_ai_gateway: Type.Optional(
             Type.Object(
               {
@@ -188,9 +212,19 @@ interface RecipeAgentModelStreamOptions extends Record<string, unknown> {
 interface RecipeAgentModelAnthropicOptions {
   betas?: string[];
   contextManagement?: unknown;
+  thinking?: Record<string, unknown>;
+  outputConfig?: Record<string, unknown>;
 }
 
 type RecipeAgentVercelAiGatewayRouting = Record<string, unknown>;
+
+interface RecipeAgentModelOpenAiOptions {
+  reasoning?: Record<string, unknown>;
+}
+
+interface RecipeAgentModelGoogleOptions {
+  thinkingConfig?: Record<string, unknown>;
+}
 
 export interface RecipeAgentModelConfig {
   name?: string;
@@ -200,6 +234,8 @@ export interface RecipeAgentModelConfig {
   streamOptions?: RecipeAgentModelStreamOptions;
   openrouter?: OpenRouterRouting;
   anthropic?: RecipeAgentModelAnthropicOptions;
+  openai?: RecipeAgentModelOpenAiOptions;
+  google?: RecipeAgentModelGoogleOptions;
   vercelAiGateway?: RecipeAgentVercelAiGatewayRouting;
 }
 
@@ -330,6 +366,8 @@ function toModelConfig(ai: AiConfig): RecipeAgentModelConfig {
   const openrouter = ai.providers?.openrouter?.routing;
   const anthropic = ai.providers?.anthropic;
   const vercelAiGateway = ai.providers?.vercel_ai_gateway?.routing;
+  const openaiReasoning = ai.providers?.openai?.reasoning;
+  const googleThinkingConfig = ai.providers?.google?.thinking_config;
   return {
     ...(name ? { name } : {}),
     ...(fallbacks?.length ? { fallbacks } : {}),
@@ -349,8 +387,20 @@ function toModelConfig(ai: AiConfig): RecipeAgentModelConfig {
             ...(anthropic.context_management !== undefined
               ? { contextManagement: anthropic.context_management }
               : {}),
+            ...(anthropic.thinking !== undefined
+              ? { thinking: anthropic.thinking }
+              : {}),
+            ...(anthropic.output_config !== undefined
+              ? { outputConfig: anthropic.output_config }
+              : {}),
           },
         }
+      : {}),
+    ...(openaiReasoning !== undefined
+      ? { openai: { reasoning: openaiReasoning } }
+      : {}),
+    ...(googleThinkingConfig !== undefined
+      ? { google: { thinkingConfig: googleThinkingConfig } }
       : {}),
     ...(vercelAiGateway ? { vercelAiGateway: { ...vercelAiGateway } } : {}),
   };
@@ -381,7 +431,42 @@ export function parseRecipeAgentAiConfig(
   value: unknown,
 ): RecipeAgentModelConfig | undefined {
   if (value === undefined) return undefined;
-  return toModelConfig(check(AiConfigSchema, context, "ai", value));
+  const config = toModelConfig(check(AiConfigSchema, context, "ai", value));
+  const conflict = thinkingConflict(config);
+  if (conflict) {
+    throw new RecipeModelConfigError(
+      `${context} sets both ai.thinking_level and ai.providers.${conflict}: keep one`,
+    );
+  }
+  return config;
+}
+
+/**
+ * The provider field that sets an effort or thinking level beside
+ * `thinking_level`, which would send both; checked on each file and again on
+ * an agent's config resolved through `from:`.
+ */
+export function thinkingConflict(
+  config: RecipeAgentModelConfig | undefined,
+): string | undefined {
+  if (config?.thinkingLevel === undefined) return undefined;
+  return (
+    [
+      [
+        "anthropic.output_config.effort",
+        config.anthropic?.outputConfig?.effort,
+      ],
+      ["openai.reasoning.effort", config.openai?.reasoning?.effort],
+      [
+        "google.thinking_config.thinkingLevel",
+        config.google?.thinkingConfig?.thinkingLevel,
+      ],
+      [
+        "google.thinking_config.thinkingBudget",
+        config.google?.thinkingConfig?.thinkingBudget,
+      ],
+    ] as const
+  ).find(([, value]) => value !== undefined)?.[0];
 }
 
 /** Parse the older agent `model:` block, read as the `ai:` block it means. */
@@ -425,12 +510,16 @@ export function mergeRecipeAgentModelConfig(
     ...(base.vercelAiGateway ?? {}),
     ...(overlay.vercelAiGateway ?? {}),
   };
+  const openai = { ...(base.openai ?? {}), ...(overlay.openai ?? {}) };
+  const google = { ...(base.google ?? {}), ...(overlay.google ?? {}) };
   return {
     ...base,
     ...overlay,
     ...(hasKeys(streamOptions) ? { streamOptions } : {}),
     ...(hasKeys(openrouter) ? { openrouter } : {}),
     ...(hasKeys(anthropic) ? { anthropic } : {}),
+    ...(hasKeys(openai) ? { openai } : {}),
+    ...(hasKeys(google) ? { google } : {}),
     ...(hasKeys(vercelAiGateway) ? { vercelAiGateway } : {}),
   };
 }
@@ -559,6 +648,116 @@ function withVercelAiGatewayRouting(
   };
 }
 
+/** The Anthropic betas Pi sends only for its per-message effort markers and thinking binding. */
+const EFFORT_MARKER_BETAS = new Set([
+  "mid-conversation-output-config-2026-07-01",
+  "thinking-binding-controls-2026-08-01",
+]);
+
+/** Pi's per-message effort marker: a system message with no content that carries `output_config.effort`. */
+function isEffortMarker(message: unknown): boolean {
+  return (
+    isRecord(message) &&
+    message.role === "system" &&
+    Array.isArray(message.content) &&
+    message.content.length === 0 &&
+    isRecord(message.output_config) &&
+    message.output_config.effort !== undefined
+  );
+}
+
+function withAnthropicThinking(
+  payload: unknown,
+  model: Pick<Model<Api>, "api">,
+  config: RecipeAgentModelConfig,
+): unknown {
+  const { thinking, outputConfig } = config.anthropic ?? {};
+  if (thinking === undefined && outputConfig === undefined) return payload;
+  if (model.api !== "anthropic-messages") return payload;
+  if (!isRecord(payload)) return payload;
+  const next: Record<string, unknown> = { ...payload };
+  if (thinking !== undefined) next.thinking = { ...thinking };
+  if (outputConfig !== undefined) {
+    next.output_config = {
+      ...(isRecord(payload.output_config) ? payload.output_config : {}),
+      ...outputConfig,
+    };
+    if (outputConfig.effort !== undefined) {
+      if (Array.isArray(payload.messages)) {
+        next.messages = payload.messages.filter(
+          (message) => !isEffortMarker(message),
+        );
+      }
+      if (Array.isArray(payload.betas)) {
+        next.betas = payload.betas.filter(
+          (beta) => !EFFORT_MARKER_BETAS.has(beta as string),
+        );
+      }
+    }
+  }
+  return next;
+}
+
+/** Pi's request APIs that take OpenAI's Responses `reasoning` object. */
+const OPENAI_RESPONSES_APIS = new Set<string>([
+  "openai-responses",
+  "openai-codex-responses",
+  "azure-openai-responses",
+]);
+
+/** Pi's per-message effort item on OpenAI Responses requests. */
+function isReasoningUpdate(item: unknown): boolean {
+  return (
+    isRecord(item) &&
+    item.type === "configuration_update" &&
+    isRecord(item.reasoning) &&
+    item.text === undefined
+  );
+}
+
+function withOpenAiReasoning(
+  payload: unknown,
+  model: Pick<Model<Api>, "api">,
+  config: RecipeAgentModelConfig,
+): unknown {
+  const reasoning = config.openai?.reasoning;
+  if (reasoning === undefined) return payload;
+  if (!OPENAI_RESPONSES_APIS.has(model.api)) return payload;
+  if (!isRecord(payload)) return payload;
+  return {
+    ...payload,
+    reasoning: { ...reasoning },
+    ...(reasoning.effort !== undefined && Array.isArray(payload.input)
+      ? { input: payload.input.filter((item) => !isReasoningUpdate(item)) }
+      : {}),
+  };
+}
+
+/** Pi's request APIs that take Gemini's `generationConfig.thinkingConfig`. */
+const GEMINI_APIS = new Set<string>(["google-generative-ai", "google-vertex"]);
+
+/**
+ * Pi hands its payload hook the Google SDK's `generateContentStream` parameters, not the wire body: thinking is
+ * under `config.thinkingConfig`, which the SDK sends as `generationConfig.thinkingConfig`.
+ */
+function withGoogleThinkingConfig(
+  payload: unknown,
+  model: Pick<Model<Api>, "api">,
+  config: RecipeAgentModelConfig,
+): unknown {
+  const thinkingConfig = config.google?.thinkingConfig;
+  if (thinkingConfig === undefined) return payload;
+  if (!GEMINI_APIS.has(model.api)) return payload;
+  if (!isRecord(payload)) return payload;
+  return {
+    ...payload,
+    config: {
+      ...(isRecord(payload.config) ? payload.config : {}),
+      thinkingConfig: { ...thinkingConfig },
+    },
+  };
+}
+
 /** Apply Recipe-owned provider payload policy after Pi serializes a request. */
 export function applyRecipeAgentPayloadPolicy(
   payload: unknown,
@@ -566,8 +765,16 @@ export function applyRecipeAgentPayloadPolicy(
   config: RecipeAgentModelConfig | undefined,
 ): unknown {
   if (!config) return payload;
-  const withAnthropicPolicy = withAnthropicContextManagement(
-    payload,
+  const withAnthropicPolicy = withGoogleThinkingConfig(
+    withOpenAiReasoning(
+      withAnthropicThinking(
+        withAnthropicContextManagement(payload, model, config),
+        model,
+        config,
+      ),
+      model,
+      config,
+    ),
     model,
     config,
   );
@@ -597,6 +804,10 @@ export function applyRecipeAgentModelConfigToSession(
 
   if (
     config.anthropic?.contextManagement !== undefined ||
+    config.anthropic?.thinking !== undefined ||
+    config.anthropic?.outputConfig !== undefined ||
+    config.openai?.reasoning !== undefined ||
+    config.google?.thinkingConfig !== undefined ||
     config.vercelAiGateway !== undefined
   ) {
     const previousOnPayload = session.agent.onPayload;

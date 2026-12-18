@@ -104,6 +104,73 @@
     }
   },
   {
+    "name": "anthropic thinking request",
+    "valid": true,
+    "files": {
+      "package.json": "{\"name\":\"anthropic-thinking\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\n  providers:\n    anthropic:\n      thinking:\n        type: adaptive\n      output_config:\n        effort: high\n"
+    }
+  },
+  {
+    "name": "effort set twice",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"effort-twice\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\n  thinking_level: high\n  providers:\n    anthropic:\n      output_config:\n        effort: high\n"
+    }
+  },
+  {
+    "name": "openai and gemini thinking requests",
+    "valid": true,
+    "files": {
+      "package.json": "{\"name\":\"provider-thinking\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: openai/gpt-5.6-sol\n  providers:\n    openai:\n      reasoning:\n        effort: high\n        summary: auto\n    google:\n      thinking_config:\n        thinkingLevel: HIGH\n"
+    }
+  },
+  {
+    "name": "gemini thinking level set twice",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"gemini-twice\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: google/gemini-4-neon\n  thinking_level: high\n  providers:\n    google:\n      thinking_config:\n        thinkingLevel: HIGH\n"
+    }
+  },
+  {
+    "name": "effort set twice through from",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"effort-from\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: openai/gpt-5.5\n  providers:\n    openai:\n      reasoning:\n        effort: high\n",
+      "agents/sweep.yaml": "name: sweep\nfrom: agent\nai:\n  thinking_level: low\n"
+    }
+  },
+  {
+    "name": "own model leaves a base's effort behind",
+    "valid": true,
+    "files": {
+      "package.json": "{\"name\":\"effort-own-model\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: openai/gpt-5.5\n  providers:\n    openai:\n      reasoning:\n        effort: high\n",
+      "agents/sweep.yaml": "name: sweep\nfrom: agent\nai:\n  model: openai/gpt-5.5\n  thinking_level: low\n"
+    }
+  },
+  {
+    "name": "effort set twice through a legacy model block",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"effort-legacy-base\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nmodel:\n  name: openai/gpt-5.5\n  thinking_level: high\n",
+      "agents/sweep.yaml": "name: sweep\nfrom: agent\nai:\n  providers:\n    openai:\n      reasoning:\n        effort: low\n"
+    }
+  },
+  {
+    "name": "effort set twice in one legacy model block",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"effort-legacy-own\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nmodel:\n  name: openai/gpt-5.5\n  thinking_level: high\n  providers:\n    openai:\n      reasoning:\n        effort: low\n"
+    }
+  },
+  {
     "name": "host-owned provider option",
     "valid": false,
     "files": {
@@ -329,6 +396,134 @@
     "files": {
       "package.json": "{\"name\":\"session-cache-conflict\",\"pi\":{}}",
       "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-sonnet-4-6\n  options:\n    cache_retention: long\nsession:\n  cache:\n    retention: short\n"
+    }
+  },
+  {
+    "name": "session context tool with the meter",
+    "valid": true,
+    "files": {
+      "package.json": "{\"name\":\"context-tool\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    meter: true\n    editing: tool\n"
+    }
+  },
+  {
+    "name": "session context editable transcript",
+    "valid": true,
+    "files": {
+      "package.json": "{\"name\":\"context-transcript\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    editing: transcript\n    meter: true\n"
+    }
+  },
+  {
+    "name": "session context prune is not a key",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"context-prune\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    prune: auto\n"
+    }
+  },
+  {
+    "name": "session context entry files with file tools",
+    "valid": true,
+    "files": {
+      "package.json": "{\"name\":\"context-files\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [read, edit, write]\nsession:\n  context:\n    editing: files\n"
+    }
+  },
+  {
+    "name": "session context entry files without file tools",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"context-files-no-tools\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [read, edit]\nsession:\n  context:\n    editing: files\n"
+    }
+  },
+  {
+    "name": "session context transcript without bash",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"context-transcript-no-bash\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [read, edit, write]\nsession:\n  context:\n    editing: transcript\n"
+    }
+  },
+  {
+    "name": "session context offload shorthand",
+    "valid": true,
+    "files": {
+      "package.json": "{\"name\":\"context-offload\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [read]\nsession:\n  context:\n    offload: true\n"
+    }
+  },
+  {
+    "name": "session context offload auto shorthand",
+    "valid": true,
+    "files": {
+      "package.json": "{\"name\":\"context-offload-auto\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    offload: auto\n"
+    }
+  },
+  {
+    "name": "session context offload with sizes and a model override",
+    "valid": true,
+    "files": {
+      "package.json": "{\"name\":\"context-offload-sizes\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    offload:\n      mode: auto\n      max_result_tokens: 2000\n      keep_tokens: 250\n      model_overrides:\n        anthropic/claude-haiku-5-5:\n          max_result_tokens: 1000\n"
+    }
+  },
+  {
+    "name": "session context offload without a tool that reads files",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"context-offload-no-tools\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [edit, write]\nsession:\n  context:\n    offload: true\n"
+    }
+  },
+  {
+    "name": "session context offload keeps as much as its limit",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"context-offload-keep\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    offload:\n      max_result_tokens: 200\n      keep_tokens: 200\n"
+    }
+  },
+  {
+    "name": "session context offload override keeps as much as its limit",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"context-offload-override-keep\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    offload:\n      keep_tokens: 500\n      model_overrides:\n        anthropic/claude-haiku-5-5:\n          max_result_tokens: 400\n"
+    }
+  },
+  {
+    "name": "session context offload takes no path",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"context-offload-path\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    offload:\n      path: outputs/.tool-outputs\n"
+    }
+  },
+  {
+    "name": "session context offload with an unknown mode",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"context-offload-mode\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    offload:\n      mode: always\n"
+    }
+  },
+  {
+    "name": "session context offload override with an unknown key",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"context-offload-override-key\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    offload:\n      model_overrides:\n        anthropic/claude-haiku-5-5:\n          min_chars: 100\n"
+    }
+  },
+  {
+    "name": "session context takes no transcript_path",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"context-transcript-path\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: anthropic/claude-opus-5-5\ntools: [bash]\nsession:\n  context:\n    editing: transcript\n    transcript_path: .context/transcript.json\n"
     }
   }
 ]

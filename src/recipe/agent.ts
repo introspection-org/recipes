@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 import { parse } from "yaml";
 import {
   mergeRecipeAgentModelConfig,
+  thinkingConflict,
   parseRecipeAgentAiConfig,
   parseRecipeAgentModelConfig,
   RecipeModelConfigError,
@@ -13,6 +14,8 @@ import {
   parseRecipeAgentSessionConfig,
   RecipeSessionConfigError,
   type RecipeAgentSessionConfig,
+  type RecipeContextConfig,
+  resolveContextConfig,
 } from "./session.js";
 import {
   assertRecipePathContained,
@@ -682,6 +685,33 @@ function toolSelectorsProblem(
 }
 
 /**
+ * Why the tools an agent names cannot do what `session.context` asks: edit
+ * the context the way `editing` says, or read an offloaded result back.
+ * Omitted `tools` means Pi's defaults or the parent's, which are not checked here.
+ */
+function contextToolsMissing(
+  context: RecipeContextConfig | undefined,
+  tools: { include?: string[]; policy?: RecipeAgentToolPolicy },
+): string | undefined {
+  if (!context || tools.include === undefined) return undefined;
+  const exclude = tools.policy?.exclude ?? [];
+  const has = (name: string) =>
+    (tools.include!.includes(name) || tools.include!.includes("*")) &&
+    !exclude.includes(name);
+  if (context.editing === "transcript" && !has("bash"))
+    return "session.context.editing transcript is edited with bash; select bash in tools";
+  if (
+    context.editing === "files" &&
+    !has("bash") &&
+    !(has("edit") && has("write"))
+  )
+    return "session.context.editing files is edited with file tools; select bash, or edit and write, in tools";
+  if (context.offload && !has("bash") && !has("read"))
+    return "session.context.offload results are read back from files; select bash or read in tools";
+  return undefined;
+}
+
+/**
  * `tools`: a list of tool names, or the mapping that mirrors one
  * `mcp.servers` entry plus `mode`. Either way `include` is the list.
  */
@@ -848,6 +878,17 @@ function readRecipeAgentSources(
     }
 
     const parsedTools = parseTools(data);
+    const missing = contextToolsMissing(
+      resolveContextConfig(sessionConfig?.context),
+      parsedTools,
+    );
+    if (missing) {
+      opts.onInvalidFile?.(
+        path,
+        new Error(`Agent YAML at ${path}: ${missing}`),
+      );
+      continue;
+    }
     sources.push({
       definition: {
         name,
@@ -975,6 +1016,7 @@ function definitionsFromSources(
       mergeRecipeAgentModelConfig(base?.modelConfig, raw.modelConfig),
       sessionConfig?.cacheRetention,
     );
+    if (thinkingConflict(modelConfig)) return undefined;
     const definition: RecipeAgentDefinition = {
       name: raw.name,
       ...(raw.from ? { from: raw.from } : {}),
@@ -1087,6 +1129,20 @@ function validateResolvedRecipeAgentSource(
       : false;
   }
 
+  function resolvedModelConfig(
+    name: string,
+    stack: string[] = [],
+  ): RecipeAgentModelConfig | undefined {
+    if (stack.includes(name) || stack.length >= MAX_INHERITANCE_DEPTH)
+      return undefined;
+    const definition = rawDefinitions.get(name);
+    if (!definition) return undefined;
+    const base = definition.from
+      ? resolvedModelConfig(definition.from, [...stack, name])
+      : undefined;
+    return mergeRecipeAgentModelConfig(base, definition.modelConfig);
+  }
+
   function resolvedMcp(
     name: string,
     stack: string[] = [],
@@ -1157,6 +1213,15 @@ function validateResolvedRecipeAgentSource(
       agentName,
       field: "model.name",
       message: `Recipe agent "${agentName}" must declare ai.model (or legacy model.name) directly or inherit it with from`,
+    });
+  }
+
+  const conflict = thinkingConflict(resolvedModelConfig(agentName));
+  if (conflict) {
+    findings.push({
+      agentName,
+      field: "from",
+      message: `Recipe agent "${agentName}" resolves through from to both ai.thinking_level and ai.providers.${conflict}: keep one`,
     });
   }
 

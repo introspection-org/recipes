@@ -5,6 +5,7 @@ const SESSION_KEYS = new Set([
   "retry",
   "cache",
   "compaction",
+  "context",
   "images",
 ]);
 
@@ -16,6 +17,79 @@ type RecipeCacheWarming = "off" | "streaming" | "idle";
 
 type RecipeToolExecutionMode = "parallel" | "sequential";
 
+/** How the model may edit its own context: not at all, with the `context` tool, in a transcript file, or in one file per entry. */
+type RecipeContextEditing = "off" | "tool" | "transcript" | "files";
+
+/** `session.context`: what each turn re-sends, kept small by the model. */
+export interface RecipeContextConfig {
+  /** A status line after each turn: context size, tokens and cost so far, time elapsed. */
+  meter: boolean;
+  editing: RecipeContextEditing;
+  /** Large tool results leave the context for a file under the outputs folder. */
+  offload?: RecipeContextOffload;
+}
+
+/**
+ * `session.context` as one agent file wrote it: only the keys it set, so an
+ * agent `from` another keeps the keys it leaves out. `offload: null` is an
+ * explicit `off`. Defaults apply once, in `resolveContextConfig`.
+ */
+export interface RecipeContextSettings {
+  meter?: boolean;
+  editing?: RecipeContextEditing;
+  offload?: RecipeContextOffload | null;
+}
+
+/** `session.context` with its defaults: no meter, no editing, no offload. Undefined when the agent set none. */
+export function resolveContextConfig(
+  settings: RecipeContextSettings | undefined,
+): RecipeContextConfig | undefined {
+  if (!settings) return undefined;
+  return {
+    meter: settings.meter ?? false,
+    editing: settings.editing ?? "off",
+    ...(settings.offload ? { offload: settings.offload } : {}),
+  };
+}
+
+/** The sizes `session.context.offload` sets, in the block or for one model. */
+export interface RecipeContextOffloadLimits {
+  /** A tool result estimated above this many tokens is offloaded. */
+  maxResultTokens?: number;
+  /** What an offloaded result keeps in the context, in tokens: half from its start, half from its end. */
+  keepTokens?: number;
+}
+
+/**
+ * `session.context.offload`: `on` offloads every large result; `auto` also
+ * tells the model to send output it expects to be large to the folder itself,
+ * with a higher limit as the safety net.
+ */
+export interface RecipeContextOffload extends RecipeContextOffloadLimits {
+  mode: "on" | "auto";
+  /** Keyed by Pi's `<provider>/<model_id>`; each size falls back to the block's, then the default. */
+  modelOverrides?: Record<string, RecipeContextOffloadLimits>;
+}
+
+const DEFAULT_OFFLOAD_MAX_RESULT_TOKENS = { on: 2000, auto: 8000 };
+const DEFAULT_OFFLOAD_KEEP_TOKENS = 250;
+
+/** The sizes that apply to `model` (`<provider>/<model_id>`): its override, else the block's, else the default. */
+export function offloadLimits(
+  offload: RecipeContextOffload,
+  model?: string,
+): Required<RecipeContextOffloadLimits> {
+  const override = model ? offload.modelOverrides?.[model] : undefined;
+  return {
+    maxResultTokens:
+      override?.maxResultTokens ??
+      offload.maxResultTokens ??
+      DEFAULT_OFFLOAD_MAX_RESULT_TOKENS[offload.mode],
+    keepTokens:
+      override?.keepTokens ?? offload.keepTokens ?? DEFAULT_OFFLOAD_KEEP_TOKENS,
+  };
+}
+
 export interface RecipeAgentSessionConfig {
   steeringMode?: RecipeQueueMode;
   followUpMode?: RecipeQueueMode;
@@ -25,6 +99,8 @@ export interface RecipeAgentSessionConfig {
   compactionInstructions?: string;
   /** `session.cache.retention`, applied as the `cacheRetention` request option. */
   cacheRetention?: RecipeCacheRetention;
+  /** `session.context`, applied by the context extension rather than Pi's settings; see `resolveContextConfig`. */
+  context?: RecipeContextSettings;
 }
 
 export class RecipeSessionConfigError extends Error {
@@ -214,6 +290,107 @@ function parseCompaction(
   };
 }
 
+function parseContext(context: string, value: unknown): RecipeContextSettings {
+  const data = sessionObject(context, value);
+  assertKnownKeys(context, data, ["meter", "editing", "offload"]);
+  const editing = data.editing;
+  if (
+    editing !== undefined &&
+    editing !== "off" &&
+    editing !== "tool" &&
+    editing !== "transcript" &&
+    editing !== "files"
+  ) {
+    throw new RecipeSessionConfigError(
+      `${context}.editing: expected off, tool, transcript or files`,
+    );
+  }
+  const offload = parseOffload(`${context}.offload`, data.offload);
+  const meter = optionalBoolean(context, "meter", data.meter);
+  return {
+    ...(meter !== undefined ? { meter } : {}),
+    ...(editing !== undefined ? { editing } : {}),
+    ...(data.offload !== undefined ? { offload: offload ?? null } : {}),
+  };
+}
+
+function parseOffloadLimits(
+  context: string,
+  data: Record<string, unknown>,
+): RecipeContextOffloadLimits {
+  const maxResultTokens = optionalInteger(
+    context,
+    "max_result_tokens",
+    data.max_result_tokens,
+    1,
+  );
+  const keepTokens = optionalInteger(
+    context,
+    "keep_tokens",
+    data.keep_tokens,
+    1,
+  );
+  return {
+    ...(maxResultTokens !== undefined ? { maxResultTokens } : {}),
+    ...(keepTokens !== undefined ? { keepTokens } : {}),
+  };
+}
+
+function parseOffload(
+  context: string,
+  value: unknown,
+): RecipeContextOffload | undefined {
+  if (value === undefined || value === false || value === "off")
+    return undefined;
+  if (value === true || value === "on") return { mode: "on" };
+  if (value === "auto") return { mode: "auto" };
+  if (!isRecord(value)) {
+    throw new RecipeSessionConfigError(
+      `${context}: expected true, false, auto or a mapping`,
+    );
+  }
+  const data = sessionObject(context, value);
+  assertKnownKeys(context, data, [
+    "mode",
+    "max_result_tokens",
+    "keep_tokens",
+    "model_overrides",
+  ]);
+  const mode = data.mode ?? "on";
+  if (mode !== "off" && mode !== "on" && mode !== "auto") {
+    throw new RecipeSessionConfigError(
+      `${context}.mode: expected off, on or auto`,
+    );
+  }
+  const offload: RecipeContextOffload = {
+    mode: mode === "off" ? "on" : mode,
+    ...parseOffloadLimits(context, data),
+  };
+  if (data.model_overrides !== undefined) {
+    offload.modelOverrides = parseModelOverrides(
+      `${context}.model_overrides`,
+      data.model_overrides,
+      ["max_result_tokens", "keep_tokens"],
+      (entryContext, entry) => {
+        const limits = parseOffloadLimits(entryContext, entry);
+        return Object.keys(limits).length > 0 ? limits : undefined;
+      },
+    );
+  }
+  for (const model of [
+    undefined,
+    ...Object.keys(offload.modelOverrides ?? {}),
+  ]) {
+    const { maxResultTokens, keepTokens } = offloadLimits(offload, model);
+    if (keepTokens >= maxResultTokens) {
+      throw new RecipeSessionConfigError(
+        `${model ? `${context}.model_overrides["${model}"]` : context}.keep_tokens: expected less than max_result_tokens (${maxResultTokens})`,
+      );
+    }
+  }
+  return mode === "off" ? undefined : offload;
+}
+
 function parseCache(
   context: string,
   value: unknown,
@@ -247,15 +424,23 @@ function parseCache(
   };
 }
 
-/** Keys are Pi's `<provider>/<model_id>`, matched case-sensitively. */
-function parseCompactionModelOverrides(
+/**
+ * `model_overrides`: keys are Pi's `<provider>/<model_id>`, matched
+ * case-sensitively, and each entry sets at least one of `keys`.
+ */
+function parseModelOverrides<T>(
   context: string,
   value: unknown,
-): Record<string, unknown> {
+  keys: string[],
+  parse: (
+    entryContext: string,
+    entry: Record<string, unknown>,
+  ) => T | undefined,
+): Record<string, T> {
   if (!isRecord(value)) {
     throw new RecipeSessionConfigError(`${context}: expected object`);
   }
-  const overrides: Record<string, unknown> = {};
+  const overrides: Record<string, T> = {};
   for (const [model, entry] of Object.entries(value)) {
     const slash = model.indexOf("/");
     if (
@@ -271,32 +456,42 @@ function parseCompactionModelOverrides(
     if (!isRecord(entry)) {
       throw new RecipeSessionConfigError(`${entryContext}: expected object`);
     }
-    assertKnownKeys(entryContext, entry, [
-      "reserve_tokens",
-      "keep_recent_tokens",
-    ]);
-    const parsed = definedObject({
-      reserveTokens: optionalInteger(
-        entryContext,
-        "reserve_tokens",
-        entry.reserve_tokens,
-        0,
-      ),
-      keepRecentTokens: optionalInteger(
-        entryContext,
-        "keep_recent_tokens",
-        entry.keep_recent_tokens,
-        0,
-      ),
-    });
-    if (!parsed) {
+    assertKnownKeys(entryContext, entry, keys);
+    const parsed = parse(entryContext, entry);
+    if (parsed === undefined) {
       throw new RecipeSessionConfigError(
-        `${entryContext}: expected reserve_tokens or keep_recent_tokens`,
+        `${entryContext}: expected ${keys.join(" or ")}`,
       );
     }
     overrides[model] = parsed;
   }
   return overrides;
+}
+
+function parseCompactionModelOverrides(
+  context: string,
+  value: unknown,
+): Record<string, unknown> {
+  return parseModelOverrides(
+    context,
+    value,
+    ["reserve_tokens", "keep_recent_tokens"],
+    (entryContext, entry) =>
+      definedObject({
+        reserveTokens: optionalInteger(
+          entryContext,
+          "reserve_tokens",
+          entry.reserve_tokens,
+          0,
+        ),
+        keepRecentTokens: optionalInteger(
+          entryContext,
+          "keep_recent_tokens",
+          entry.keep_recent_tokens,
+          0,
+        ),
+      }),
+  );
 }
 
 function parseImages(
@@ -377,6 +572,10 @@ export function parseRecipeAgentSessionConfig(
     value.compaction === undefined
       ? undefined
       : parseCompaction(`${context} session.compaction`, value.compaction);
+  const contextConfig =
+    value.context === undefined
+      ? undefined
+      : parseContext(`${context} session.context`, value.context);
   const nestedSettings = {
     retry:
       value.retry === undefined
@@ -400,8 +599,40 @@ export function parseRecipeAgentSessionConfig(
       ? { compactionInstructions: compaction.instructions }
       : {}),
     ...(cache?.retention ? { cacheRetention: cache.retention } : {}),
+    ...(contextConfig ? { context: contextConfig } : {}),
   };
   return Object.keys(parsed).length > 0 ? parsed : undefined;
+}
+
+/**
+ * Compaction when the model edits its own context: kept on, so Pi's overflow
+ * recovery still runs, and pinned at Pi 1.10's last-resort defaults so a later
+ * Pi default cannot summarize what the model manages itself.
+ */
+const EDITING_COMPACTION = {
+  enabled: true,
+  reserveTokens: 16384,
+  keepRecentTokens: 20000,
+};
+
+/**
+ * The Pi settings an embedded session applies: the agent's own, under the
+ * pinned compaction when `session.context` edits. `pi --recipe` cannot set
+ * settings, so it keeps the host's.
+ */
+export function embeddedSessionSettings(
+  config: RecipeAgentSessionConfig | undefined,
+): Record<string, unknown> | undefined {
+  const settings = config?.settings;
+  const editing = config?.context?.editing;
+  if (!editing || editing === "off") return settings;
+  return {
+    ...settings,
+    compaction: {
+      ...EDITING_COMPACTION,
+      ...(settings?.compaction as Record<string, unknown> | undefined),
+    },
+  };
 }
 
 export function mergeRecipeAgentSessionConfig(
@@ -411,10 +642,15 @@ export function mergeRecipeAgentSessionConfig(
   if (!base) return overlay;
   if (!overlay) return base;
   const settings = mergeObjects(base.settings ?? {}, overlay.settings ?? {});
+  const context =
+    base.context && overlay.context
+      ? { ...base.context, ...overlay.context }
+      : (overlay.context ?? base.context);
   return {
     ...base,
     ...overlay,
     ...(Object.keys(settings).length > 0 ? { settings } : {}),
+    ...(context ? { context } : {}),
   };
 }
 

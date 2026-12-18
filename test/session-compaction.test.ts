@@ -1,91 +1,35 @@
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
-import {
-  createAssistantMessageEventStream,
-  type AssistantMessage,
-} from "@earendil-works/pi-ai/compat";
 import { afterEach, describe, expect, it } from "vitest";
-import { resolveRecipe } from "../src/recipe/resolve.js";
+import type { RecipeSessionHandle } from "../src/session.js";
 import {
-  createAgentSession,
-  type RecipeSessionHandle,
-} from "../src/session.js";
-import { cleanEnv, writeFixtureRecipe } from "../src/test-utils.js";
+  agentYaml,
+  answer,
+  recipeSessions,
+  text,
+} from "./helpers/recipe-session.js";
 
-function reply(text: string): AssistantMessage {
-  return {
-    role: "assistant",
-    content: [{ type: "text", text }],
-    api: "anthropic-messages",
-    provider: "anthropic",
-    model: "claude-haiku-5-5",
-    usage: {
-      input: 0,
-      output: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-      totalTokens: 0,
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-    },
-    stopReason: "stop",
-    timestamp: Date.now(),
-  };
-}
-
-/** Answers every request with `text`, recording each request's messages. */
+/** Answers every request with "summary", recording each request's messages. */
 function script(handle: RecipeSessionHandle, requests: string[]): void {
-  handle.session.agent.streamFunction = (_model, context) => {
-    requests.push(JSON.stringify(context.messages));
-    const message = reply("summary");
-    const stream = createAssistantMessageEventStream();
-    queueMicrotask(() => {
-      stream.push({ type: "start", partial: { ...message, content: [] } });
-      stream.push({ type: "done", reason: "stop", message });
-    });
-    return stream;
-  };
+  answer(
+    handle,
+    () => text("summary"),
+    (context) => requests.push(JSON.stringify(context.messages)),
+  );
 }
 
 describe("session.compaction", () => {
-  const cleanups: Array<() => void> = [];
-  const handles: RecipeSessionHandle[] = [];
+  const sessions = recipeSessions();
+  afterEach(() => sessions.dispose());
 
-  afterEach(async () => {
-    for (const handle of handles.splice(0)) await handle.dispose();
-    for (const cleanup of cleanups.splice(0)) cleanup();
-  });
-
-  async function open(compaction: string[]): Promise<RecipeSessionHandle> {
-    const created = writeFixtureRecipe();
-    cleanups.push(created.cleanup);
-    writeFileSync(
-      join(created.recipeDir, "agents", "agent.yaml"),
-      [
-        "name: agent",
-        "ai:",
-        "  model: anthropic/claude-haiku-5-5",
-        "tools: []",
-        "session:",
-        "  compaction:",
-        ...compaction.map((line) => `    ${line}`),
-      ].join("\n"),
+  const open = (compaction: string[]): Promise<RecipeSessionHandle> =>
+    sessions.open(
+      sessions.fixture(
+        agentYaml("[]", [
+          "session:",
+          "  compaction:",
+          ...compaction.map((line) => `    ${line}`),
+        ]),
+      ),
     );
-    const credentials = new InMemoryCredentialStore();
-    await credentials.modify("anthropic", async () => ({
-      type: "api_key",
-      key: "test-key",
-    }));
-    const handle = await createAgentSession({
-      recipe: resolveRecipe({ recipeDir: created.recipeDir }),
-      cwd: created.workspaceDir,
-      credentials,
-      env: cleanEnv(),
-      runController: null,
-    });
-    handles.push(handle);
-    return handle;
-  }
 
   async function compactAfterTwoTurns(
     handle: RecipeSessionHandle,

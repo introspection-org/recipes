@@ -19,6 +19,7 @@ import {
   commandVariant,
   type ObjectSchema,
 } from "../command-parameters.js";
+import { outputsDir as runtimeOutputsDir } from "../outputs.js";
 import { DOCUMENTS_ARGUMENTS } from "./arguments.generated.js";
 
 import type {
@@ -259,7 +260,8 @@ export function registerDocumentTools(
   if (selected.length === 0) return;
 
   const cwd = resolve(options.cwd);
-  const outputsDir = resolve(options.outputsDir ?? join(cwd, "outputs"));
+  // The folder the signature tool reads documents from: INTROSPECTION_RUNTIME_OUTPUTS_DIR, else <cwd>/outputs.
+  const outputsDir = resolve(options.outputsDir ?? runtimeOutputsDir(cwd));
   /** Files this tool saved in this session: the only existing files it may write over. */
   const written = new Set<string>();
   let pagesDir: string | undefined = options.pagesDir
