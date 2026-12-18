@@ -137,8 +137,10 @@ struct RawAgent {
     subagents: Option<Vec<String>>,
     tools: Option<McpToolSelectors>,
     mcp: Option<AgentMcpConfig>,
-    /// The file's own `ai` block, for checks that need the block an agent resolves to.
+    /// The file's own `ai` block, or its legacy `model` block read as one, as Recipes reads it.
     ai: Option<JsonValue>,
+    /// Whether `ai` came from a legacy `model` block, whose own conflicts no other check reports.
+    ai_from_model: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -3459,11 +3461,11 @@ fn validate_agents(
             &dependency_skills.uninstalled,
             ctx,
         );
-        // A conflict within one file is reported where that file is read.
-        if chain.len() > 1 {
-            if let Some(field) = resolved_thinking_conflict(&chain)
-                .filter(|_| resolved_thinking_conflict(&chain[..1]).is_none())
-            {
+        // A conflict within one `ai` block is reported where that file is read.
+        if chain.len() > 1 || agent.ai_from_model {
+            if let Some(field) = resolved_thinking_conflict(&chain).filter(|_| {
+                agent.ai_from_model || resolved_thinking_conflict(&chain[..1]).is_none()
+            }) {
                 ctx.error(
                     "agent.thinking_level_conflict",
                     agent.path.clone(),
@@ -3660,8 +3662,28 @@ fn read_agent(path: &str, ctx: &mut CheckContext) -> Option<RawAgent> {
         subagents,
         tools,
         mcp,
-        ai: map.get("ai").cloned(),
+        ai: map
+            .get("ai")
+            .cloned()
+            .or_else(|| map.get("model").map(legacy_model_as_ai)),
+        ai_from_model: !map.contains_key("ai") && map.contains_key("model"),
     })
+}
+
+/// A legacy `model` block as the `ai` block Recipes reads it as: `name` is `model`, and
+/// `thinking_level` and `providers` carry over unchanged.
+fn legacy_model_as_ai(model: &JsonValue) -> JsonValue {
+    let mut ai = JsonMap::new();
+    for (from, to) in [
+        ("name", "model"),
+        ("thinking_level", "thinking_level"),
+        ("providers", "providers"),
+    ] {
+        if let Some(value) = model.get(from) {
+            ai.insert(to.to_owned(), value.clone());
+        }
+    }
+    JsonValue::Object(ai)
 }
 
 /// The tools Recipes owns: the only names an agent's `tools.defer` and `tools.eager` may hold.

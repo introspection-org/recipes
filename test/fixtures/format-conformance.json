@@ -154,6 +154,23 @@
     }
   },
   {
+    "name": "effort set twice through a legacy model block",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"effort-legacy-base\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nmodel:\n  name: openai/gpt-5.5\n  thinking_level: high\n",
+      "agents/sweep.yaml": "name: sweep\nfrom: agent\nai:\n  providers:\n    openai:\n      reasoning:\n        effort: low\n"
+    }
+  },
+  {
+    "name": "effort set twice in one legacy model block",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"effort-legacy-own\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nmodel:\n  name: openai/gpt-5.5\n  thinking_level: high\n  providers:\n    openai:\n      reasoning:\n        effort: low\n"
+    }
+  },
+  {
     "name": "host-owned provider option",
     "valid": false,
     "files": {
