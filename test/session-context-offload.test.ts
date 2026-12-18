@@ -294,6 +294,7 @@ describe("offloading a result", () => {
       "Send any output you expect to be large straight to a file in /persist/.tool-outputs/",
     );
     expect(auto).toContain("above about 1000 tokens");
+    expect(auto).not.toMatch(/2>&1|sed -n/);
   });
 });
 

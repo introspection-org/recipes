@@ -150,8 +150,8 @@ export function contextNote(
     );
     if (config.offload.mode === "auto") {
       lines.push(
-        `Send any output you expect to be large straight to a file in ${offload.folder}/ (for example \`command > ${offload.folder}/name.txt 2>&1\`), ` +
-          "then read only what you need with head, tail, grep or sed -n. Files you write there are yours to keep or delete.",
+        `Send any output you expect to be large straight to a file in ${offload.folder}/ and read only the parts you need. ` +
+          "Files you write there are yours to keep or delete.",
       );
     }
     lines.push(
