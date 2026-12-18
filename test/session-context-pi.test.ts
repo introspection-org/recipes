@@ -83,7 +83,7 @@ describe("session.context under pi --recipe", () => {
 
     expect(pi.activeTools).toEqual(["read"]);
     expect(event.systemPromptOptions.appendSystemPrompt).toContain(
-      "After each turn the framework appends one line",
+      "Each turn ends with a line of turn, context size",
     );
   });
 

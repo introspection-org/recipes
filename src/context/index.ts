@@ -144,38 +144,24 @@ export function contextNote(
   const contextFolder = offload.contextFolder ?? CONTEXT_FOLDER;
   const lines: string[] = [];
   if (config.offload) {
-    const { maxResultTokens, keepTokens } = offloadLimits(
-      config.offload,
-      offload.model,
+    lines.push(
+      `Large tool results are saved in full to ${offload.folder}/, leaving their start, end and path in your context; ` +
+        "a file there is removed once nothing refers to it.",
     );
     if (config.offload.mode === "auto") {
-      lines.push(
-        `Send any output you expect to be large straight to a file in ${offload.folder}/ and read only the parts you need. ` +
-          "Files you write there are yours to keep or delete.",
-      );
+      lines.push("You can send large output there yourself.");
     }
-    lines.push(
-      `A tool result above about ${maxResultTokens} tokens is saved in full to a file in ${offload.folder}/, ` +
-        `and your context keeps about ${keepTokens} tokens of its start and end with the file's path between them. ` +
-        "Search or page through the file for the rest. A file saved this way is deleted once your context no longer mentions its path.",
-    );
   }
   if (config.editing === "transcript") {
     lines.push(
-      `Your editable context is stored in ${contextFolder}/${TRANSCRIPT_FILE}. The framework writes it after every turn. ` +
-        "You can edit it to remove or shorten anything; if the file changes, your version is what gets sent next. " +
-        'Keep each item\'s "id" on the items you keep; a new item without an id takes the place of the items you removed just before it.',
+      `Your context is in ${contextFolder}/${TRANSCRIPT_FILE}, rewritten before each request. ` +
+        'Edit it to change or drop items; keep the "id" of each item you keep, and an item without one replaces the items removed just before it.',
     );
   }
   if (config.editing === "files") {
     lines.push(
-      `Your context is in ${contextFolder}/, one file per entry, listed in ${contextFolder}/index.md and rewritten before every request. ` +
-        "Edit a file to shorten its entry, or empty it to drop the entry, from your next turn. " +
-        "Emptying an assistant entry and its calls' results removes those calls. " +
-        "A new file there becomes a note." +
-        (config.meter
-          ? ` Meter lines are in ${contextFolder}/${METER_FILE}.`
-          : ""),
+      `Your context is in ${contextFolder}/, one file per entry, rewritten before each request. ` +
+        "Edit or empty a file to change or drop its entry; a new file becomes a note.",
     );
   }
   if (config.editing === "tool") {
@@ -185,14 +171,11 @@ export function contextNote(
     );
   }
   if (config.editing !== "off") {
-    lines.push(
-      "Good context management should reduce overhead and remove irrelevant information from the context so you can stay more focused and do better work. " +
-        "Your latest step can be shortened but not removed.",
-    );
+    lines.push("Your latest step can't be removed.");
   }
   if (config.meter) {
     lines.push(
-      "After each turn the framework appends one line with the turn number, the current context size, tokens and cost so far, and elapsed time.",
+      "Each turn ends with a line of turn, context size, tokens, cost and time.",
     );
   }
   return lines.length > 0 ? lines.join(" ") : undefined;

@@ -277,8 +277,10 @@ describe("offloading a result", () => {
       { meter: false, editing: "off", offload: { mode: "on" } },
       { folder: "outputs/.tool-outputs" },
     );
-    expect(on).toContain("above about 2000 tokens is saved in full");
-    expect(on).not.toContain("straight to a file");
+    expect(on).toContain(
+      "Large tool results are saved in full to outputs/.tool-outputs/",
+    );
+    expect(on).not.toContain("send large output there yourself");
     const auto = contextNote(
       {
         meter: false,
@@ -290,11 +292,9 @@ describe("offloading a result", () => {
       },
       { folder: "/persist/.tool-outputs", model: "a/b" },
     );
-    expect(auto).toContain(
-      "Send any output you expect to be large straight to a file in /persist/.tool-outputs/",
-    );
-    expect(auto).toContain("above about 1000 tokens");
-    expect(auto).not.toMatch(/2>&1|sed -n/);
+    expect(auto).toContain("saved in full to /persist/.tool-outputs/");
+    expect(auto).toContain("You can send large output there yourself.");
+    expect(auto).not.toMatch(/tokens|2>&1|sed -n/);
   });
 });
 
@@ -370,7 +370,7 @@ describe("offloading any tool's result", () => {
     expect(
       (event.systemPromptOptions as { appendSystemPrompt?: string })
         .appendSystemPrompt,
-    ).toContain("straight to a file in outputs/.tool-outputs/");
+    ).toContain("saved in full to outputs/.tool-outputs/");
   });
 
   it("leaves a small result, and a read of an offloaded file, as they are", async () => {
@@ -607,7 +607,7 @@ describe("session.context.offload in a session", () => {
     expect(requests[1]).not.toContain("Full output:");
     expect(requests[1]).not.toContain("101500");
     expect(systems[0]).toContain(
-      `straight to a file in ${join(persisted, ".tool-outputs")}/`,
+      `saved in full to ${join(persisted, ".tool-outputs")}/`,
     );
   });
 

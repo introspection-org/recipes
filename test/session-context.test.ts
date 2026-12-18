@@ -255,19 +255,17 @@ describe("contextNote", () => {
     expect(contextNote(config({}))).toBeUndefined();
   });
 
-  it("names the entry folder and how to remove a call", () => {
+  it("names the entry folder", () => {
     const note = contextNote(config({ editing: "files" }));
     expect(note).toContain("Your context is in .context/, one file per entry");
-    expect(note).toContain("removes those calls");
+    expect(note).toContain("a new file becomes a note");
     expect(note).not.toContain("file tools");
   });
 
   it("names the transcript file and the meter", () => {
     const note = contextNote(config({ editing: "transcript", meter: true }));
-    expect(note).toContain(
-      "Your editable context is stored in .context/transcript.json",
-    );
-    expect(note).toContain("After each turn the framework appends one line");
+    expect(note).toContain("Your context is in .context/transcript.json");
+    expect(note).toContain("Each turn ends with a line of turn, context size");
   });
 });
 
@@ -747,9 +745,9 @@ describe("session.context in a session", () => {
     await handle.session.prompt("go");
 
     expect(systems[0]).toContain(
-      "After each turn the framework appends one line",
+      "Each turn ends with a line of turn, context size",
     );
-    expect(conversation[0]).not.toContain("After each turn the framework");
+    expect(conversation[0]).not.toContain("Each turn ends with a line");
     expect(requests[1]).toContain("[harness] turn 1 | context 510 tokens");
     expect(requests[2]).toContain("[harness] turn 2 | context 40,010 tokens");
   });
@@ -882,9 +880,7 @@ describe("session.context in a session", () => {
       "json.dump(d, open(p, 'w'))\"";
     const { requests, systems } = await afterBigOutput(handle, trim);
 
-    expect(systems[0]).toContain(
-      "Your editable context is stored in .context/transcript.json",
-    );
+    expect(systems[0]).toContain("Your context is in .context/transcript.json");
     expect(requests[1]).toContain("19999");
     expect(requests[2]).not.toContain("19999");
     expect(requests[2]).toContain("trimmed");
