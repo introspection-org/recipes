@@ -137,6 +137,10 @@ struct RawAgent {
     subagents: Option<Vec<String>>,
     tools: Option<McpToolSelectors>,
     mcp: Option<AgentMcpConfig>,
+    /// The file's own `ai` block, or its legacy `model` block read as one, as Recipes reads it.
+    ai: Option<JsonValue>,
+    /// Whether `ai` came from a legacy `model` block, whose own conflicts no other check reports.
+    ai_from_model: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1081,11 +1085,13 @@ fn validate_pi_config(
 /// productivity provider and search provider packages Recipes installs alongside itself, so a Recipe may omit them. They are the
 /// keys of `optionalDependencies` in the `@introspection-ai/recipes`
 /// package.json; a test keeps the two in step.
-const COMPANION_PACKAGES: [&str; 9] = [
+const COMPANION_PACKAGES: [&str; 11] = [
     "@introspection-ai/recipe-channel-slack",
     "@introspection-ai/recipe-documents-docx",
     "@introspection-ai/recipe-documents-html",
     "@introspection-ai/recipe-documents-pdf",
+    "@introspection-ai/recipe-documents-pptx",
+    "@introspection-ai/recipe-documents-xlsx",
     "@introspection-ai/recipe-productivity-google",
     "@introspection-ai/recipe-productivity-microsoft",
     "@introspection-ai/recipe-issues",
@@ -3455,6 +3461,21 @@ fn validate_agents(
             &dependency_skills.uninstalled,
             ctx,
         );
+        // A conflict within one `ai` block is reported where that file is read.
+        if chain.len() > 1 || agent.ai_from_model {
+            if let Some(field) = resolved_thinking_conflict(&chain).filter(|_| {
+                agent.ai_from_model || resolved_thinking_conflict(&chain[..1]).is_none()
+            }) {
+                ctx.error(
+                    "agent.thinking_level_conflict",
+                    agent.path.clone(),
+                    format!(
+                        "Recipe agent '{name}' resolves through from to both ai.thinking_level and ai.providers.{field}"
+                    ),
+                    Some("keep one"),
+                );
+            }
+        }
         validate_resolved_agent_mcp(
             agent,
             &chain,
@@ -3641,7 +3662,28 @@ fn read_agent(path: &str, ctx: &mut CheckContext) -> Option<RawAgent> {
         subagents,
         tools,
         mcp,
+        ai: map
+            .get("ai")
+            .cloned()
+            .or_else(|| map.get("model").map(legacy_model_as_ai)),
+        ai_from_model: !map.contains_key("ai") && map.contains_key("model"),
     })
+}
+
+/// A legacy `model` block as the `ai` block Recipes reads it as: `name` is `model`, and
+/// `thinking_level` and `providers` carry over unchanged.
+fn legacy_model_as_ai(model: &JsonValue) -> JsonValue {
+    let mut ai = JsonMap::new();
+    for (from, to) in [
+        ("name", "model"),
+        ("thinking_level", "thinking_level"),
+        ("providers", "providers"),
+    ] {
+        if let Some(value) = model.get(from) {
+            ai.insert(to.to_owned(), value.clone());
+        }
+    }
+    JsonValue::Object(ai)
 }
 
 /// The tools Recipes owns: the only names an agent's `tools.defer` and `tools.eager` may hold.
@@ -4117,6 +4159,29 @@ pub(crate) fn validate_ai_block(
                 Some("use off, minimal, low, medium, high, xhigh, or max"),
             );
         }
+        for (provider, field, key) in [
+            ("anthropic", "output_config", "effort"),
+            ("openai", "reasoning", "effort"),
+            ("google", "thinking_config", "thinkingLevel"),
+            ("google", "thinking_config", "thinkingBudget"),
+        ] {
+            if ai
+                .get("providers")
+                .and_then(|providers| providers.get(provider))
+                .and_then(|block| block.get(field))
+                .and_then(|object| object.get(key))
+                .is_some()
+            {
+                ctx.error(
+                    owner.code("ai.thinking_level_conflict"),
+                    path,
+                    format!(
+                        "{label} sets both ai.thinking_level and ai.providers.{provider}.{field}.{key}"
+                    ),
+                    Some("keep one"),
+                );
+            }
+        }
     }
     if let Some(value) = ai.get("options") {
         let Some(options) = value.as_object() else {
@@ -4229,6 +4294,7 @@ fn validate_agent_session(map: &JsonMap, path: &str, ctx: &mut CheckContext) {
         "retry",
         "cache",
         "compaction",
+        "context",
         "images",
     ];
     for key in session
@@ -4278,6 +4344,9 @@ fn validate_agent_session(map: &JsonMap, path: &str, ctx: &mut CheckContext) {
     }
     if let Some(value) = session.get("compaction") {
         validate_session_compaction(value, path, ctx);
+    }
+    if let Some(value) = session.get("context") {
+        validate_session_context(value, map, path, ctx);
     }
     if let Some(value) = session.get("images") {
         validate_session_settings_object(
@@ -4454,6 +4523,212 @@ fn validate_session_compaction(value: &JsonValue, path: &str, ctx: &mut CheckCon
     }
 }
 
+fn tool_names(value: Option<&JsonValue>) -> Vec<&str> {
+    value
+        .and_then(JsonValue::as_array)
+        .map(|items| items.iter().filter_map(JsonValue::as_str).collect())
+        .unwrap_or_default()
+}
+
+fn validate_session_context(
+    value: &JsonValue,
+    agent: &JsonMap,
+    path: &str,
+    ctx: &mut CheckContext,
+) {
+    let Some(context) = validate_session_settings_object(
+        value,
+        path,
+        "context",
+        &["meter", "editing", "offload"],
+        &["meter"],
+        &[],
+        ctx,
+    ) else {
+        return;
+    };
+    let editing = match context.get("editing") {
+        None => "off",
+        Some(value) => match value.as_str() {
+            Some(mode @ ("off" | "tool" | "transcript" | "files")) => mode,
+            _ => {
+                ctx.error(
+                    "agent.session.context.editing_invalid",
+                    path,
+                    "Agent session.context.editing must be off, tool, transcript, or files",
+                    None::<String>,
+                );
+                return;
+            }
+        },
+    };
+    let offload = context
+        .get("offload")
+        .is_some_and(|value| validate_session_context_offload(value, path, ctx));
+    // Omitted tools are Pi's defaults or the parent's, which are not checked here.
+    let selected = |name: &str| -> Option<bool> {
+        let tools = agent.get("tools")?;
+        let (include, exclude) = match tools.as_object() {
+            Some(mapping) => (
+                tool_names(mapping.get("include")),
+                tool_names(mapping.get("exclude")),
+            ),
+            None => (tool_names(Some(tools)), Vec::new()),
+        };
+        Some((include.contains(&name) || include.contains(&"*")) && !exclude.contains(&name))
+    };
+    let missing = match editing {
+        "transcript" => selected("bash") == Some(false),
+        "files" => {
+            selected("bash") == Some(false)
+                && !(selected("edit") == Some(true) && selected("write") == Some(true))
+        }
+        _ => false,
+    };
+    if offload && selected("bash") == Some(false) && selected("read") == Some(false) {
+        ctx.error(
+            "agent.session.context.tools_missing",
+            path,
+            "Agent session.context.offload results are read back from files and need bash or read in tools",
+            Some("add the tools to the agent's tools"),
+        );
+    }
+    if missing {
+        ctx.error(
+            "agent.session.context.tools_missing",
+            path,
+            format!(
+                "Agent session.context.editing {editing} needs {}",
+                if editing == "files" {
+                    "bash, or edit and write, in tools"
+                } else {
+                    "bash in tools"
+                }
+            ),
+            Some("add the tools to the agent's tools"),
+        );
+    }
+}
+
+const OFFLOAD_DEFAULT_KEEP_TOKENS: u64 = 250;
+
+/// Whether `session.context.offload` turns offloading on; reports what is invalid.
+fn validate_session_context_offload(value: &JsonValue, path: &str, ctx: &mut CheckContext) -> bool {
+    match value {
+        JsonValue::Bool(on) => return *on,
+        JsonValue::String(mode) if matches!(mode.as_str(), "on" | "auto") => return true,
+        JsonValue::String(mode) if mode == "off" => return false,
+        JsonValue::Object(_) => (),
+        _ => {
+            ctx.error(
+                "agent.session.context.offload_invalid",
+                path,
+                "Agent session.context.offload must be true, false, auto, or a mapping",
+                None::<String>,
+            );
+            return false;
+        }
+    }
+    let Some(offload) = validate_session_settings_object(
+        value,
+        path,
+        "context.offload",
+        &[
+            "mode",
+            "max_result_tokens",
+            "keep_tokens",
+            "model_overrides",
+        ],
+        &[],
+        &[("max_result_tokens", true), ("keep_tokens", true)],
+        ctx,
+    ) else {
+        return false;
+    };
+    let mode = match offload.get("mode") {
+        None => "on",
+        Some(value) => match value.as_str() {
+            Some(mode @ ("off" | "on" | "auto")) => mode,
+            _ => {
+                ctx.error(
+                    "agent.session.context.offload.mode_invalid",
+                    path,
+                    "Agent session.context.offload.mode must be off, on, or auto",
+                    None::<String>,
+                );
+                return false;
+            }
+        },
+    };
+    let size = |settings: &JsonMap, key: &str| settings.get(key).and_then(JsonValue::as_u64);
+    let default_max = if mode == "auto" { 8000 } else { 2000 };
+    let block_max = size(offload, "max_result_tokens").unwrap_or(default_max);
+    let block_keep = size(offload, "keep_tokens").unwrap_or(OFFLOAD_DEFAULT_KEEP_TOKENS);
+    if block_keep >= block_max {
+        ctx.error(
+            "agent.session.context.offload.keep_tokens_invalid",
+            path,
+            format!("Agent session.context.offload.keep_tokens must be less than max_result_tokens ({block_max})"),
+            None::<String>,
+        );
+    }
+    if let Some(value) = offload.get("model_overrides") {
+        let Some(overrides) = value.as_object() else {
+            ctx.error(
+                "agent.session.context.offload.model_overrides_invalid",
+                path,
+                "Agent session.context.offload.model_overrides must be an object keyed by '<provider>/<model_id>'",
+                None::<String>,
+            );
+            return mode != "off";
+        };
+        for (model, settings) in overrides {
+            if !valid_model_spec(model) {
+                ctx.error(
+                    "agent.session.context.offload.model_overrides_invalid",
+                    path,
+                    format!(
+                        "Agent session.context.offload.model_overrides key '{model}' must be '<provider>/<model_id>'"
+                    ),
+                    None::<String>,
+                );
+            }
+            let Some(settings) = settings.as_object().filter(|settings| {
+                !settings.is_empty()
+                    && settings.iter().all(|(key, value)| {
+                        matches!(key.as_str(), "max_result_tokens" | "keep_tokens")
+                            && value
+                                .as_u64()
+                                .is_some_and(|number| (1..=9_007_199_254_740_991).contains(&number))
+                    })
+            }) else {
+                ctx.error(
+                    "agent.session.context.offload.model_overrides_invalid",
+                    path,
+                    format!(
+                        "Agent session.context.offload.model_overrides['{model}'] must set max_result_tokens or keep_tokens to integers >= 1"
+                    ),
+                    None::<String>,
+                );
+                continue;
+            };
+            let max = size(settings, "max_result_tokens").unwrap_or(block_max);
+            let keep = size(settings, "keep_tokens").unwrap_or(block_keep);
+            if keep >= max {
+                ctx.error(
+                    "agent.session.context.offload.model_overrides_invalid",
+                    path,
+                    format!(
+                        "Agent session.context.offload.model_overrides['{model}'] keep_tokens must be less than max_result_tokens ({max})"
+                    ),
+                    None::<String>,
+                );
+            }
+        }
+    }
+    mode != "off"
+}
+
 fn validate_session_retry(value: &JsonValue, path: &str, ctx: &mut CheckContext) {
     let Some(retry) = validate_session_settings_object(
         value,
@@ -4598,6 +4873,51 @@ fn validate_non_negative_number(
     }
 }
 
+/// OpenAI's `reasoning` and Gemini's `thinking_config`: each provider block holds only its one field, an object.
+fn validate_provider_thinking(
+    providers: &JsonMap,
+    path: &str,
+    ctx: &mut CheckContext,
+    owner: &AiOwner,
+) {
+    for (provider, field) in [("openai", "reasoning"), ("google", "thinking_config")] {
+        let Some(value) = providers.get(provider) else {
+            continue;
+        };
+        let Some(block) = value.as_object() else {
+            ctx.error(
+                owner.providers_code(&format!(".{provider}_invalid")),
+                path,
+                format!("{}.{provider} must be an object", owner.providers_label()),
+                None::<String>,
+            );
+            continue;
+        };
+        for key in block.keys().filter(|key| key.as_str() != field) {
+            ctx.error(
+                owner.providers_code(&format!(".{provider}_key_unknown")),
+                path,
+                format!(
+                    "{}.{provider} contains unknown field '{key}'",
+                    owner.providers_label()
+                ),
+                Some(format!("use only {field}")),
+            );
+        }
+        if block.get(field).is_some_and(|value| !value.is_object()) {
+            ctx.error(
+                owner.providers_code(&format!(".{provider}_{field}_invalid")),
+                path,
+                format!(
+                    "{}.{provider}.{field} must be an object",
+                    owner.providers_label()
+                ),
+                None::<String>,
+            );
+        }
+    }
+}
+
 fn validate_model_providers(
     value: Option<&JsonValue>,
     path: &str,
@@ -4620,7 +4940,7 @@ fn validate_model_providers(
     for key in providers.keys().filter(|key| {
         let known = match key.as_str() {
             "openrouter" | "anthropic" => true,
-            "vercel_ai_gateway" => transparent_provider_payloads,
+            "vercel_ai_gateway" | "openai" | "google" => transparent_provider_payloads,
             _ => false,
         };
         !known
@@ -4630,7 +4950,7 @@ fn validate_model_providers(
             path,
             format!("{} contains unknown field '{key}'", owner.providers_label()),
             Some(if transparent_provider_payloads {
-                "use only openrouter, anthropic, and vercel_ai_gateway"
+                "use only openrouter, anthropic, vercel_ai_gateway, openai, and google"
             } else {
                 "use only openrouter and anthropic"
             }),
@@ -4671,10 +4991,12 @@ fn validate_model_providers(
             );
             return;
         };
-        for key in anthropic
-            .keys()
-            .filter(|key| !matches!(key.as_str(), "betas" | "context_management"))
-        {
+        for key in anthropic.keys().filter(|key| {
+            !matches!(
+                key.as_str(),
+                "betas" | "context_management" | "thinking" | "output_config"
+            )
+        }) {
             ctx.error(
                 owner.providers_code(".anthropic_key_unknown"),
                 path,
@@ -4682,7 +5004,7 @@ fn validate_model_providers(
                     "{}.anthropic contains unknown field '{key}'",
                     owner.providers_label()
                 ),
-                Some("use only betas and context_management"),
+                Some("use only betas, context_management, thinking and output_config"),
             );
         }
         if let Some(value) = anthropic.get("betas") {
@@ -4698,22 +5020,29 @@ fn validate_model_providers(
                 );
             }
         }
-        if anthropic
-            .get("context_management")
-            .is_some_and(|value| !value.is_object())
-        {
-            ctx.error(
-                owner.providers_code(".anthropic_context_management_invalid"),
-                path,
-                format!(
-                    "{}.anthropic.context_management must be an object",
-                    owner.providers_label()
-                ),
-                None::<String>,
-            );
+        for (key, code) in [
+            (
+                "context_management",
+                ".anthropic_context_management_invalid",
+            ),
+            ("thinking", ".anthropic_thinking_invalid"),
+            ("output_config", ".anthropic_output_config_invalid"),
+        ] {
+            if anthropic.get(key).is_some_and(|value| !value.is_object()) {
+                ctx.error(
+                    owner.providers_code(code),
+                    path,
+                    format!(
+                        "{}.anthropic.{key} must be an object",
+                        owner.providers_label()
+                    ),
+                    None::<String>,
+                );
+            }
         }
     }
     if transparent_provider_payloads {
+        validate_provider_thinking(providers, path, ctx, owner);
         if let Some(value) = providers.get("vercel_ai_gateway") {
             let Some(vercel) = value.as_object() else {
                 ctx.error(
@@ -5622,6 +5951,37 @@ fn validate_declared_agent_references(
             ),
         }
     }
+}
+
+/// The provider effort an agent's thinking_level contradicts once its `from` chain is merged as
+/// Recipes merges it: the nearest agent naming a model replaces its bases, and each provider field
+/// is the nearest agent's.
+fn resolved_thinking_conflict(chain: &[&RawAgent]) -> Option<String> {
+    let end = chain
+        .iter()
+        .position(|agent| agent.fields.contains(&AgentField::ModelName))
+        .map_or(chain.len(), |index| index + 1);
+    let chain = &chain[..end];
+    let ai = |agent: &&RawAgent| agent.ai.clone();
+    chain
+        .iter()
+        .filter_map(ai)
+        .find_map(|ai| ai.get("thinking_level").cloned())?;
+    [
+        ("anthropic", "output_config", "effort"),
+        ("openai", "reasoning", "effort"),
+        ("google", "thinking_config", "thinkingLevel"),
+        ("google", "thinking_config", "thinkingBudget"),
+    ]
+    .into_iter()
+    .find(|(provider, field, key)| {
+        chain
+            .iter()
+            .filter_map(ai)
+            .find_map(|ai| ai.get("providers")?.get(provider)?.get(field).cloned())
+            .is_some_and(|object| object.get(key).is_some())
+    })
+    .map(|(provider, field, key)| format!("{provider}.{field}.{key}"))
 }
 
 /// The `mcp` an agent resolves to: its own, else the nearest base's.

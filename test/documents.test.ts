@@ -186,6 +186,28 @@ describe("documents tool", () => {
     ).rejects.toThrow("already exists");
   });
 
+  it("writes to the runtime's outputs folder when the runtime names one", async () => {
+    const calls: Array<[string, Record<string, unknown>]> = [];
+    const cwd = workspace();
+    const before = process.env.INTROSPECTION_RUNTIME_OUTPUTS_DIR;
+    process.env.INTROSPECTION_RUNTIME_OUTPUTS_DIR = "persist";
+    try {
+      const registered = tool([wordStub(calls)], cwd)!;
+      const done = await registered.execute("1", {
+        command: "propose_edits",
+        author: "Reviewing Counsel (AgentCo)",
+        edits: [edit],
+        path: "contract.docx",
+        output: "persist/redline.docx",
+      });
+      expect(done.details.output).toBe(join("persist", "redline.docx"));
+    } finally {
+      if (before === undefined)
+        delete process.env.INTROSPECTION_RUNTIME_OUTPUTS_DIR;
+      else process.env.INTROSPECTION_RUNTIME_OUTPUTS_DIR = before;
+    }
+  });
+
   it("refuses an output that a link inside outputs/ points outside it", async () => {
     const calls: Array<[string, Record<string, unknown>]> = [];
     const cwd = workspace();

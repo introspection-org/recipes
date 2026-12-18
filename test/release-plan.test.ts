@@ -123,6 +123,8 @@ describe("release plan", () => {
       ["packages/productivity/microsoft", "microsoft"],
       ["packages/search", "search"],
       ["packages/documents/html", "html"],
+      ["packages/documents/xlsx", "xlsx"],
+      ["packages/documents/pptx", "pptx"],
       ["packages/issues", "issues"],
       ["packages/signature", "signature"],
     ]) {

@@ -91,7 +91,7 @@ Omission means "inherit" for a derived agent. Declaring a field means
 | --------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `description`         | Child value replaces the base; omission inherits it                                                                 |
 | `ai`                  | Merges by key when `model` is omitted; declaring `ai.model` starts a fresh AI configuration                         |
-| `session`             | Merges by key; nested settings objects merge recursively                                                            |
+| `session`             | Merges by key; nested settings objects merge recursively; `context` merges by key, `offload` as a whole             |
 | `tools`               | Child array replaces the inherited allowlist; `[]` clears it                                                        |
 | `skills`              | Child array replaces the inherited selection; `[]` clears it                                                        |
 | `phases`              | Child array replaces the inherited phases, the skills they list included; omission inherits them                    |
@@ -166,6 +166,47 @@ outer envelope is validated, while explicit provider maps and nested payloads
 remain opaque except for credential and runtime-binding controls. All AI
 settings except the fully resolved model are optional and merge by key along a
 `from:` chain until a child explicitly declares `ai.model`.
+
+To send a provider's own thinking request instead of `thinking_level`, set it
+under `ai.providers` and leave `thinking_level` out:
+
+```yaml
+ai:
+  model: <provider>/<model>
+  providers:
+    anthropic:
+      thinking: { type: adaptive } # Anthropic's thinking object, in place of Pi's
+      output_config: { effort: high } # merged over Pi's
+    openai:
+      reasoning: { effort: high, summary: auto } # OpenAI Responses, in place of Pi's
+    google:
+      thinking_config: { thinkingLevel: HIGH } # Gemini's thinkingConfig, in place of Pi's
+```
+
+`ai.providers.anthropic.thinking` and `output_config` are Anthropic's own
+request fields, sent as written on Anthropic requests. `thinking` replaces the
+object Pi builds, so Pi's `display: summarized` and thinking binding apply only
+if you write them. An `output_config.effort` replaces how Pi sends
+`thinking_level` on models that take a per-message effort, such as Claude Opus
+5.5: Pi sets the request's effort to `low` and adds an effort message before
+each turn, which keeps the prompt cache when the level changes mid-session.
+With `output_config.effort`, Recipes drops those messages and their betas and
+sends the effort once on the request, as the API documents it, so changing the
+level mid-session re-writes the cache. Set the effort in one place: an agent
+with both `thinking_level` and `output_config.effort` fails validation.
+Pi's own display and session log still show its session thinking level, not
+an effort set here.
+
+The same holds for the other providers' thinking fields.
+`ai.providers.openai.reasoning` is sent as OpenAI's `reasoning` object on
+OpenAI Responses requests, with an API key, Sign in with ChatGPT or Azure; an
+`effort` there also removes the `configuration_update` items Pi adds when it
+sends level changes mid-conversation. `ai.providers.google.thinking_config` is
+sent as Gemini's `generationConfig.thinkingConfig`, on the Gemini API and
+Vertex AI, in Gemini's own field names such as `thinkingLevel`,
+`thinkingBudget` and `includeThoughts`. An agent that sets `thinking_level`
+cannot also set OpenAI's `reasoning.effort` or Gemini's `thinkingLevel` or
+`thinkingBudget`.
 
 The former `model:` block remains readable for existing Recipes. New Recipes
 should use `ai:`; mixing both blocks in one agent is a validation error.

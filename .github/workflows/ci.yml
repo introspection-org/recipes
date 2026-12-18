@@ -71,8 +71,8 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      # test/documents-docx.test.ts and test/documents-pdf.test.ts build the
-      # adapters' locked Python environments (paper-docx; pypdfium2, and
+      # The documents-*.test.ts files build the adapters' locked Python
+      # environments (paper-docx, paper-xlsx and paper-pptx; pypdfium2, and
       # pdfplumber for the tables extra) with uv.
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:

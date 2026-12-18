@@ -19,6 +19,7 @@ import {
   commandVariant,
   type ObjectSchema,
 } from "../command-parameters.js";
+import { outputsDir as runtimeOutputsDir } from "../outputs.js";
 import { DOCUMENTS_ARGUMENTS } from "./arguments.generated.js";
 
 import type {
@@ -163,7 +164,7 @@ interface Definition {
 const DEFINITIONS: Record<DocumentCommand, Definition> = {
   read: {
     description:
-      "Read a document. Word: each paragraph's current text after its id (quote from this text), tracked changes and comments inline by author, numbered changes and comment threads. PDF: the text page by page, filled form fields and page comments; the first line names the path used (text, tables, or page images when a page has no text layer, a scan, which you then render). Pass tables: true for a PDF with a fee schedule, SLA grid or price table. HTML: the page as markdown, each chart (a figure or inline SVG) a [chart N] line, to render. Long documents come in parts: pass the offset it gives.",
+      "Read a document. Word: each paragraph's current text after its id (quote from this text), tracked changes and comments inline by author, numbered changes and comment threads. PDF: the text page by page, filled form fields and page comments; the first line names the path used (text, tables, or page images when a page has no text layer, a scan, which you then render). Pass tables: true for a PDF with a fee schedule, SLA grid or price table. HTML: the page as markdown, each chart (a figure or inline SVG) a [chart N] line, to render. Excel: a sheet index (used ranges, row counts, formulas), then each sheet as a table addressed by column letter and row number (only each sheet's first rows when the workbook is large); pass range for one sheet or block of cells (Sales!A1:F50), formulas: true for formulas. PowerPoint: each slide's text blocks with ids (s2.3), tables and speaker notes (s2.notes). Long documents come in parts: pass the offset it gives.",
     parameters: DOCUMENTS_ARGUMENTS.read,
   },
   revise: {
@@ -173,7 +174,7 @@ const DEFINITIONS: Record<DocumentCommand, Definition> = {
   },
   propose_edits: {
     description:
-      "Make a batch of tracked edits (replace, delete, insert_after), each anchored to a quote and carrying its rationale as a margin comment, signed by author. Saves to output (a copy; never the original). Returns per-edit applied or failed; a failed edit lists the closest paragraphs. Resubmit only failed edits.",
+      "Make a batch of tracked edits (replace, delete, insert_after), each anchored to a quote and carrying its rationale as a margin comment, signed by author. Saves to output (a copy; never the original). Returns per-edit applied or failed; a failed edit lists the closest paragraphs. Resubmit only failed edits. Excel: each edit sets one cell (paragraph: Sales!B3; quote its current value, (empty) for an empty cell; new is a number, =formula or text). PowerPoint: replaces text in a block (paragraph: s2.3). Neither tracks changes or saves the rationale: give it in your reply.",
     parameters: DOCUMENTS_ARGUMENTS.propose_edits,
   },
   comment: {
@@ -259,7 +260,8 @@ export function registerDocumentTools(
   if (selected.length === 0) return;
 
   const cwd = resolve(options.cwd);
-  const outputsDir = resolve(options.outputsDir ?? join(cwd, "outputs"));
+  // The folder the signature tool reads documents from: INTROSPECTION_RUNTIME_OUTPUTS_DIR, else <cwd>/outputs.
+  const outputsDir = resolve(options.outputsDir ?? runtimeOutputsDir(cwd));
   /** Files this tool saved in this session: the only existing files it may write over. */
   const written = new Set<string>();
   let pagesDir: string | undefined = options.pagesDir

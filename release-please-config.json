@@ -42,6 +42,20 @@
       "initial-version": "0.1.0",
       "bump-minor-pre-major": true
     },
+    "packages/documents/pptx": {
+      "release-type": "node",
+      "package-name": "@introspection-ai/recipe-documents-pptx",
+      "include-component-in-tag": true,
+      "initial-version": "0.1.0",
+      "bump-minor-pre-major": true
+    },
+    "packages/documents/xlsx": {
+      "release-type": "node",
+      "package-name": "@introspection-ai/recipe-documents-xlsx",
+      "include-component-in-tag": true,
+      "initial-version": "0.1.0",
+      "bump-minor-pre-major": true
+    },
     "packages/productivity/google": {
       "release-type": "node",
       "package-name": "@introspection-ai/recipe-productivity-google",

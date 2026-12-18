@@ -21,6 +21,7 @@ import {
 import { cleanEnv, writeFixtureRecipe } from "../src/test-utils.js";
 import { fakeUv, recipePythonProject, scratch } from "./helpers/fake-uv.js";
 import { createMockExtensionAPI } from "./helpers/mock-extension.js";
+import { extensionContext } from "./helpers/recipes-extension.js";
 
 const IS_WINDOWS = process.platform === "win32";
 
@@ -46,21 +47,6 @@ function hostEnv(extra: Record<string, string> = {}) {
     ...extra,
   };
   return { uv, root, env };
-}
-
-function extensionContext(cwd: string, notify = vi.fn()) {
-  return {
-    cwd,
-    hasUI: true,
-    ui: { notify },
-    modelRegistry: {
-      find: vi.fn((provider: string, id: string) => ({ provider, id })),
-      getApiKeyAndHeaders: vi.fn(async () => ({
-        ok: true,
-        apiKey: "test-key",
-      })),
-    },
-  } as any;
 }
 
 describe.skipIf(IS_WINDOWS)("Pi extension: Recipe Python", () => {

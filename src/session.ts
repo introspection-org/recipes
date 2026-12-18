@@ -41,6 +41,7 @@ import {
 } from "./agents.js";
 import type { AgentInbox, AgentMessageBus } from "./child/messages.js";
 import { compactionExtensions } from "./compaction.js";
+import { contextExtensions, contextToolNames } from "./context/index.js";
 import { registerGenAiSpansFile } from "./genai-spans-file.js";
 import {
   askUserQuestionExtension,
@@ -128,6 +129,7 @@ import {
 } from "./model-binding.js";
 import { PLATFORM_TOOL_NAMES, platformToolExposure } from "./recipe/agent.js";
 import { loadRecipeExtensionFactory } from "./recipe/extensions.js";
+import { embeddedSessionSettings } from "./recipe/session.js";
 import { recipeSkillMatcher } from "./recipe/skills.js";
 import {
   bindRecipeExtensionFactory,
@@ -1000,6 +1002,7 @@ async function createSessionForAgent(
       "ls",
       ...(opts.customTools ?? []).map((tool) => tool.name),
       ...(wantsSubagents ? ["agent"] : []),
+      ...contextToolNames(recipe.sessionConfig),
     ]) {
       recipeRegistrations.claim("tool", toolName, "<host>");
     }
@@ -1134,13 +1137,16 @@ async function createSessionForAgent(
     inlineExtensions.push(
       ...compactionExtensions(recipe.sessionConfig, () => session),
     );
+    inlineExtensions.push(
+      ...contextExtensions(recipe.sessionConfig, opts.sessionRole),
+    );
     inlineExtensions.push(...(opts.extensionFactories ?? []));
 
     const baseSettingsManager =
       opts.settingsManager ?? SettingsManager.create(cwd, recipe.recipeDir);
     const settingsManager = sessionSettingsManager(
       baseSettingsManager,
-      recipe.sessionConfig?.settings,
+      embeddedSessionSettings(recipe.sessionConfig),
     );
     const offeredSkillPaths = [
       ...(opts.materializedSkillPaths ?? recipe.skillPaths),
@@ -1300,6 +1306,7 @@ async function createSessionForAgent(
         (tool) => !connectorLoadout.toolNames.includes(tool),
       ),
       ...(wantsSubagents ? ["agent"] : []),
+      ...contextToolNames(recipe.sessionConfig),
     ];
     const mcpToolNames = mcp.tools?.map((tool) => tool.name) ?? [];
     const recipeExtensionTools = services.resourceLoader

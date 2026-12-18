@@ -54,6 +54,11 @@ const SOURCES = [
     single: { IntrospectionOpenArguments: "INTROSPECTION_OPEN_ARGUMENTS" },
   },
   {
+    source: "src/context/arguments.ts",
+    output: "src/context/arguments.generated.ts",
+    single: { ContextArguments: "CONTEXT_ARGUMENTS" },
+  },
+  {
     source: "src/search/arguments.ts",
     output: "src/search/arguments.generated.ts",
     single: { WebSearchArguments: "WEB_SEARCH_ARGUMENTS" },

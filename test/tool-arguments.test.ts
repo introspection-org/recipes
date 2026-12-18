@@ -385,7 +385,7 @@ describe("the generated schemas, as each tool's --help reads them", () => {
     expect(respond).toMatch(/Only through --json:\n {2}responses +Required\./);
     const read = await help(tool("documents"), ["documents", "read", "--help"]);
     expect(read).toMatch(
-      /--budget <integer> +Characters per part \(default 30000\)\. From 2000 to 80000\./,
+      /--budget <integer> +Characters per part \(default 30000; a workbook or deck 20000\)\. From 2000 to 80000\./,
     );
     const webSearch = await help(tool("web_search"), ["web_search", "--help"]);
     expect(webSearch.split("\n")[0]).toBe(

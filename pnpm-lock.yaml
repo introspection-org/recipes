@@ -118,6 +118,12 @@ importers:
       '@introspection-ai/recipe-documents-pdf':
         specifier: workspace:>=0.2.0
         version: link:packages/documents/pdf
+      '@introspection-ai/recipe-documents-pptx':
+        specifier: workspace:>=0.1.0
+        version: link:packages/documents/pptx
+      '@introspection-ai/recipe-documents-xlsx':
+        specifier: workspace:>=0.1.0
+        version: link:packages/documents/xlsx
       '@introspection-ai/recipe-issues':
         specifier: workspace:>=0.1.0
         version: link:packages/issues
@@ -236,6 +242,30 @@ importers:
         version: 7.0.2
 
   packages/documents/pdf:
+    devDependencies:
+      '@introspection-ai/recipes':
+        specifier: workspace:^
+        version: link:../../..
+      '@types/node':
+        specifier: ^26.1.2
+        version: 26.6.11
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+
+  packages/documents/pptx:
+    devDependencies:
+      '@introspection-ai/recipes':
+        specifier: workspace:^
+        version: link:../../..
+      '@types/node':
+        specifier: ^26.1.2
+        version: 26.6.11
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+
+  packages/documents/xlsx:
     devDependencies:
       '@introspection-ai/recipes':
         specifier: workspace:^
