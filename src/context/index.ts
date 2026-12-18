@@ -161,7 +161,7 @@ export function contextNote(
   if (config.editing === "files") {
     lines.push(
       `Your context is in ${contextFolder}/, one file per entry, rewritten before each request. ` +
-        "Edit or empty a file to change or drop its entry; a new file becomes a note.",
+        "Edit a file to change its entry, or delete it to drop the entry; a new file becomes a note.",
     );
   }
   if (config.editing === "tool") {
