@@ -431,31 +431,42 @@ export function parseRecipeAgentAiConfig(
   value: unknown,
 ): RecipeAgentModelConfig | undefined {
   if (value === undefined) return undefined;
-  const ai = check(AiConfigSchema, context, "ai", value);
-  if (ai.thinking_level !== undefined) {
-    const providers = ai.providers;
-    const effort = [
+  const config = toModelConfig(check(AiConfigSchema, context, "ai", value));
+  const conflict = thinkingConflict(config);
+  if (conflict) {
+    throw new RecipeModelConfigError(
+      `${context} sets both ai.thinking_level and ai.providers.${conflict}: keep one`,
+    );
+  }
+  return config;
+}
+
+/**
+ * The provider field that sets an effort or thinking level beside
+ * `thinking_level`, which would send both; checked on each file and again on
+ * an agent's config resolved through `from:`.
+ */
+export function thinkingConflict(
+  config: RecipeAgentModelConfig | undefined,
+): string | undefined {
+  if (config?.thinkingLevel === undefined) return undefined;
+  return (
+    [
       [
         "anthropic.output_config.effort",
-        providers?.anthropic?.output_config?.effort,
+        config.anthropic?.outputConfig?.effort,
       ],
-      ["openai.reasoning.effort", providers?.openai?.reasoning?.effort],
+      ["openai.reasoning.effort", config.openai?.reasoning?.effort],
       [
         "google.thinking_config.thinkingLevel",
-        providers?.google?.thinking_config?.thinkingLevel,
+        config.google?.thinkingConfig?.thinkingLevel,
       ],
       [
         "google.thinking_config.thinkingBudget",
-        providers?.google?.thinking_config?.thinkingBudget,
+        config.google?.thinkingConfig?.thinkingBudget,
       ],
-    ].find(([, value]) => value !== undefined);
-    if (effort) {
-      throw new RecipeModelConfigError(
-        `${context} sets both ai.thinking_level and ai.providers.${String(effort[0])}: keep one`,
-      );
-    }
-  }
-  return toModelConfig(ai);
+    ] as const
+  ).find(([, value]) => value !== undefined)?.[0];
 }
 
 /** Parse the older agent `model:` block, read as the `ai:` block it means. */

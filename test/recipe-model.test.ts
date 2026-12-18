@@ -876,6 +876,46 @@ describe("recipe agent model config loading", () => {
     });
   });
 
+  it("refuses an agent whose from: base sets a provider effort its own thinking_level would contradict", () => {
+    writeFileSync(
+      join(recipeDir, "agents", "agent.yaml"),
+      [
+        "name: agent",
+        "description: base",
+        "ai:",
+        "  model: openai/gpt-5.5",
+        "  providers:",
+        "    openai:",
+        "      reasoning: { effort: high }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      join(recipeDir, "agents", "sweep.yaml"),
+      [
+        "name: sweep",
+        "from: agent",
+        "description: sweep",
+        "ai:",
+        "  thinking_level: low",
+      ].join("\n"),
+    );
+
+    const { definitions, findings } =
+      loadValidatedRecipeAgentDefinitions(recipeDir);
+
+    expect(definitions.has("agent")).toBe(true);
+    expect(definitions.has("sweep")).toBe(false);
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        agentName: "sweep",
+        field: "from",
+        message: expect.stringMatching(
+          /both ai.thinking_level and ai.providers.openai.reasoning.effort/,
+        ),
+      }),
+    );
+  });
+
   it("applies session.cache.retention as the request option and reads the deprecated spelling as it", () => {
     writeFileSync(
       join(recipeDir, "agents", "agent.yaml"),

@@ -137,6 +137,8 @@ struct RawAgent {
     subagents: Option<Vec<String>>,
     tools: Option<McpToolSelectors>,
     mcp: Option<AgentMcpConfig>,
+    /// The file's own `ai` block, for checks that need the block an agent resolves to.
+    ai: Option<JsonValue>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -3457,6 +3459,21 @@ fn validate_agents(
             &dependency_skills.uninstalled,
             ctx,
         );
+        // A conflict within one file is reported where that file is read.
+        if chain.len() > 1 {
+            if let Some(field) = resolved_thinking_conflict(&chain)
+                .filter(|_| resolved_thinking_conflict(&chain[..1]).is_none())
+            {
+                ctx.error(
+                    "agent.thinking_level_conflict",
+                    agent.path.clone(),
+                    format!(
+                        "Recipe agent '{name}' resolves through from to both ai.thinking_level and ai.providers.{field}"
+                    ),
+                    Some("keep one"),
+                );
+            }
+        }
         validate_resolved_agent_mcp(
             agent,
             &chain,
@@ -3643,6 +3660,7 @@ fn read_agent(path: &str, ctx: &mut CheckContext) -> Option<RawAgent> {
         subagents,
         tools,
         mcp,
+        ai: map.get("ai").cloned(),
     })
 }
 
@@ -5911,6 +5929,37 @@ fn validate_declared_agent_references(
             ),
         }
     }
+}
+
+/// The provider effort an agent's thinking_level contradicts once its `from` chain is merged as
+/// Recipes merges it: the nearest agent naming a model replaces its bases, and each provider field
+/// is the nearest agent's.
+fn resolved_thinking_conflict(chain: &[&RawAgent]) -> Option<String> {
+    let end = chain
+        .iter()
+        .position(|agent| agent.fields.contains(&AgentField::ModelName))
+        .map_or(chain.len(), |index| index + 1);
+    let chain = &chain[..end];
+    let ai = |agent: &&RawAgent| agent.ai.clone();
+    chain
+        .iter()
+        .filter_map(ai)
+        .find_map(|ai| ai.get("thinking_level").cloned())?;
+    [
+        ("anthropic", "output_config", "effort"),
+        ("openai", "reasoning", "effort"),
+        ("google", "thinking_config", "thinkingLevel"),
+        ("google", "thinking_config", "thinkingBudget"),
+    ]
+    .into_iter()
+    .find(|(provider, field, key)| {
+        chain
+            .iter()
+            .filter_map(ai)
+            .find_map(|ai| ai.get("providers")?.get(provider)?.get(field).cloned())
+            .is_some_and(|object| object.get(key).is_some())
+    })
+    .map(|(provider, field, key)| format!("{provider}.{field}.{key}"))
 }
 
 /// The `mcp` an agent resolves to: its own, else the nearest base's.
