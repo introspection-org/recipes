@@ -272,29 +272,13 @@ describe("offloading a result", () => {
     ).toEqual({ kept: "x", status: "" });
   });
 
-  it("tells the model the folder, and in auto mode to use it itself", () => {
-    const on = contextNote(
-      { meter: false, editing: "off", offload: { mode: "on" } },
-      { folder: "outputs/.tool-outputs" },
-    );
-    expect(on).toContain(
-      "Large tool results are saved in full to outputs/.tool-outputs/",
-    );
-    expect(on).not.toContain("send large output there yourself");
-    const auto = contextNote(
-      {
-        meter: false,
-        editing: "off",
-        offload: {
-          mode: "auto",
-          modelOverrides: { "a/b": { maxResultTokens: 1000 } },
-        },
-      },
-      { folder: "/persist/.tool-outputs", model: "a/b" },
-    );
-    expect(auto).toContain("saved in full to /persist/.tool-outputs/");
-    expect(auto).toContain("You can send large output there yourself.");
-    expect(auto).not.toMatch(/tokens|2>&1|sed -n/);
+  it("adds nothing to the note: each result says where its full copy is", () => {
+    expect(
+      contextNote(
+        { meter: false, editing: "off", offload: { mode: "auto" } },
+        { folder: "/persist/.tool-outputs" },
+      ),
+    ).toBeUndefined();
   });
 });
 
@@ -350,7 +334,7 @@ describe("offloading any tool's result", () => {
     expect(result!.content[1]).toEqual(image);
   });
 
-  it("creates the folder before telling the model, in auto mode, to write there", async () => {
+  it("creates the folder before the first turn, in auto mode", async () => {
     const pi = createMockExtensionAPI();
     registerContextManagement(pi, () => ({
       meter: false,
@@ -367,10 +351,6 @@ describe("offloading any tool's result", () => {
     );
 
     expect(existsSync(join(cwd, "outputs", ".tool-outputs"))).toBe(true);
-    expect(
-      (event.systemPromptOptions as { appendSystemPrompt?: string })
-        .appendSystemPrompt,
-    ).toContain("saved in full to outputs/.tool-outputs/");
   });
 
   it("leaves a small result, and a read of an offloaded file, as they are", async () => {
@@ -606,9 +586,6 @@ describe("session.context.offload in a session", () => {
     expect(requests[1]).toContain(`saved to ${file}`);
     expect(requests[1]).not.toContain("Full output:");
     expect(requests[1]).not.toContain("101500");
-    expect(systems[0]).toContain(
-      `saved in full to ${join(persisted, ".tool-outputs")}/`,
-    );
   });
 
   it("after each compaction, keeps what the summary mentions and deletes the rest after the grace", async () => {

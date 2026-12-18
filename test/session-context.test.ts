@@ -262,19 +262,20 @@ describe("contextNote", () => {
     expect(note).not.toContain("file tools");
   });
 
-  it("leads with the context, then offload and the meter, a paragraph each", () => {
-    const note = contextNote(
-      config({ editing: "files", meter: true, offload: { mode: "auto" } }),
-    );
+  it("is about the context alone, not offload or the meter", () => {
     expect(
-      note?.split("\n\n").map((p) => p.split(" ").slice(0, 2).join(" ")),
-    ).toEqual(["Your context", "Large tool", "Each turn"]);
+      contextNote(
+        config({ editing: "files", meter: true, offload: { mode: "auto" } }),
+      ),
+    ).toBe(contextNote(config({ editing: "files" })));
+    expect(
+      contextNote(config({ meter: true, offload: { mode: "auto" } })),
+    ).toBeUndefined();
   });
 
-  it("names the transcript file and the meter", () => {
-    const note = contextNote(config({ editing: "transcript", meter: true }));
+  it("names the transcript file", () => {
+    const note = contextNote(config({ editing: "transcript" }));
     expect(note).toContain("Your context is in .context/transcript.json");
-    expect(note).toContain("Each turn ends with a line of turn, context size");
   });
 });
 
@@ -768,10 +769,6 @@ describe("session.context in a session", () => {
     script(handle, bigThenSmall, requests, systems, conversation);
     await handle.session.prompt("go");
 
-    expect(systems[0]).toContain(
-      "Each turn ends with a line of turn, context size",
-    );
-    expect(conversation[0]).not.toContain("Each turn ends with a line");
     expect(requests[1]).toContain("[harness] turn 1 | context 510 tokens");
     expect(requests[2]).toContain("[harness] turn 2 | context 40,010 tokens");
   });

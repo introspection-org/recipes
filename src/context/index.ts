@@ -165,20 +165,6 @@ export function contextNote(
         latest,
     );
   }
-  if (config.offload) {
-    paragraphs.push(
-      `Large tool results are saved in full to ${offload.folder}/, leaving their start, end and path in your context; ` +
-        "a file there is removed once nothing refers to it." +
-        (config.offload.mode === "auto"
-          ? " You can send large output there yourself."
-          : ""),
-    );
-  }
-  if (config.meter) {
-    paragraphs.push(
-      "Each turn ends with a line of turn, context size, tokens, cost and time.",
-    );
-  }
   return paragraphs.length > 0 ? paragraphs.join("\n\n") : undefined;
 }
 
