@@ -169,12 +169,12 @@ export function contextNote(
   }
   if (config.editing === "files") {
     lines.push(
-      `Your context is in ${contextFolder}/, one plain-text file per entry, listed in ${contextFolder}/index.md and rewritten before every request. ` +
-        "You can shorten an entry by editing its file, or drop it by emptying the file, with your file tools; changes apply from your next turn. " +
-        "An assistant entry's file ends with one [call ...] line per tool call: emptying that entry's file and its calls' result files removes the calls too. " +
-        "A new file you add there is added to your context as a note, then listed like any entry." +
+      `Your context is in ${contextFolder}/, one file per entry, listed in ${contextFolder}/index.md and rewritten before every request. ` +
+        "Edit a file to shorten its entry, or empty it to drop the entry, from your next turn. " +
+        "Emptying an assistant entry and its calls' results removes those calls. " +
+        "A new file there becomes a note." +
         (config.meter
-          ? ` The meter's status lines are collected in ${contextFolder}/${METER_FILE}, not one file each.`
+          ? ` Meter lines are in ${contextFolder}/${METER_FILE}.`
           : ""),
     );
   }

@@ -257,10 +257,9 @@ describe("contextNote", () => {
 
   it("names the entry folder and how to remove a call", () => {
     const note = contextNote(config({ editing: "files" }));
-    expect(note).toContain(
-      "Your context is in .context/, one plain-text file per entry",
-    );
-    expect(note).toContain("removes the calls too");
+    expect(note).toContain("Your context is in .context/, one file per entry");
+    expect(note).toContain("removes those calls");
+    expect(note).not.toContain("file tools");
   });
 
   it("names the transcript file and the meter", () => {
