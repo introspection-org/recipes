@@ -142,43 +142,44 @@ export function contextNote(
   },
 ): string | undefined {
   const contextFolder = offload.contextFolder ?? CONTEXT_FOLDER;
-  const lines: string[] = [];
-  if (config.offload) {
-    lines.push(
-      `Large tool results are saved in full to ${offload.folder}/, leaving their start, end and path in your context; ` +
-        "a file there is removed once nothing refers to it.",
+  const paragraphs: string[] = [];
+  const latest = " Your latest step can't be removed.";
+  if (config.editing === "files") {
+    paragraphs.push(
+      `Your context is in ${contextFolder}/, one file per entry, rewritten before each request. ` +
+        "Edit a file to change its entry, or delete it to drop the entry; a new file becomes a note." +
+        latest,
     );
-    if (config.offload.mode === "auto") {
-      lines.push("You can send large output there yourself.");
-    }
   }
   if (config.editing === "transcript") {
-    lines.push(
+    paragraphs.push(
       `Your context is in ${contextFolder}/${TRANSCRIPT_FILE}, rewritten before each request. ` +
-        'Edit it to change or drop items; keep the "id" of each item you keep, and an item without one replaces the items removed just before it.',
-    );
-  }
-  if (config.editing === "files") {
-    lines.push(
-      `Your context is in ${contextFolder}/, one file per entry, rewritten before each request. ` +
-        "Edit a file to change its entry, or delete it to drop the entry; a new file becomes a note.",
+        'Edit it to change or drop items; keep the "id" of each item you keep, and an item without one replaces the items removed just before it.' +
+        latest,
     );
   }
   if (config.editing === "tool") {
-    lines.push(
+    paragraphs.push(
       "Your context is editable with the context tool: `list` shows its size and every entry by id, size and a preview; " +
-        "`omit` drops entries and `replace` swaps them for a shorter text, from your next turn on.",
+        "`omit` drops entries and `replace` swaps them for a shorter text, from your next turn on." +
+        latest,
     );
   }
-  if (config.editing !== "off") {
-    lines.push("Your latest step can't be removed.");
+  if (config.offload) {
+    paragraphs.push(
+      `Large tool results are saved in full to ${offload.folder}/, leaving their start, end and path in your context; ` +
+        "a file there is removed once nothing refers to it." +
+        (config.offload.mode === "auto"
+          ? " You can send large output there yourself."
+          : ""),
+    );
   }
   if (config.meter) {
-    lines.push(
+    paragraphs.push(
       "Each turn ends with a line of turn, context size, tokens, cost and time.",
     );
   }
-  return lines.length > 0 ? lines.join(" ") : undefined;
+  return paragraphs.length > 0 ? paragraphs.join("\n\n") : undefined;
 }
 
 type Message = { role: string; content?: unknown; toolCallId?: string };

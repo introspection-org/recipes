@@ -262,6 +262,15 @@ describe("contextNote", () => {
     expect(note).not.toContain("file tools");
   });
 
+  it("leads with the context, then offload and the meter, a paragraph each", () => {
+    const note = contextNote(
+      config({ editing: "files", meter: true, offload: { mode: "auto" } }),
+    );
+    expect(
+      note?.split("\n\n").map((p) => p.split(" ").slice(0, 2).join(" ")),
+    ).toEqual(["Your context", "Large tool", "Each turn"]);
+  });
+
   it("names the transcript file and the meter", () => {
     const note = contextNote(config({ editing: "transcript", meter: true }));
     expect(note).toContain("Your context is in .context/transcript.json");
