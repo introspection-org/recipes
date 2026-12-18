@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 import { parse } from "yaml";
 import {
   mergeRecipeAgentModelConfig,
+  thinkingConflict,
   parseRecipeAgentAiConfig,
   parseRecipeAgentModelConfig,
   RecipeModelConfigError,
@@ -1015,6 +1016,7 @@ function definitionsFromSources(
       mergeRecipeAgentModelConfig(base?.modelConfig, raw.modelConfig),
       sessionConfig?.cacheRetention,
     );
+    if (thinkingConflict(modelConfig)) return undefined;
     const definition: RecipeAgentDefinition = {
       name: raw.name,
       ...(raw.from ? { from: raw.from } : {}),
@@ -1127,6 +1129,20 @@ function validateResolvedRecipeAgentSource(
       : false;
   }
 
+  function resolvedModelConfig(
+    name: string,
+    stack: string[] = [],
+  ): RecipeAgentModelConfig | undefined {
+    if (stack.includes(name) || stack.length >= MAX_INHERITANCE_DEPTH)
+      return undefined;
+    const definition = rawDefinitions.get(name);
+    if (!definition) return undefined;
+    const base = definition.from
+      ? resolvedModelConfig(definition.from, [...stack, name])
+      : undefined;
+    return mergeRecipeAgentModelConfig(base, definition.modelConfig);
+  }
+
   function resolvedMcp(
     name: string,
     stack: string[] = [],
@@ -1197,6 +1213,15 @@ function validateResolvedRecipeAgentSource(
       agentName,
       field: "model.name",
       message: `Recipe agent "${agentName}" must declare ai.model (or legacy model.name) directly or inherit it with from`,
+    });
+  }
+
+  const conflict = thinkingConflict(resolvedModelConfig(agentName));
+  if (conflict) {
+    findings.push({
+      agentName,
+      field: "from",
+      message: `Recipe agent "${agentName}" resolves through from to both ai.thinking_level and ai.providers.${conflict}: keep one`,
     });
   }
 

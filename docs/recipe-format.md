@@ -163,8 +163,10 @@ abort signals, telemetry, and session identity; cloud project, location,
 region, and profile selection; and Azure endpoint/deployment configuration.
 
 The checker validates the provider envelope: OpenRouter and Vercel AI Gateway
-`routing` and Anthropic `context_management` must be objects, and Anthropic
-`betas` must be non-empty strings. Fields inside the routing and
+`routing`, Anthropic `context_management`, `thinking` and `output_config`,
+OpenAI `reasoning` and Google `thinking_config` must be objects, Anthropic
+`betas` must be non-empty strings, and an agent may not set `thinking_level`
+together with an effort or thinking level in one of those provider fields. Fields inside the routing and
 context-management objects remain transparent provider payloads, except that
 Vercel request-scoped `byok` credentials are host-owned and rejected. Vercel
 routing is serialized as `providerOptions.gateway` only for the

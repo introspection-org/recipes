@@ -8,6 +8,7 @@ import {
 } from "../src/recipe/agent.js";
 import {
   applyRecipeAgentModelConfigToModel,
+  applyRecipeAgentPayloadPolicy,
   applyRecipeAgentModelConfigToSession,
   cloneModelForRecipe,
   mergeRecipeAgentModelConfig,
@@ -124,6 +125,221 @@ describe("parseRecipeAgentAiConfig", () => {
         providers: { anthropic: { context_management: "invalid" } },
       }),
     ).toThrow(/context_management: expected object/);
+  });
+
+  it("sends Anthropic thinking and output_config as authored, in place of Pi's effort markers", () => {
+    const config = parseRecipeAgentAiConfig("test", {
+      model: "anthropic/claude-opus-5-5",
+      providers: {
+        anthropic: {
+          thinking: { type: "adaptive" },
+          output_config: { effort: "high" },
+        },
+      },
+    });
+    expect(config).toMatchObject({
+      anthropic: {
+        thinking: { type: "adaptive" },
+        outputConfig: { effort: "high" },
+      },
+    });
+    const marker = {
+      role: "system",
+      content: [],
+      output_config: { effort: "high" },
+    };
+    const piPayload = {
+      model: "claude-opus-5-5",
+      betas: [
+        "claude-code-20250219",
+        "mid-conversation-output-config-2026-07-01",
+        "thinking-binding-controls-2026-08-01",
+        "inline-tools-2026-09-15",
+      ],
+      thinking: {
+        type: "adaptive",
+        display: "summarized",
+        block_binding: { prefix_mismatch_behavior: "drop_block" },
+      },
+      output_config: { effort: "low" },
+      messages: [
+        { role: "user", content: [{ type: "text", text: "q" }] },
+        marker,
+        { role: "assistant", content: [{ type: "text", text: "a" }] },
+        { role: "user", content: [{ type: "text", text: "r" }] },
+        marker,
+      ],
+    };
+    expect(
+      applyRecipeAgentPayloadPolicy(
+        piPayload,
+        { provider: "anthropic", api: "anthropic-messages" },
+        config,
+      ),
+    ).toEqual({
+      model: "claude-opus-5-5",
+      betas: ["claude-code-20250219", "inline-tools-2026-09-15"],
+      thinking: { type: "adaptive" },
+      output_config: { effort: "high" },
+      messages: [
+        { role: "user", content: [{ type: "text", text: "q" }] },
+        { role: "assistant", content: [{ type: "text", text: "a" }] },
+        { role: "user", content: [{ type: "text", text: "r" }] },
+      ],
+    });
+    expect(
+      applyRecipeAgentPayloadPolicy(
+        piPayload,
+        { provider: "openai", api: "openai-responses" },
+        config,
+      ),
+    ).toBe(piPayload);
+  });
+
+  it("keeps Pi's effort markers when output_config sets no effort", () => {
+    const config = parseRecipeAgentAiConfig("test", {
+      thinking_level: "high",
+      providers: {
+        anthropic: { thinking: { type: "adaptive", display: "omitted" } },
+      },
+    });
+    const marker = {
+      role: "system",
+      content: [],
+      output_config: { effort: "high" },
+    };
+    expect(
+      applyRecipeAgentPayloadPolicy(
+        {
+          thinking: { type: "adaptive", display: "summarized" },
+          output_config: { effort: "low" },
+          messages: [{ role: "user", content: [] }, marker],
+        },
+        { provider: "anthropic", api: "anthropic-messages" },
+        config,
+      ),
+    ).toEqual({
+      thinking: { type: "adaptive", display: "omitted" },
+      output_config: { effort: "low" },
+      messages: [{ role: "user", content: [] }, marker],
+    });
+  });
+
+  it("sends OpenAI's reasoning as authored, in place of Pi's effort items", () => {
+    const config = parseRecipeAgentAiConfig("test", {
+      model: "openai/gpt-5.6-sol",
+      providers: {
+        openai: { reasoning: { effort: "high", summary: "detailed" } },
+      },
+    });
+    const update = {
+      type: "configuration_update",
+      reasoning: { effort: "low" },
+    };
+    const format = {
+      type: "configuration_update",
+      reasoning: { effort: "low" },
+      text: { format: { type: "text" } },
+    };
+    const piPayload = {
+      model: "gpt-5.6-sol",
+      reasoning: { effort: "medium", summary: "auto" },
+      input: [{ role: "user", content: "q" }, update, format],
+    };
+    for (const api of ["openai-responses", "openai-codex-responses"]) {
+      expect(
+        applyRecipeAgentPayloadPolicy(
+          piPayload,
+          { provider: "openai", api },
+          config,
+        ),
+      ).toEqual({
+        model: "gpt-5.6-sol",
+        reasoning: { effort: "high", summary: "detailed" },
+        input: [{ role: "user", content: "q" }, format],
+      });
+    }
+    expect(
+      applyRecipeAgentPayloadPolicy(
+        piPayload,
+        { provider: "anthropic", api: "anthropic-messages" },
+        config,
+      ),
+    ).toBe(piPayload);
+  });
+
+  it("sends Gemini's thinkingConfig as authored, in the Google SDK's config", () => {
+    const config = parseRecipeAgentAiConfig("test", {
+      model: "google/gemini-4-neon",
+      providers: {
+        google: {
+          thinking_config: { thinkingLevel: "HIGH", includeThoughts: false },
+        },
+      },
+    });
+    for (const api of ["google-generative-ai", "google-vertex"]) {
+      expect(
+        applyRecipeAgentPayloadPolicy(
+          {
+            model: "gemini-4-neon",
+            contents: [],
+            config: {
+              maxOutputTokens: 65536,
+              thinkingConfig: {
+                includeThoughts: true,
+                thinkingLevel: "MEDIUM",
+              },
+            },
+          },
+          { provider: "google", api },
+          config,
+        ),
+      ).toEqual({
+        model: "gemini-4-neon",
+        contents: [],
+        config: {
+          maxOutputTokens: 65536,
+          thinkingConfig: { thinkingLevel: "HIGH", includeThoughts: false },
+        },
+      });
+    }
+  });
+
+  it("refuses an effort set both as thinking_level and in Anthropic's output_config", () => {
+    expect(() =>
+      parseRecipeAgentAiConfig("test", {
+        thinking_level: "high",
+        providers: { anthropic: { output_config: { effort: "high" } } },
+      }),
+    ).toThrow(
+      /both ai.thinking_level and ai.providers.anthropic.output_config.effort/,
+    );
+    expect(() =>
+      parseRecipeAgentAiConfig("test", {
+        thinking_level: "high",
+        providers: { openai: { reasoning: { effort: "high" } } },
+      }),
+    ).toThrow(
+      /both ai.thinking_level and ai.providers.openai.reasoning.effort/,
+    );
+    expect(() =>
+      parseRecipeAgentAiConfig("test", {
+        thinking_level: "high",
+        providers: { google: { thinking_config: { thinkingBudget: 1024 } } },
+      }),
+    ).toThrow(
+      /both ai.thinking_level and ai.providers.google.thinking_config.thinkingBudget/,
+    );
+    expect(() =>
+      parseRecipeAgentAiConfig("test", {
+        providers: { openai: { routing: {} } },
+      }),
+    ).toThrow(/unsupported ai.providers.openai key\(s\): routing/);
+    expect(() =>
+      parseRecipeAgentAiConfig("test", {
+        providers: { anthropic: { thinking: "adaptive" } },
+      }),
+    ).toThrow(/thinking: expected object/);
   });
 
   it("preserves Vercel AI Gateway routing but rejects request-scoped credentials", () => {
@@ -658,6 +874,46 @@ describe("recipe agent model config loading", () => {
       name: "anthropic/claude-fable-5",
       thinkingLevel: "high",
     });
+  });
+
+  it("refuses an agent whose from: base sets a provider effort its own thinking_level would contradict", () => {
+    writeFileSync(
+      join(recipeDir, "agents", "agent.yaml"),
+      [
+        "name: agent",
+        "description: base",
+        "ai:",
+        "  model: openai/gpt-5.5",
+        "  providers:",
+        "    openai:",
+        "      reasoning: { effort: high }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      join(recipeDir, "agents", "sweep.yaml"),
+      [
+        "name: sweep",
+        "from: agent",
+        "description: sweep",
+        "ai:",
+        "  thinking_level: low",
+      ].join("\n"),
+    );
+
+    const { definitions, findings } =
+      loadValidatedRecipeAgentDefinitions(recipeDir);
+
+    expect(definitions.has("agent")).toBe(true);
+    expect(definitions.has("sweep")).toBe(false);
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        agentName: "sweep",
+        field: "from",
+        message: expect.stringMatching(
+          /both ai.thinking_level and ai.providers.openai.reasoning.effort/,
+        ),
+      }),
+    );
   });
 
   it("applies session.cache.retention as the request option and reads the deprecated spelling as it", () => {

@@ -137,6 +137,10 @@ struct RawAgent {
     subagents: Option<Vec<String>>,
     tools: Option<McpToolSelectors>,
     mcp: Option<AgentMcpConfig>,
+    /// The file's own `ai` block, or its legacy `model` block read as one, as Recipes reads it.
+    ai: Option<JsonValue>,
+    /// Whether `ai` came from a legacy `model` block, whose own conflicts no other check reports.
+    ai_from_model: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -3457,6 +3461,21 @@ fn validate_agents(
             &dependency_skills.uninstalled,
             ctx,
         );
+        // A conflict within one `ai` block is reported where that file is read.
+        if chain.len() > 1 || agent.ai_from_model {
+            if let Some(field) = resolved_thinking_conflict(&chain).filter(|_| {
+                agent.ai_from_model || resolved_thinking_conflict(&chain[..1]).is_none()
+            }) {
+                ctx.error(
+                    "agent.thinking_level_conflict",
+                    agent.path.clone(),
+                    format!(
+                        "Recipe agent '{name}' resolves through from to both ai.thinking_level and ai.providers.{field}"
+                    ),
+                    Some("keep one"),
+                );
+            }
+        }
         validate_resolved_agent_mcp(
             agent,
             &chain,
@@ -3643,7 +3662,28 @@ fn read_agent(path: &str, ctx: &mut CheckContext) -> Option<RawAgent> {
         subagents,
         tools,
         mcp,
+        ai: map
+            .get("ai")
+            .cloned()
+            .or_else(|| map.get("model").map(legacy_model_as_ai)),
+        ai_from_model: !map.contains_key("ai") && map.contains_key("model"),
     })
+}
+
+/// A legacy `model` block as the `ai` block Recipes reads it as: `name` is `model`, and
+/// `thinking_level` and `providers` carry over unchanged.
+fn legacy_model_as_ai(model: &JsonValue) -> JsonValue {
+    let mut ai = JsonMap::new();
+    for (from, to) in [
+        ("name", "model"),
+        ("thinking_level", "thinking_level"),
+        ("providers", "providers"),
+    ] {
+        if let Some(value) = model.get(from) {
+            ai.insert(to.to_owned(), value.clone());
+        }
+    }
+    JsonValue::Object(ai)
 }
 
 /// The tools Recipes owns: the only names an agent's `tools.defer` and `tools.eager` may hold.
@@ -4118,6 +4158,29 @@ pub(crate) fn validate_ai_block(
                 format!("{label} ai.thinking_level is unsupported"),
                 Some("use off, minimal, low, medium, high, xhigh, or max"),
             );
+        }
+        for (provider, field, key) in [
+            ("anthropic", "output_config", "effort"),
+            ("openai", "reasoning", "effort"),
+            ("google", "thinking_config", "thinkingLevel"),
+            ("google", "thinking_config", "thinkingBudget"),
+        ] {
+            if ai
+                .get("providers")
+                .and_then(|providers| providers.get(provider))
+                .and_then(|block| block.get(field))
+                .and_then(|object| object.get(key))
+                .is_some()
+            {
+                ctx.error(
+                    owner.code("ai.thinking_level_conflict"),
+                    path,
+                    format!(
+                        "{label} sets both ai.thinking_level and ai.providers.{provider}.{field}.{key}"
+                    ),
+                    Some("keep one"),
+                );
+            }
         }
     }
     if let Some(value) = ai.get("options") {
@@ -4810,6 +4873,51 @@ fn validate_non_negative_number(
     }
 }
 
+/// OpenAI's `reasoning` and Gemini's `thinking_config`: each provider block holds only its one field, an object.
+fn validate_provider_thinking(
+    providers: &JsonMap,
+    path: &str,
+    ctx: &mut CheckContext,
+    owner: &AiOwner,
+) {
+    for (provider, field) in [("openai", "reasoning"), ("google", "thinking_config")] {
+        let Some(value) = providers.get(provider) else {
+            continue;
+        };
+        let Some(block) = value.as_object() else {
+            ctx.error(
+                owner.providers_code(&format!(".{provider}_invalid")),
+                path,
+                format!("{}.{provider} must be an object", owner.providers_label()),
+                None::<String>,
+            );
+            continue;
+        };
+        for key in block.keys().filter(|key| key.as_str() != field) {
+            ctx.error(
+                owner.providers_code(&format!(".{provider}_key_unknown")),
+                path,
+                format!(
+                    "{}.{provider} contains unknown field '{key}'",
+                    owner.providers_label()
+                ),
+                Some(format!("use only {field}")),
+            );
+        }
+        if block.get(field).is_some_and(|value| !value.is_object()) {
+            ctx.error(
+                owner.providers_code(&format!(".{provider}_{field}_invalid")),
+                path,
+                format!(
+                    "{}.{provider}.{field} must be an object",
+                    owner.providers_label()
+                ),
+                None::<String>,
+            );
+        }
+    }
+}
+
 fn validate_model_providers(
     value: Option<&JsonValue>,
     path: &str,
@@ -4832,7 +4940,7 @@ fn validate_model_providers(
     for key in providers.keys().filter(|key| {
         let known = match key.as_str() {
             "openrouter" | "anthropic" => true,
-            "vercel_ai_gateway" => transparent_provider_payloads,
+            "vercel_ai_gateway" | "openai" | "google" => transparent_provider_payloads,
             _ => false,
         };
         !known
@@ -4842,7 +4950,7 @@ fn validate_model_providers(
             path,
             format!("{} contains unknown field '{key}'", owner.providers_label()),
             Some(if transparent_provider_payloads {
-                "use only openrouter, anthropic, and vercel_ai_gateway"
+                "use only openrouter, anthropic, vercel_ai_gateway, openai, and google"
             } else {
                 "use only openrouter and anthropic"
             }),
@@ -4883,10 +4991,12 @@ fn validate_model_providers(
             );
             return;
         };
-        for key in anthropic
-            .keys()
-            .filter(|key| !matches!(key.as_str(), "betas" | "context_management"))
-        {
+        for key in anthropic.keys().filter(|key| {
+            !matches!(
+                key.as_str(),
+                "betas" | "context_management" | "thinking" | "output_config"
+            )
+        }) {
             ctx.error(
                 owner.providers_code(".anthropic_key_unknown"),
                 path,
@@ -4894,7 +5004,7 @@ fn validate_model_providers(
                     "{}.anthropic contains unknown field '{key}'",
                     owner.providers_label()
                 ),
-                Some("use only betas and context_management"),
+                Some("use only betas, context_management, thinking and output_config"),
             );
         }
         if let Some(value) = anthropic.get("betas") {
@@ -4910,22 +5020,29 @@ fn validate_model_providers(
                 );
             }
         }
-        if anthropic
-            .get("context_management")
-            .is_some_and(|value| !value.is_object())
-        {
-            ctx.error(
-                owner.providers_code(".anthropic_context_management_invalid"),
-                path,
-                format!(
-                    "{}.anthropic.context_management must be an object",
-                    owner.providers_label()
-                ),
-                None::<String>,
-            );
+        for (key, code) in [
+            (
+                "context_management",
+                ".anthropic_context_management_invalid",
+            ),
+            ("thinking", ".anthropic_thinking_invalid"),
+            ("output_config", ".anthropic_output_config_invalid"),
+        ] {
+            if anthropic.get(key).is_some_and(|value| !value.is_object()) {
+                ctx.error(
+                    owner.providers_code(code),
+                    path,
+                    format!(
+                        "{}.anthropic.{key} must be an object",
+                        owner.providers_label()
+                    ),
+                    None::<String>,
+                );
+            }
         }
     }
     if transparent_provider_payloads {
+        validate_provider_thinking(providers, path, ctx, owner);
         if let Some(value) = providers.get("vercel_ai_gateway") {
             let Some(vercel) = value.as_object() else {
                 ctx.error(
@@ -5834,6 +5951,37 @@ fn validate_declared_agent_references(
             ),
         }
     }
+}
+
+/// The provider effort an agent's thinking_level contradicts once its `from` chain is merged as
+/// Recipes merges it: the nearest agent naming a model replaces its bases, and each provider field
+/// is the nearest agent's.
+fn resolved_thinking_conflict(chain: &[&RawAgent]) -> Option<String> {
+    let end = chain
+        .iter()
+        .position(|agent| agent.fields.contains(&AgentField::ModelName))
+        .map_or(chain.len(), |index| index + 1);
+    let chain = &chain[..end];
+    let ai = |agent: &&RawAgent| agent.ai.clone();
+    chain
+        .iter()
+        .filter_map(ai)
+        .find_map(|ai| ai.get("thinking_level").cloned())?;
+    [
+        ("anthropic", "output_config", "effort"),
+        ("openai", "reasoning", "effort"),
+        ("google", "thinking_config", "thinkingLevel"),
+        ("google", "thinking_config", "thinkingBudget"),
+    ]
+    .into_iter()
+    .find(|(provider, field, key)| {
+        chain
+            .iter()
+            .filter_map(ai)
+            .find_map(|ai| ai.get("providers")?.get(provider)?.get(field).cloned())
+            .is_some_and(|object| object.get(key).is_some())
+    })
+    .map(|(provider, field, key)| format!("{provider}.{field}.{key}"))
 }
 
 /// The `mcp` an agent resolves to: its own, else the nearest base's.
