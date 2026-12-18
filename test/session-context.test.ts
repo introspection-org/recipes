@@ -447,6 +447,21 @@ describe("entry files", () => {
     ]);
   });
 
+  it("removes a call and its result when both files are deleted", () => {
+    expect(
+      fileEdits(
+        files,
+        edited({
+          "0002-assistant.md": undefined,
+          "0003-toolResult-bash.md": undefined,
+        }),
+      ),
+    ).toEqual([
+      { targetId: "a1", replacement: null },
+      { targetId: "r1", replacement: null },
+    ]);
+  });
+
   it("keeps a call whose result was not emptied", () => {
     expect(fileEdits(files, edited({ "0004-assistant.md": "" }))).toEqual([
       {
