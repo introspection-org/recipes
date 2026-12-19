@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.37.0](https://github.com/introspection-org/recipes/compare/introspection-recipe-check-v0.36.0...introspection-recipe-check-v0.37.0) (2026-12-19)
+
+
+### Features
+
+* **ai:** send each provider's thinking request fields as an agent writes them ([#681](https://github.com/introspection-org/recipes/issues/681)) ([a0a365a](https://github.com/introspection-org/recipes/commit/a0a365ad3eca4bcd6c58dc5541b79772799e0a65))
+* **documents:** add xlsx and pptx formats on paper-xlsx and paper-pptx ([#680](https://github.com/introspection-org/recipes/issues/680)) ([c9fa80c](https://github.com/introspection-org/recipes/commit/c9fa80cf7b2e3c567f3b5cab3161e6e76ae79606))
+* **session:** match Freehand for harness adaptability with session.context ([#685](https://github.com/introspection-org/recipes/issues/685)) ([bc71ec7](https://github.com/introspection-org/recipes/commit/bc71ec7092673ed03b370e1ff88aed7c4b0c239e))
+
 ## [0.36.0](https://github.com/introspection-org/recipes/compare/introspection-recipe-check-v0.35.0...introspection-recipe-check-v0.36.0) (2026-12-12)
 
 
