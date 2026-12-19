@@ -14,7 +14,7 @@ The checker validates the portable authored contract:
   `agent` they name, the `select.holdout` and `target.script` paths (a
   warning only when `.recipeignore` excludes a path the snapshot lacks),
   `train.stages` (required: the methods run in order, each with its own
-  `method`, method block, step settings and, on a DPO stage, `rejected: base`, while `provider`, `base_model`,
+  `method`, method block, step settings and, on a DPO stage, `rejected: base` or `rejected: policy`, while `provider`, `base_model`,
   `lora_rank` and `max_seq_len` stay on `train:`), and the known `train` and
   `evaluate` fields, ignoring unknown keys;
 - dependency lockfile presence and npm lockfile identity;

@@ -219,6 +219,9 @@ fn validate_train(train: &Map<String, Value>, path: &str, ctx: &mut CheckContext
     );
 }
 
+/// Where a DPO stage's sampled rejected replies come from: the base model, or the stage's starting weights.
+const REJECTED_SOURCES: [&str; 2] = ["base", "policy"];
+
 /// One entry of `train.stages`: a method, its block, and what may change between stages.
 fn validate_stage(stage: &Map<String, Value>, field: &str, path: &str, ctx: &mut CheckContext) {
     let method = match stage.get("method") {
@@ -269,14 +272,20 @@ fn validate_stage(stage: &Map<String, Value>, field: &str, path: &str, ctx: &mut
     }
     match stage.get("rejected") {
         None => {}
-        Some(Value::String(source)) if source == "base" && method == Some("dpo") => {}
-        Some(Value::String(source)) if source == "base" => ctx.error(
+        Some(Value::String(source))
+            if REJECTED_SOURCES.contains(&source.as_str()) && method == Some("dpo") => {}
+        Some(Value::String(source)) if REJECTED_SOURCES.contains(&source.as_str()) => ctx.error(
             METHOD_MISMATCH,
             path,
             format!("Training spec `{field}.rejected` applies only to `method: dpo`"),
             Some("remove `rejected`, or set the stage's `method` to `dpo`"),
         ),
-        Some(_) => invalid(ctx, path, &format!("{field}.rejected"), "`base`"),
+        Some(_) => invalid(
+            ctx,
+            path,
+            &format!("{field}.rejected"),
+            "`base` or `policy`",
+        ),
     }
     if method == Some("dpo") {
         match stage.get("dpo") {
@@ -926,6 +935,7 @@ evaluate:
     #[test]
     fn a_dpo_stage_may_take_the_base_models_replies_as_rejected() {
         assert!(codes(&spec(&staged("method: dpo\nrejected: base"))).is_empty());
+        assert!(codes(&spec(&staged("method: dpo\nrejected: policy"))).is_empty());
         assert_eq!(
             codes(&spec(&staged("method: sft\nrejected: base"))),
             ["training.method_mismatch"]
