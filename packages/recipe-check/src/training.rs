@@ -267,6 +267,17 @@ fn validate_stage(stage: &Map<String, Value>, field: &str, path: &str, ctx: &mut
             );
         }
     }
+    match stage.get("rejected") {
+        None => {}
+        Some(Value::String(source)) if source == "base" && method == Some("dpo") => {}
+        Some(Value::String(source)) if source == "base" => ctx.error(
+            METHOD_MISMATCH,
+            path,
+            format!("Training spec `{field}.rejected` applies only to `method: dpo`"),
+            Some("remove `rejected`, or set the stage's `method` to `dpo`"),
+        ),
+        Some(_) => invalid(ctx, path, &format!("{field}.rejected"), "`base`"),
+    }
     if method == Some("dpo") {
         match stage.get("dpo") {
             None => {}
@@ -910,6 +921,19 @@ evaluate:
             "train:\n  provider: tinker\n  base_model: org/model\n  lora_rank: 32\n  stages:\n    - method: sft\n      epochs: 2\n    - method: dpo\n      learning_rate: 1.5e-5\n      dpo: {beta: 0.07}\n"
         ))
         .is_empty());
+    }
+
+    #[test]
+    fn a_dpo_stage_may_take_the_base_models_replies_as_rejected() {
+        assert!(codes(&spec(&staged("method: dpo\nrejected: base"))).is_empty());
+        assert_eq!(
+            codes(&spec(&staged("method: sft\nrejected: base"))),
+            ["training.method_mismatch"]
+        );
+        assert_eq!(
+            codes(&spec(&staged("method: dpo\nrejected: tuned"))),
+            ["training.field_invalid"]
+        );
     }
 
     #[test]
