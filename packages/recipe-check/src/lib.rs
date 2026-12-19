@@ -6,6 +6,7 @@
 
 mod judges;
 mod locate;
+mod policies;
 mod prompts;
 pub mod resources;
 pub mod spec;
@@ -325,6 +326,7 @@ pub fn check_recipe_files(input: &RecipeFiles) -> Report {
 
     let package = read_package(&mut ctx);
     let mut training_agents = None;
+    let mut package_mcp = None;
     if let Some(package) = package {
         validate_package_identity(&package, &mut ctx);
         validate_dependency_package(&package, &mut ctx);
@@ -345,6 +347,7 @@ pub fn check_recipe_files(input: &RecipeFiles) -> Report {
             .as_ref()
             .and_then(JsonValue::as_object)
             .and_then(|pi| mcp_tool_policy(pi.get("mcp")));
+        package_mcp.clone_from(&mcp_tool_policy);
         let dependency_skills = resolve_dependency_skills(&package, &mut ctx);
         let agent_paths = resolve_agents(&resources, &ctx);
         resource_counts.insert("agents".to_owned(), agent_paths.len());
@@ -376,6 +379,7 @@ pub fn check_recipe_files(input: &RecipeFiles) -> Report {
         );
     }
 
+    policies::validate_policies(package_mcp.as_ref(), &mut ctx);
     let judge_count = judges::validate_judges(&mut ctx);
     if judge_count > 0 {
         resource_counts.insert("judges".to_owned(), judge_count);

@@ -161,8 +161,17 @@ questions:
 - `online`, the default: at the end of every runtime conversation `on`
   selects, or of a sample of them (see [Sampling](#sampling)).
 - `mission`: on a request leaving the sandbox, which a route in the Recipe's
-  `policies/routes.yaml` names. Its answers reach the Recipe's Cedar policy
-  before the request is allowed.
+  `policies/bindings.yaml` `api` section (or legacy `policies/routes.yaml`)
+  names, or on an MCP tool call a tool rule under `mcp` selects. Its answers
+  reach the Recipe's Cedar policy before the request is allowed.
+
+`policies/bindings.yaml` keys `api` by host, each route a `method` and `path`,
+and `mcp` by `package.json#pi.mcp.servers` id, each tool rule selecting tools
+with `include` and `exclude` as the server's allowlist does. No two of a
+server's rules may select the same tool, so a rule including `"*"` excludes
+every tool another names; recipe-check reports an overlap as
+`policy.tool_overlap`, and a route or rule naming no `type: mission` judge as
+`policy.judge_unknown`.
 
 An eval-only judge is defined in its eval suite, not in `judges/`: a Vitest
 `createJudge`, or a judge YAML under `evals/vitest/judges/` loaded by path
