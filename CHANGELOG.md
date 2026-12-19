@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.74.0](https://github.com/introspection-org/recipes/compare/v0.73.0...v0.74.0) (2026-12-19)
+
+
+### Features
+
+* **ai:** send each provider's thinking request fields as an agent writes them ([#681](https://github.com/introspection-org/recipes/issues/681)) ([a0a365a](https://github.com/introspection-org/recipes/commit/a0a365ad3eca4bcd6c58dc5541b79772799e0a65))
+
+
+### Bug Fixes
+
+* **context:** the session.context note covers the context alone ([#686](https://github.com/introspection-org/recipes/issues/686)) ([79e9abd](https://github.com/introspection-org/recipes/commit/79e9abd06693ed13829e83ec319819d1c296bb16))
+
 ## [0.73.0](https://github.com/introspection-org/recipes/compare/v0.72.1...v0.73.0) (2026-12-16)
 
 
