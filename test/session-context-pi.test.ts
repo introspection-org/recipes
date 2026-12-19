@@ -71,7 +71,7 @@ describe("session.context under pi --recipe", () => {
   });
 
   it("adds the note to the system prompt after the Recipe's own prompt", async () => {
-    const { pi, ctx } = await start(root(), ["meter: true"]);
+    const { pi, ctx } = await start(root(), ["meter: true", "editing: tool"]);
     const event = {
       type: "before_agent_start",
       prompt: "go",
@@ -81,9 +81,9 @@ describe("session.context under pi --recipe", () => {
 
     await pi.emitExtensionEvent(event, ctx);
 
-    expect(pi.activeTools).toEqual(["read"]);
+    expect(pi.activeTools).toEqual(["context", "read"]);
     expect(event.systemPromptOptions.appendSystemPrompt).toContain(
-      "After each turn the framework appends one line",
+      "Your context is editable with the context tool",
     );
   });
 

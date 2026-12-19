@@ -45,7 +45,7 @@ export function offloadPointer(
   const what = partial
     ? `the last ${chars.toLocaleString("en-US")} chars of the output (the shell kept no more)`
     : `full output (${chars.toLocaleString("en-US")} chars)`;
-  return `[… ${what} saved to ${shown}; this shows its start and end, so search or page through the file for the rest …]`;
+  return `[… ${what} saved to ${shown} …]`;
 }
 
 /** `text`'s first and last `keepChars` (half each), cut at line ends when one is near. */

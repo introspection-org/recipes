@@ -255,20 +255,27 @@ describe("contextNote", () => {
     expect(contextNote(config({}))).toBeUndefined();
   });
 
-  it("names the entry folder and how to remove a call", () => {
+  it("names the entry folder", () => {
     const note = contextNote(config({ editing: "files" }));
-    expect(note).toContain(
-      "Your context is in .context/, one plain-text file per entry",
-    );
-    expect(note).toContain("removes the calls too");
+    expect(note).toContain("Your context is in .context/, one file per entry");
+    expect(note).toContain("a new file becomes a note");
+    expect(note).not.toContain("file tools");
   });
 
-  it("names the transcript file and the meter", () => {
-    const note = contextNote(config({ editing: "transcript", meter: true }));
-    expect(note).toContain(
-      "Your editable context is stored in .context/transcript.json",
-    );
-    expect(note).toContain("After each turn the framework appends one line");
+  it("is about the context alone, not offload or the meter", () => {
+    expect(
+      contextNote(
+        config({ editing: "files", meter: true, offload: { mode: "auto" } }),
+      ),
+    ).toBe(contextNote(config({ editing: "files" })));
+    expect(
+      contextNote(config({ meter: true, offload: { mode: "auto" } })),
+    ).toBeUndefined();
+  });
+
+  it("names the transcript file", () => {
+    const note = contextNote(config({ editing: "transcript" }));
+    expect(note).toContain("Your context is in .context/transcript.json");
   });
 });
 
@@ -441,6 +448,21 @@ describe("entry files", () => {
         files,
         edited({
           "0002-assistant.md": "",
+          "0003-toolResult-bash.md": undefined,
+        }),
+      ),
+    ).toEqual([
+      { targetId: "a1", replacement: null },
+      { targetId: "r1", replacement: null },
+    ]);
+  });
+
+  it("removes a call and its result when both files are deleted", () => {
+    expect(
+      fileEdits(
+        files,
+        edited({
+          "0002-assistant.md": undefined,
           "0003-toolResult-bash.md": undefined,
         }),
       ),
@@ -747,10 +769,6 @@ describe("session.context in a session", () => {
     script(handle, bigThenSmall, requests, systems, conversation);
     await handle.session.prompt("go");
 
-    expect(systems[0]).toContain(
-      "After each turn the framework appends one line",
-    );
-    expect(conversation[0]).not.toContain("After each turn the framework");
     expect(requests[1]).toContain("[harness] turn 1 | context 510 tokens");
     expect(requests[2]).toContain("[harness] turn 2 | context 40,010 tokens");
   });
@@ -883,9 +901,7 @@ describe("session.context in a session", () => {
       "json.dump(d, open(p, 'w'))\"";
     const { requests, systems } = await afterBigOutput(handle, trim);
 
-    expect(systems[0]).toContain(
-      "Your editable context is stored in .context/transcript.json",
-    );
+    expect(systems[0]).toContain("Your context is in .context/transcript.json");
     expect(requests[1]).toContain("19999");
     expect(requests[2]).not.toContain("19999");
     expect(requests[2]).toContain("trimmed");
