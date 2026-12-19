@@ -312,8 +312,8 @@ context overflow. Under `pi --recipe` the host's settings apply.
   `.context/` in the session's working directory, named
   `NNNN-<role>[-<tool>].md`, where `NNNN` is the entry's place in the session,
   so a file keeps its name for the whole session and an omitted entry leaves a
-  gap, with an `index.md` listing each file's role,
-  calls, size (calls included) and a preview. With `meter: true`, `index.md` starts
+  gap, with an `index.md` listing each file's size in
+  characters (calls included), its calls and a preview. With `meter: true`, `index.md` starts
   with the meter's latest status line, and meter lines get no file of their
   own; changes to `index.md` are ignored. An assistant entry's file ends with one
   `[call <id>] <name> <arguments>` line per tool call. At the end of each turn

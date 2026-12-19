@@ -54,7 +54,7 @@ function subagentContextFolder(ctx: ExtensionContext): string {
 }
 
 const CHARS_PER_TOKEN = 4;
-const PREVIEW_CHARS = 100;
+const PREVIEW_CHARS = 60;
 
 type Part = {
   type?: string;
@@ -144,17 +144,25 @@ export function contextNote(
   const contextFolder = offload.contextFolder ?? CONTEXT_FOLDER;
   const paragraphs: string[] = [];
   const latest = " Your latest step can't be removed.";
+  const keep =
+    " Before you drop an entry, put anything the task still needs in a note or a file.";
   if (config.editing === "files") {
     paragraphs.push(
       `Your context is in ${contextFolder}/, one file per entry, rewritten before each request. ` +
-        "Edit a file to change its entry, or delete it to drop the entry; a new file becomes a note." +
+        "Edit a file to change its entry, or delete it to drop the entry; a new file becomes a note. " +
+        "index.md lists each entry's file, size in characters and a preview: decide what to drop from it, " +
+        "without reading the entry files, which repeat what you already see." +
+        keep +
         latest,
     );
   }
   if (config.editing === "transcript") {
     paragraphs.push(
       `Your context is in ${contextFolder}/${TRANSCRIPT_FILE}, rewritten before each request. ` +
-        'Edit it to change or drop items; keep the "id" of each item you keep, and an item without one replaces the items removed just before it.' +
+        'Edit it to change or drop items; keep the "id" of each item you keep, and an item without one replaces the items removed just before it. ' +
+        "To choose, print each item's id, role and size with one short script, not the file; " +
+        "then replace the content of the items you shorten in one script." +
+        keep +
         latest,
     );
   }
@@ -522,7 +530,7 @@ function folderNotes(
     .filter((note) => note.text);
 }
 
-/** `index.md`: the latest meter line, then every entry's file, role and calls, size and a preview. */
+/** `index.md`: the latest meter line, then every entry's file, size in characters, calls and a preview. */
 export function entryIndex(
   files: EntryFile[],
   meter: readonly string[] = [],
@@ -534,15 +542,13 @@ export function entryIndex(
     const lines = file.written.split("\n");
     const body = lines.filter((line) => !CALL_MARKER.test(line)).join(" ");
     const preview = body.trim() ? body : lines.join(" ");
-    return `${file.name} | ${file.role}${calls.length ? ` (calls ${calls.join(", ")})` : ""} | ${file.written.length} chars | ${preview.replace(/\s+/g, " ").slice(0, PREVIEW_CHARS)}`;
+    return `${file.name} | ${file.written.length} | ${calls.length ? `[calls ${calls.join(", ")}] ` : ""}${preview.replace(/\s+/g, " ").slice(0, PREVIEW_CHARS)}`;
   });
   const latest = meter.at(-1);
   return (
-    [
-      ...(latest ? [latest, ""] : []),
-      "file | role | size | preview",
-      ...lines,
-    ].join("\n") + "\n"
+    [...(latest ? [latest, ""] : []), "file | chars | preview", ...lines].join(
+      "\n",
+    ) + "\n"
   );
 }
 

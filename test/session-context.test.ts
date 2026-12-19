@@ -374,7 +374,7 @@ describe("entry files", () => {
 
   it("counts an entry's calls in its size, and previews a call when there is no text", () => {
     expect(entryIndex(entryFiles(written))).toContain(
-      '0002-assistant.md | assistant (calls bash) | 37 chars | [call c1] bash {"command":"echo one"}',
+      '0002-assistant.md | 37 | [calls bash] [call c1] bash {"command":"echo one"}',
     );
   });
 
@@ -394,7 +394,7 @@ describe("entry files", () => {
       "[harness] turn 2",
     ]);
     const index = entryIndex(entryFiles(withMeter), meterLines(withMeter));
-    expect(index.startsWith("[harness] turn 2\n\nfile | role")).toBe(true);
+    expect(index.startsWith("[harness] turn 2\n\nfile | chars")).toBe(true);
     expect(index).not.toContain("turn 1");
   });
 
@@ -410,7 +410,7 @@ describe("entry files", () => {
       'now two\n[call c2] bash {"command":"seq 1 9"}',
     );
     expect(entryIndex(files)).toContain(
-      "0004-assistant.md | assistant (calls bash) | 44 chars | now two",
+      "0004-assistant.md | 44 | [calls bash] now two",
     );
   });
 
