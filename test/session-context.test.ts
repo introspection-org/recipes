@@ -262,15 +262,23 @@ describe("contextNote", () => {
     expect(note).not.toContain("file tools");
   });
 
-  it("is about the context alone, not offload or the meter", () => {
+  it("explains the meter, and when to edit only where the model can", () => {
+    const files = contextNote(
+      config({ editing: "files", meter: true, offload: { mode: "auto" } }),
+    )!;
+    expect(files).toContain("After each turn a [harness] line");
+    expect(files).toContain("a tenth of the window");
+    expect(contextNote(config({ editing: "files" }))).not.toContain(
+      "[harness]",
+    );
+    const meterOnly = contextNote(
+      config({ meter: true, offload: { mode: "auto" } }),
+    )!;
+    expect(meterOnly).toContain("After each turn a [harness] line");
+    expect(meterOnly).not.toContain("edit");
     expect(
-      contextNote(
-        config({ editing: "files", meter: true, offload: { mode: "auto" } }),
-      ),
-    ).toBe(contextNote(config({ editing: "files" })));
-    expect(
-      contextNote(config({ meter: true, offload: { mode: "auto" } })),
-    ).toBeUndefined();
+      contextNote(config({ editing: "transcript", meter: true })),
+    ).toContain("in an item without an id");
   });
 
   it("names the transcript file", () => {
@@ -772,8 +780,13 @@ describe("session.context in a session", () => {
     script(handle, bigThenSmall, requests, systems, conversation);
     await handle.session.prompt("go");
 
-    expect(requests[1]).toContain("[harness] turn 1 | context 510 tokens");
-    expect(requests[2]).toContain("[harness] turn 2 | context 40,010 tokens");
+    expect(systems[0]).toContain("After each turn a [harness] line");
+    expect(requests[1]).toContain(
+      "[harness] turn 1 | context 510 of 1,000,000 tokens",
+    );
+    expect(requests[2]).toContain(
+      "[harness] turn 2 | context 40,010 of 1,000,000 tokens",
+    );
   });
 
   it("offers the context tool only when editing is tool", async () => {

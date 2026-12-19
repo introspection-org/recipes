@@ -344,7 +344,10 @@ The tools edit with: `transcript` needs `bash` in the agent's `tools`, and
 or the parent's) are not checked.
 
 `meter` adds one line to the conversation after each turn: the turn number,
-the context size, the tokens and cost so far, and the time elapsed.
+the context size out of the model's window, the tokens and cost so far, and
+the time elapsed. The system prompt says what the line is and, when editing is
+on, to edit once the context passes about a tenth of the window with many turns
+left, since each edit rewrites the cache from the entry edited on.
 
 #### Offload
 

@@ -144,15 +144,15 @@ export function contextNote(
   const contextFolder = offload.contextFolder ?? CONTEXT_FOLDER;
   const paragraphs: string[] = [];
   const latest = " Your latest step can't be removed.";
-  const keep =
-    " Before you drop an entry, put anything the task still needs in a note or a file.";
+  const keep = (where: string) =>
+    ` Before you drop an entry, put anything the task still needs ${where}.`;
   if (config.editing === "files") {
     paragraphs.push(
       `Your context is in ${contextFolder}/, one file per entry, rewritten before each request. ` +
         "Edit a file to change its entry, or delete it to drop the entry; a new file becomes a note. " +
         "index.md lists each entry's file, size in characters and a preview: decide what to drop from it, " +
         "without reading the entry files, which repeat what you already see." +
-        keep +
+        keep("in a note or a file") +
         latest,
     );
   }
@@ -162,7 +162,7 @@ export function contextNote(
         'Edit it to change or drop items; keep the "id" of each item you keep, and an item without one replaces the items removed just before it. ' +
         "To choose, print each item's id, role and size with one short script, not the file; " +
         "then replace the content of the items you shorten in one script." +
-        keep +
+        keep("in a file, or in an item without an id") +
         latest,
     );
   }
@@ -171,6 +171,16 @@ export function contextNote(
       "Your context is editable with the context tool: `list` shows its size and every entry by id, size and a preview; " +
         "`omit` drops entries and `replace` swaps them for a shorter text, from your next turn on." +
         latest,
+    );
+  }
+  if (config.meter) {
+    paragraphs.push(
+      "After each turn a [harness] line gives the turn, your context size out of the model's window, " +
+        "the tokens and cost so far, and the time elapsed." +
+        (config.editing === "off"
+          ? ""
+          : " A smaller context costs less on every later turn, but each edit rewrites the cache from the entry edited on: " +
+            "edit once the context passes about a tenth of the window and many turns remain, not to tidy small entries."),
     );
   }
   return paragraphs.length > 0 ? paragraphs.join("\n\n") : undefined;
@@ -1037,7 +1047,8 @@ export function registerContextManagement(
         type: "custom_message",
         customType: "context-meter",
         content:
-          `[harness] turn ${event.turnIndex + 1} | context ${totals.context.toLocaleString("en-US")} tokens | ` +
+          `[harness] turn ${event.turnIndex + 1} | context ${totals.context.toLocaleString("en-US")}` +
+          `${ctx.model?.contextWindow ? ` of ${ctx.model.contextWindow.toLocaleString("en-US")}` : ""} tokens | ` +
           `total in ${totals.input.toLocaleString("en-US")} (cached ${totals.cached.toLocaleString("en-US")}) ` +
           `out ${totals.output.toLocaleString("en-US")} | $${totals.cost.toFixed(2)} | ` +
           `${((Date.now() - totals.started) / 60_000).toFixed(1)} min elapsed`,
