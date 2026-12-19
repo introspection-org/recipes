@@ -378,7 +378,7 @@ describe("entry files", () => {
     );
   });
 
-  it("collects the meter's lines in meter.md rather than a file each", () => {
+  it("heads index.md with the latest meter line rather than a file each", () => {
     const withMeter = [
       written[0]!,
       w("m1", "custom", "[harness] turn 1", { customType: "context-meter" }),
@@ -393,6 +393,9 @@ describe("entry files", () => {
       "[harness] turn 1",
       "[harness] turn 2",
     ]);
+    const index = entryIndex(entryFiles(withMeter), meterLines(withMeter));
+    expect(index.startsWith("[harness] turn 2\n\nfile | role")).toBe(true);
+    expect(index).not.toContain("turn 1");
   });
 
   it("names each entry's file and marks its calls", () => {

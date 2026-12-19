@@ -439,20 +439,18 @@ function callMarker(part: Part & { id?: string; name?: string }): string {
   return `[call ${part.id}] ${part.name ?? "tool"} ${args.length > 200 ? `${args.slice(0, 200)}…` : args}`.trimEnd();
 }
 
-const METER_FILE = "meter.md";
-
 function isMeter(item: TranscriptItem): boolean {
   return (item as { customType?: string }).customType === "context-meter";
 }
 
-/** The meter's status lines, in context order, for `meter.md`. */
+/** The meter's status lines, in context order; `index.md` heads with the latest. */
 export function meterLines(written: WrittenItem[]): string[] {
   return written
     .filter(({ item }) => isMeter(item))
     .map(({ item }) => textOf(item.content));
 }
 
-/** The editable items, as one file each, numbered by their place in the session; meter lines go to `meter.md` instead. */
+/** The editable items, as one file each, numbered by their place in the session; meter lines get no file. */
 export function entryFiles(
   written: WrittenItem[],
   ordinals?: ReadonlyMap<string, number>,
@@ -512,7 +510,7 @@ function folderNotes(
   path: string,
   files: readonly EntryFile[],
 ): { name: string; text: string }[] {
-  const known = new Set([...files.map((f) => f.name), "index.md", METER_FILE]);
+  const known = new Set([...files.map((f) => f.name), "index.md"]);
   return readdirSync(path)
     .filter((name) => !known.has(name) && !name.startsWith("."))
     .filter((name) => statSync(join(path, name)).isFile())
@@ -524,8 +522,11 @@ function folderNotes(
     .filter((note) => note.text);
 }
 
-/** `index.md`: every entry's file, role and calls, size and a preview. */
-export function entryIndex(files: EntryFile[]): string {
+/** `index.md`: the latest meter line, then every entry's file, role and calls, size and a preview. */
+export function entryIndex(
+  files: EntryFile[],
+  meter: readonly string[] = [],
+): string {
   const lines = files.map((file) => {
     const calls = file.keep
       .filter((part) => part.type === "toolCall")
@@ -535,7 +536,14 @@ export function entryIndex(files: EntryFile[]): string {
     const preview = body.trim() ? body : lines.join(" ");
     return `${file.name} | ${file.role}${calls.length ? ` (calls ${calls.join(", ")})` : ""} | ${file.written.length} chars | ${preview.replace(/\s+/g, " ").slice(0, PREVIEW_CHARS)}`;
   });
-  return ["file | role | size | preview", ...lines].join("\n") + "\n";
+  const latest = meter.at(-1);
+  return (
+    [
+      ...(latest ? [latest, ""] : []),
+      "file | role | size | preview",
+      ...lines,
+    ].join("\n") + "\n"
+  );
 }
 
 /**
@@ -1089,10 +1097,10 @@ export function registerContextManagement(
       const files = entryFiles(items, entryOrdinals(ctx));
       for (const file of files)
         writeFileSync(join(path, file.name), file.written);
-      writeFileSync(join(path, "index.md"), entryIndex(files));
-      const meter = meterLines(items);
-      if (meter.length)
-        writeFileSync(join(path, METER_FILE), meter.join("\n") + "\n");
+      writeFileSync(
+        join(path, "index.md"),
+        entryIndex(files, meterLines(items)),
+      );
       folder = { path, files };
       return undefined;
     }
