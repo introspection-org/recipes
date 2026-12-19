@@ -142,60 +142,30 @@ export function contextNote(
   },
 ): string | undefined {
   const contextFolder = offload.contextFolder ?? CONTEXT_FOLDER;
-  const lines: string[] = [];
-  if (config.offload) {
-    const { maxResultTokens, keepTokens } = offloadLimits(
-      config.offload,
-      offload.model,
-    );
-    if (config.offload.mode === "auto") {
-      lines.push(
-        `Send any output you expect to be large straight to a file in ${offload.folder}/ (for example \`command > ${offload.folder}/name.txt 2>&1\`), ` +
-          "then read only what you need with head, tail, grep or sed -n. Files you write there are yours to keep or delete.",
-      );
-    }
-    lines.push(
-      `A tool result above about ${maxResultTokens} tokens is saved in full to a file in ${offload.folder}/, ` +
-        `and your context keeps about ${keepTokens} tokens of its start and end with the file's path between them. ` +
-        "Search or page through the file for the rest. A file saved this way is deleted once your context no longer mentions its path.",
+  const paragraphs: string[] = [];
+  const latest = " Your latest step can't be removed.";
+  if (config.editing === "files") {
+    paragraphs.push(
+      `Your context is in ${contextFolder}/, one file per entry, rewritten before each request. ` +
+        "Edit a file to change its entry, or delete it to drop the entry; a new file becomes a note." +
+        latest,
     );
   }
   if (config.editing === "transcript") {
-    lines.push(
-      `Your editable context is stored in ${contextFolder}/${TRANSCRIPT_FILE}. The framework writes it after every turn. ` +
-        "You can edit it to remove or shorten anything; if the file changes, your version is what gets sent next. " +
-        'Keep each item\'s "id" on the items you keep; a new item without an id takes the place of the items you removed just before it.',
-    );
-  }
-  if (config.editing === "files") {
-    lines.push(
-      `Your context is in ${contextFolder}/, one plain-text file per entry, listed in ${contextFolder}/index.md and rewritten before every request. ` +
-        "You can shorten an entry by editing its file, or drop it by emptying the file, with your file tools; changes apply from your next turn. " +
-        "An assistant entry's file ends with one [call ...] line per tool call: emptying that entry's file and its calls' result files removes the calls too. " +
-        "A new file you add there is added to your context as a note, then listed like any entry." +
-        (config.meter
-          ? ` The meter's status lines are collected in ${contextFolder}/${METER_FILE}, not one file each.`
-          : ""),
+    paragraphs.push(
+      `Your context is in ${contextFolder}/${TRANSCRIPT_FILE}, rewritten before each request. ` +
+        'Edit it to change or drop items; keep the "id" of each item you keep, and an item without one replaces the items removed just before it.' +
+        latest,
     );
   }
   if (config.editing === "tool") {
-    lines.push(
+    paragraphs.push(
       "Your context is editable with the context tool: `list` shows its size and every entry by id, size and a preview; " +
-        "`omit` drops entries and `replace` swaps them for a shorter text, from your next turn on.",
+        "`omit` drops entries and `replace` swaps them for a shorter text, from your next turn on." +
+        latest,
     );
   }
-  if (config.editing !== "off") {
-    lines.push(
-      "Good context management should reduce overhead and remove irrelevant information from the context so you can stay more focused and do better work. " +
-        "Your latest step can be shortened but not removed.",
-    );
-  }
-  if (config.meter) {
-    lines.push(
-      "After each turn the framework appends one line with the turn number, the current context size, tokens and cost so far, and elapsed time.",
-    );
-  }
-  return lines.length > 0 ? lines.join(" ") : undefined;
+  return paragraphs.length > 0 ? paragraphs.join("\n\n") : undefined;
 }
 
 type Message = { role: string; content?: unknown; toolCallId?: string };
