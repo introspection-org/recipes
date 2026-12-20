@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use introspection_recipe_check::spec::{
     judge_definition_json_schema, parse_judge_definitions, parse_mission_judge_definitions,
-    JudgeSource,
+    parse_policy_bindings, JudgeSource,
 };
 use introspection_recipe_check::template::{
     ensure_identity, parse_template_manifest, render_template, resolve_variables, VariableValue,
@@ -117,6 +117,16 @@ fn judge_definition_schema_json() -> String {
     judge_definition_json_schema()
 }
 
+/// Parse a Recipe's `policies/bindings.yaml` into its typed form, serialized as JSON.
+#[pyfunction]
+fn parse_policy_bindings_json(content: &str) -> PyResult<String> {
+    let bindings =
+        parse_policy_bindings(content).map_err(|error| PyValueError::new_err(error.to_string()))?;
+    serde_json::to_string(&bindings).map_err(|error| {
+        PyValueError::new_err(format!("failed to encode policy bindings: {error}"))
+    })
+}
+
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("__version__", env!("CARGO_PKG_VERSION"))?;
@@ -132,5 +142,6 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(judge_definition_schema_json, module)?)?;
+    module.add_function(wrap_pyfunction!(parse_policy_bindings_json, module)?)?;
     Ok(())
 }

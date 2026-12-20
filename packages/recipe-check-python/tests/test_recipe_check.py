@@ -631,3 +631,61 @@ def test_lists_suggestions_for_an_agent() -> None:
             snapshot, agent="reviewer"
         )
     ] == ["all", "review"]
+
+
+BINDINGS = """
+api:
+  api.example.com:
+    - method: POST
+      path: /v1/reserve
+      action: booking.reserve
+      context: [mission, judgement]
+      judge: booking
+      resource:
+        type: Booking
+        attribute_map: {city: /city}
+        claims: {from: /user, attributes: [email]}
+mcp:
+  company:
+    - include: [" book ", book]
+      action: company.book
+      resource: {type: Call}
+    - include: ["*"]
+      exclude: [book]
+      action: company.use
+      resource: {type: Call}
+"""
+
+
+def test_policy_bindings_are_parsed_as_recipe_check_reads_them() -> None:
+    bindings = introspection_recipe_check.parse_policy_bindings(BINDINGS)
+
+    (route,) = bindings.api["api.example.com"]
+    assert (route.method, route.path, route.action, route.judge) == (
+        "POST",
+        "/v1/reserve",
+        "booking.reserve",
+        "booking",
+    )
+    assert route.context == ("mission", "judgement")
+    assert route.resource == introspection_recipe_check.PolicyResource(
+        type="Booking",
+        attribute_map={"city": "/city"},
+        claims=introspection_recipe_check.PolicyClaims(
+            from_="/user", attributes=("email",)
+        ),
+    )
+    book, other = bindings.mcp["company"]
+    assert book.include == ("book",)
+    assert (
+        book.selects("book")
+        and not other.selects("book")
+        and other.selects("open_policy")
+    )
+
+
+def test_invalid_policy_bindings_raise_with_recipe_checks_message() -> None:
+    with pytest.raises(ValueError, match="policies/bindings.yaml is not valid"):
+        introspection_recipe_check.parse_policy_bindings(
+            "mcp:\n  company:\n    - action: 7\n"
+        )
