@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.40.0](https://github.com/introspection-org/recipes/compare/introspection-recipe-check-python-v0.39.0...introspection-recipe-check-python-v0.40.0) (2026-12-20)
+
+
+### Features
+
+* **recipe-check-python:** parse policies/bindings.yaml and pi.mcp.servers ([#697](https://github.com/introspection-org/recipes/issues/697)) ([e215c2b](https://github.com/introspection-org/recipes/commit/e215c2b6ef49406865dc3da81c79f66ce7e7af71))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * introspection-recipe-check bumped from 0.39.0 to 0.40.0
+
 ## [0.39.0](https://github.com/introspection-org/recipes/compare/introspection-recipe-check-python-v0.38.0...introspection-recipe-check-python-v0.39.0) (2026-12-20)
 
 
