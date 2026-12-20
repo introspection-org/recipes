@@ -12,8 +12,11 @@ The checker validates the portable authored contract:
 - direct-child `judges/*.yaml` definitions (`online` and `mission`) and their typed authored schema;
 - direct-child `training/*.yaml` specs (a mapping with a `train` key): the
   `agent` they name, the `select.holdout` and `target.script` paths (a
-  warning only when `.recipeignore` excludes a path the snapshot lacks), and
-  the known `train` and `evaluate` fields, ignoring unknown keys;
+  warning only when `.recipeignore` excludes a path the snapshot lacks),
+  `train.stages` (required: the methods run in order, each with its own
+  `method`, method block, step settings and, on a DPO stage, `rejected: base` or `rejected: policy`, while `provider`, `base_model`,
+  `lora_rank` and `max_seq_len` stay on `train:`), and the known `train` and
+  `evaluate` fields, ignoring unknown keys;
 - dependency lockfile presence and npm lockfile identity;
 - the optional `package.json#pi.evals` eval layout (or its `evals/vitest`,
   `evals/harbor`, `evals/lib`, `evals/sources`, `fakes`, `evals/cases`
