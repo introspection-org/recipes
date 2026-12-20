@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{json, Value};
 
 use crate::spec::{
-    is_mission_judge, parse_policy_bindings, validate_mission_judge, MissionJudgeDefinition,
+    is_mission_judge, parse_mission_judge, parse_policy_bindings, validate_mission_judge,
     PolicyContext, PolicyResource,
 };
 use crate::{span_from_message, validate_tool_selectors, CheckContext, SelectorOwner};
@@ -272,7 +272,7 @@ fn mission_judges(ctx: &CheckContext) -> BTreeSet<String> {
             if !is_mission_judge(content) {
                 return None;
             }
-            let judge = serde_saphyr::from_str::<MissionJudgeDefinition>(content).ok()?;
+            let judge = parse_mission_judge(content).ok()?;
             validate_mission_judge(&judge, path).ok()?;
             Some(judge.name)
         })
@@ -451,15 +451,33 @@ mcp:
         assert!(codes("api:\nmcp:\n").is_empty());
     }
 
+    /// A judge's name is a string, as the control plane reads it: `name: 123` is refused,
+    /// and `name: "123"` is the judge a rule names as "123".
     #[test]
     fn a_rule_names_a_judge_as_the_judge_validator_reads_its_name() {
-        let numeric = MISSION_JUDGE.replace("name: booking", "name: 123");
         let bindings = BINDINGS.replace("judge: booking", "judge: \"123\"");
+        let quoted = MISSION_JUDGE.replace("name: booking", "name: \"123\"");
         let codes = codes_with(&[
-            ("judges/numeric.yaml", numeric.as_str()),
+            ("judges/numeric.yaml", quoted.as_str()),
             ("policies/bindings.yaml", bindings.as_str()),
         ]);
         assert!(codes.is_empty(), "{codes:?}");
+
+        let unquoted = MISSION_JUDGE.replace("name: booking", "name: 123");
+        let codes = codes_with(&[
+            ("judges/numeric.yaml", unquoted.as_str()),
+            ("policies/bindings.yaml", bindings.as_str()),
+        ]);
+        assert!(
+            codes.iter().any(|code| code.starts_with("judge.")),
+            "{codes:?}"
+        );
+        assert!(
+            codes
+                .iter()
+                .any(|code| code == "policies.bindings_judge_unknown"),
+            "{codes:?}"
+        );
     }
 
     #[test]

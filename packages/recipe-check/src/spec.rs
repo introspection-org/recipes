@@ -634,7 +634,7 @@ pub fn parse_mission_judge_definitions(
     let mut seen = HashSet::new();
     let mut parsed = Vec::with_capacity(ordered.len());
     for source in ordered {
-        let definition: MissionJudgeDefinition = match serde_saphyr::from_str(&source.content) {
+        let definition = match parse_mission_judge(&source.content) {
             Ok(definition) => definition,
             Err(err) => spec_bail!("parsing judge YAML {}: {err}", source.path),
         };
@@ -648,6 +648,13 @@ pub fn parse_mission_judge_definitions(
         });
     }
     Ok(parsed)
+}
+
+/// Read one mission judge's YAML. Through JSON, whose strings are only strings,
+/// so `name: 123` is refused as the control plane refuses it, not read as "123".
+pub fn parse_mission_judge(content: &str) -> Result<MissionJudgeDefinition, String> {
+    let value: Value = serde_saphyr::from_str(content).map_err(|err| err.to_string())?;
+    serde_json::from_value(value).map_err(|err| err.to_string())
 }
 
 /// Validate one mission judge against the authored contract.

@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 
 use crate::spec::{
-    gate_regex_error, is_classifier_question_name, llm_local_warning, thinking_level_for_effort,
-    validate_mission_judge as validate_mission_judge_spec, MissionJudgeDefinition,
+    gate_regex_error, is_classifier_question_name, llm_local_warning, parse_mission_judge,
+    thinking_level_for_effort, validate_mission_judge as validate_mission_judge_spec,
     LLM_MAX_OUTPUT_TOKENS, MAX_JUDGE_QUESTIONS, MISSION_JUDGE_TYPE, ONLINE_JUDGE_TYPE,
 };
 use crate::{span_from_message, validate_ai_block, AiOwner, CheckContext};
@@ -181,13 +181,11 @@ fn validate_preprocess(value: Option<&Value>, path: &str, ctx: &mut CheckContext
 
 /// A `type: mission` judge, checked against the typed spec.
 fn validate_mission_judge(path: &str, content: &str, ctx: &mut CheckContext) -> ValidatedJudge {
-    let checked = serde_saphyr::from_str::<MissionJudgeDefinition>(content)
-        .map_err(|err| err.to_string())
-        .and_then(|definition| {
-            validate_mission_judge_spec(&definition, &format!("judge {path}"))
-                .map(|()| definition)
-                .map_err(|err| err.to_string())
-        });
+    let checked = parse_mission_judge(content).and_then(|definition| {
+        validate_mission_judge_spec(&definition, &format!("judge {path}"))
+            .map(|()| definition)
+            .map_err(|err| err.to_string())
+    });
     match checked {
         Ok(definition) => ValidatedJudge {
             path: path.to_owned(),
