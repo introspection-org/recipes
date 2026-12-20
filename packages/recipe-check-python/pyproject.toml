@@ -92,6 +92,8 @@ max-positional-args = 3 # target 5 (met; PLR0917, preview)
 [tool.ruff.lint.per-file-ignores]
 # A test suite imports its own helpers relatively.
 "**/tests/**" = ["TID252"]
+# The package re-exports `_api.__all__`, which lists each public name once.
+"**/__init__.py" = ["F403"]
 
 # deptry: unused (DEP002), missing (DEP001), transitive (DEP003) and
 # misplaced dev (DEP004) dependencies. Run with `uv run deptry python`.
