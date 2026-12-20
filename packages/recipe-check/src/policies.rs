@@ -365,6 +365,68 @@ mcp:
         codes
     }
 
+    #[test]
+    fn the_typed_mcp_server_parse_accepts_what_the_check_accepts() {
+        let cases = [
+            r#"[]"#,
+            r#"[{"id": "company", "tools": {"include": ["*"]}}]"#,
+            r#"[{"id": "Company Tools", "required": true, "discovery": "defer"}]"#,
+            r#"[{"id": "a", "tools": {"include": [" book ", "book"], "exclude": ["x"]}}]"#,
+            r#"[{"id": "a", "tools": {"include": [" book ", "list"], "exclude": ["x"]}}]"#,
+            r#"[{"id": "a"}, {"id": "A"}]"#,
+            r#"[{"id": "a"}, {"id": "a"}]"#,
+            r#"[{"id": ""}]"#,
+            r#"[{"id": 7}]"#,
+            r#"[{"id": "a", "url": "https://example.com"}]"#,
+            r#"[{"id": "a", "required": "yes"}]"#,
+            r#"[{"id": "a", "discovery": "later"}]"#,
+            r#"[{"id": "a", "tools": []}]"#,
+            r#"[{"id": "a", "tools": {"include": "*"}}]"#,
+            r#"[{"id": "a", "tools": {"include": ["book*"]}}]"#,
+            r#"[{"id": "a", "tools": {"include": [""]}}]"#,
+            r#"[{"id": "a", "tools": {"exclude": ["*"]}}]"#,
+            r#"[{"id": "a", "tools": {"include": [3]}}]"#,
+            r#"[{"id": "a", "tools": {"only": ["x"]}}]"#,
+            r#"["a"]"#,
+            r#"null"#,
+            r#"{"id": "a"}"#,
+        ];
+        for servers in cases {
+            let package = format!(
+                r#"{{"name": "mcp-test", "description": "MCP test", "pi": {{"agents": ["agents/*.yaml"], "mcp": {{"servers": {servers}}}}}}}"#
+            );
+            let report = check_recipe_files(&RecipeFiles {
+                files: vec![
+                    RecipeFile::new("package.json", &package),
+                    RecipeFile::new("agents/agent.yaml", AGENT),
+                ],
+                directories: Vec::new(),
+            });
+            let checked = !report
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code.starts_with("pi.mcp"));
+            let parsed = crate::spec::parse_mcp_servers(&package);
+            assert_eq!(checked, parsed.is_ok(), "{servers}: {parsed:?}");
+        }
+    }
+
+    #[test]
+    fn a_declared_server_is_typed_with_its_bound_id() {
+        let servers = crate::spec::parse_mcp_servers(
+            r#"{"pi": {"mcp": {"servers": [{"id": " Company Tools! ", "required": true, "tools": {"include": ["b", " a "]}}]}}}"#,
+        )
+        .unwrap();
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0].id, "Company Tools!");
+        assert_eq!(servers[0].normalized_id, "company-tools");
+        assert!(servers[0].required);
+        assert_eq!(servers[0].tools.as_ref().unwrap().include, ["a", "b"]);
+        assert!(crate::spec::parse_mcp_servers(r#"{"name": "none"}"#)
+            .unwrap()
+            .is_empty());
+    }
+
     fn codes(bindings: &str) -> Vec<String> {
         codes_with(&[("policies/bindings.yaml", bindings)])
     }

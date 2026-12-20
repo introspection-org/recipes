@@ -689,3 +689,27 @@ def test_invalid_policy_bindings_raise_with_recipe_checks_message() -> None:
         introspection_recipe_check.parse_policy_bindings(
             "mcp:\n  company:\n    - action: 7\n"
         )
+
+
+def test_mcp_servers_are_typed_with_their_bound_id() -> None:
+    (server,) = introspection_recipe_check.parse_mcp_servers(
+        '{"pi": {"mcp": {"servers": [{"id": "Company Tools", "required": true, "tools": {"include": ["b", " a "]}}]}}}'
+    )
+
+    assert (server.id, server.normalized_id, server.required, server.discovery) == (
+        "Company Tools",
+        "company-tools",
+        True,
+        None,
+    )
+    assert server.tools == introspection_recipe_check.McpToolSelection(
+        include=("a", "b"), exclude=()
+    )
+    assert introspection_recipe_check.parse_mcp_servers('{"name": "none"}') == ()
+
+
+def test_invalid_mcp_servers_raise_with_recipe_checks_message() -> None:
+    with pytest.raises(ValueError, match="pi.mcp.servers is not valid"):
+        introspection_recipe_check.parse_mcp_servers(
+            '{"pi": {"mcp": {"servers": [{"id": "a"}, {"id": "A"}]}}}'
+        )

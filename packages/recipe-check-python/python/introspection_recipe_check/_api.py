@@ -496,10 +496,18 @@ def _policy_resource(raw: dict[str, object]) -> PolicyResource:
     )
 
 
-def _policy_context(
+def _policy_decision(
     raw: dict[str, object],
-) -> tuple[Literal["mission", "judgement"], ...]:
-    return tuple(cast(list[Literal["mission", "judgement"]], raw["context"]))
+) -> tuple[
+    str, PolicyResource, tuple[Literal["mission", "judgement"], ...], str | None
+]:
+    """The fields a route and a tool rule share: action, resource, context and judge."""
+    return (
+        cast(str, raw["action"]),
+        _policy_resource(cast(dict[str, object], raw["resource"])),
+        tuple(cast(list[Literal["mission", "judgement"]], raw["context"])),
+        cast(str | None, raw["judge"]),
+    )
 
 
 def parse_policy_bindings(content: str) -> PolicyBindings:
@@ -512,14 +520,9 @@ def parse_policy_bindings(content: str) -> PolicyBindings:
         api={
             host: tuple(
                 PolicyRoute(
-                    method=cast(str, route["method"]),
-                    path=cast(str, route["path"]),
-                    action=cast(str, route["action"]),
-                    resource=_policy_resource(
-                        cast(dict[str, object], route["resource"])
-                    ),
-                    context=_policy_context(route),
-                    judge=cast(str | None, route["judge"]),
+                    cast(str, route["method"]),
+                    cast(str, route["path"]),
+                    *_policy_decision(route),
                 )
                 for route in routes
             )
@@ -528,20 +531,59 @@ def parse_policy_bindings(content: str) -> PolicyBindings:
         mcp={
             server: tuple(
                 PolicyToolRule(
-                    include=tuple(cast(list[str], rule["include"])),
-                    exclude=tuple(cast(list[str], rule["exclude"])),
-                    action=cast(str, rule["action"]),
-                    resource=_policy_resource(
-                        cast(dict[str, object], rule["resource"])
-                    ),
-                    context=_policy_context(rule),
-                    judge=cast(str | None, rule["judge"]),
+                    tuple(cast(list[str], rule["include"])),
+                    tuple(cast(list[str], rule["exclude"])),
+                    *_policy_decision(rule),
                 )
                 for rule in rules
             )
             for server, rules in raw["mcp"].items()
         },
     )
+
+
+@dataclass(frozen=True, slots=True)
+class McpToolSelection:
+    """The tools an agent may call on an MCP server: exact names, or `*` alone in `include`."""
+
+    include: tuple[str, ...]
+    exclude: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class McpServerDeclaration:
+    """One of `package.json#pi.mcp.servers`; `tools` is `None` when the agent may call none."""
+
+    id: str
+    normalized_id: str
+    required: bool
+    discovery: Literal["require", "defer"] | None
+    tools: McpToolSelection | None
+
+
+def parse_mcp_servers(package_json: str) -> tuple[McpServerDeclaration, ...]:
+    """The MCP servers `package.json` declares, as recipe-check reads them; `ValueError` names what is wrong."""
+    raw = cast(
+        list[dict[str, object]],
+        json.loads(_native.parse_mcp_servers_json(package_json)),
+    )
+    servers = []
+    for server in raw:
+        tools = cast(dict[str, list[str]] | None, server["tools"])
+        servers.append(
+            McpServerDeclaration(
+                id=cast(str, server["id"]),
+                normalized_id=cast(str, server["normalized_id"]),
+                required=cast(bool, server["required"]),
+                discovery=cast(Literal["require", "defer"] | None, server["discovery"]),
+                tools=None
+                if tools is None
+                else McpToolSelection(
+                    include=tuple(tools["include"]), exclude=tuple(tools["exclude"])
+                ),
+            )
+        )
+    return tuple(servers)
 
 
 def judge_definition_schema() -> dict[str, object]:

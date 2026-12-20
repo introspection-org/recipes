@@ -6669,23 +6669,7 @@ fn mcp_package_policy_allows(policy: &McpToolSelectors, tool: &str) -> bool {
 }
 
 fn safe_mcp_server_id(value: &str) -> String {
-    let mut id = String::new();
-    let mut previous_dash = false;
-    for ch in value.trim().to_lowercase().chars() {
-        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
-            id.push(ch);
-            previous_dash = false;
-        } else if !previous_dash {
-            id.push('-');
-            previous_dash = true;
-        }
-    }
-    let id = id.trim_matches('-').to_owned();
-    if id.is_empty() {
-        "mcp".to_owned()
-    } else {
-        id
-    }
+    spec::mcp_server_id(value)
 }
 
 fn has_glob(value: &str) -> bool {

@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use introspection_recipe_check::spec::{
-    judge_definition_json_schema, parse_judge_definitions, parse_mission_judge_definitions,
-    parse_policy_bindings, JudgeSource,
+    judge_definition_json_schema, parse_judge_definitions, parse_mcp_servers,
+    parse_mission_judge_definitions, parse_policy_bindings, JudgeSource,
 };
 use introspection_recipe_check::template::{
     ensure_identity, parse_template_manifest, render_template, resolve_variables, VariableValue,
@@ -127,6 +127,15 @@ fn parse_policy_bindings_json(content: &str) -> PyResult<String> {
     })
 }
 
+/// Parse `package.json#pi.mcp.servers` into its typed form, serialized as JSON.
+#[pyfunction]
+fn parse_mcp_servers_json(package_json: &str) -> PyResult<String> {
+    let servers = parse_mcp_servers(package_json)
+        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    serde_json::to_string(&servers)
+        .map_err(|error| PyValueError::new_err(format!("failed to encode MCP servers: {error}")))
+}
+
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("__version__", env!("CARGO_PKG_VERSION"))?;
@@ -143,5 +152,6 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(judge_definition_schema_json, module)?)?;
     module.add_function(wrap_pyfunction!(parse_policy_bindings_json, module)?)?;
+    module.add_function(wrap_pyfunction!(parse_mcp_servers_json, module)?)?;
     Ok(())
 }
