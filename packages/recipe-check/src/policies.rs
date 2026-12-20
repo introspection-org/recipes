@@ -282,9 +282,15 @@ fn validate_decision(
             Some("name the Cedar action and `resource: {type: ...}` the call is decided as"),
         );
     }
-    let context: Vec<&str> = match rule.get("context") {
+    let context: Vec<String> = match rule.get("context") {
         None => Vec::new(),
-        Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).collect(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| {
+                item.as_str()
+                    .map_or_else(|| item.to_string(), str::to_owned)
+            })
+            .collect(),
         Some(_) => {
             ctx.error(
                 "policies.bindings_context_invalid",
@@ -296,16 +302,16 @@ fn validate_decision(
         }
     };
     for name in &context {
-        if !CONTEXTS.contains(name) {
+        if !CONTEXTS.contains(&name.as_str()) {
             ctx.error(
                 "policies.bindings_context_invalid",
                 BINDINGS_PATH,
-                format!("{field}: unknown context '{name}'"),
+                format!("{field}: context entry '{name}' is not mission or judgement"),
                 Some("use mission or judgement"),
             );
         }
     }
-    let wants_judgement = context.contains(&"judgement");
+    let wants_judgement = context.iter().any(|name| name == "judgement");
     match rule.get("judge").and_then(Value::as_str) {
         Some(judge) if !judges.contains(judge) => ctx.error(
             "policies.bindings_judge_unknown",
@@ -504,6 +510,21 @@ mcp:
         assert_eq!(codes(&unread), ["policies.bindings_judge_unread"]);
         let unnamed = BINDINGS.replacen("      judge: booking\n", "", 1);
         assert_eq!(codes(&unnamed), ["policies.bindings_judge_missing"]);
+    }
+
+    #[test]
+    fn every_context_entry_is_mission_or_judgement() {
+        for context in ["[mission, 123]", "[{judgement: true}]", "[missions]"] {
+            let bindings = BINDINGS.replace(
+                "      action: booking.search\n",
+                &format!("      action: booking.search\n      context: {context}\n"),
+            );
+            assert_eq!(
+                codes(&bindings),
+                ["policies.bindings_context_invalid"],
+                "{context}"
+            );
+        }
     }
 
     #[test]
