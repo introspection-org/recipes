@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.38.0](https://github.com/introspection-org/recipes/compare/introspection-recipe-check-v0.37.0...introspection-recipe-check-v0.38.0) (2026-12-20)
+
+
+### ⚠ BREAKING CHANGES
+
+* **recipe-check:** a training spec lists its methods as train.stages ([#689](https://github.com/introspection-org/recipes/issues/689))
+
+### Features
+
+* **recipe-check:** a training spec lists its methods as train.stages ([#689](https://github.com/introspection-org/recipes/issues/689)) ([94eacd3](https://github.com/introspection-org/recipes/commit/94eacd3200697ded4aec9298e5ada5b4b0e7f449))
+
 ## [0.37.0](https://github.com/introspection-org/recipes/compare/introspection-recipe-check-v0.36.0...introspection-recipe-check-v0.37.0) (2026-12-19)
 
 
