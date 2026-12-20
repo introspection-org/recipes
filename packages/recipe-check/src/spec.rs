@@ -1409,9 +1409,11 @@ pub struct PolicyRoute {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PolicyToolRule {
-    #[serde(default)]
+    /// Tool names or `*`, trimmed, sorted and unique, as the control plane reads them.
+    #[serde(default, deserialize_with = "tool_names")]
     pub include: Vec<String>,
-    #[serde(default)]
+    /// Tool names, trimmed, sorted and unique.
+    #[serde(default, deserialize_with = "tool_names")]
     pub exclude: Vec<String>,
     pub action: String,
     pub resource: PolicyResource,
@@ -1428,6 +1430,12 @@ impl PolicyToolRule {
         (self.include.iter().any(|name| name == "*" || name == tool))
             && !self.exclude.iter().any(|name| name == tool)
     }
+}
+
+fn tool_names<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    let names = Vec::<String>::deserialize(deserializer)?;
+    let names: BTreeSet<String> = names.iter().map(|name| name.trim().to_owned()).collect();
+    Ok(names.into_iter().collect())
 }
 
 /// The Cedar resource a call is decided on.

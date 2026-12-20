@@ -455,6 +455,21 @@ mcp:
     }
 
     #[test]
+    fn selectors_are_trimmed_alike_for_the_overlap_check_and_the_parsed_rule() {
+        let padded = "mcp:\n  company:\n    - include: [\"*\"]\n      exclude: [\" reserve \"]\n      action: x.y\n      resource: { type: T }\n    - include: [reserve]\n      action: x.y\n      resource: { type: T }\n";
+        assert!(codes(padded).is_empty(), "{:?}", codes(padded));
+        let rules = &crate::spec::parse_policy_bindings(padded).unwrap().mcp["company"];
+        assert_eq!(
+            rules.iter().filter(|rule| rule.selects("reserve")).count(),
+            1
+        );
+        assert_eq!(rules[0].exclude, ["reserve"]);
+
+        let overlapping = padded.replace("\" reserve \"", "\" other \"");
+        assert_eq!(codes(&overlapping), ["policies.bindings_selector_overlap"]);
+    }
+
+    #[test]
     fn a_tool_rule_selects_tools_as_a_pi_mcp_server_does() {
         for rule in [
             "    - action: x.y\n      resource: { type: T }\n",
