@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.39.0](https://github.com/introspection-org/recipes/compare/introspection-recipe-check-v0.38.0...introspection-recipe-check-v0.39.0) (2026-12-20)
+
+
+### Features
+
+* **recipe-check:** check a Recipe's policies/bindings.yaml ([#692](https://github.com/introspection-org/recipes/issues/692)) ([0203258](https://github.com/introspection-org/recipes/commit/0203258b8a230af5dafe2205f149e5a5376c9481))
+* **recipe-check:** type a training spec as a trainer runs it ([#694](https://github.com/introspection-org/recipes/issues/694)) ([03c68b0](https://github.com/introspection-org/recipes/commit/03c68b02ad6b51fbd7a83875b5e50fce444b5780))
+
 ## [0.38.0](https://github.com/introspection-org/recipes/compare/introspection-recipe-check-v0.37.0...introspection-recipe-check-v0.38.0) (2026-12-20)
 
 
