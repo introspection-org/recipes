@@ -156,24 +156,17 @@ fn validate_train(train: &Map<String, Value>, path: &str, ctx: &mut CheckContext
             Some("set `train.provider` to `fireworks`, `tinker` or `baseten`"),
         ),
     }
-    for key in ["method", "learning_rate"]
+    let stage_keys: Vec<&str> = ["method", "learning_rate"]
         .into_iter()
         .chain(METHOD_BLOCKS.iter().copied())
         .filter(|key| train.contains_key(*key))
-    {
-        ctx.error(
-            STAGE_FIELD,
-            path,
-            format!("Training spec `train.{key}` belongs to a stage"),
-            Some("move it into a stage under `train.stages`, for example `stages: [{method: sft, learning_rate: 1.0e-4}]`"),
-        );
-    }
+        .collect();
     match train.get("stages") {
         None => ctx.error(
             STAGES_REQUIRED,
             path,
             "Training spec has no `train.stages`: a spec lists the methods it runs, in order",
-            Some("add `stages:` under `train:` with one entry per method, for example `- method: sft`, and move `method`, its block and `learning_rate` into it"),
+            Some(stages_for(train, &stage_keys)),
         ),
         Some(Value::Array(stages)) if !stages.is_empty() => {
             for (index, stage) in stages.iter().enumerate() {
@@ -185,6 +178,16 @@ fn validate_train(train: &Map<String, Value>, path: &str, ctx: &mut CheckContext
             }
         }
         Some(_) => invalid(ctx, path, "train.stages", "a non-empty list of stages"),
+    }
+    if train.contains_key("stages") {
+        for key in &stage_keys {
+            ctx.error(
+                STAGE_FIELD,
+                path,
+                format!("Training spec `train.{key}` belongs to a stage"),
+                Some("move it into a stage under `train.stages`, for example `stages: [{method: sft, learning_rate: 1.0e-4}]`"),
+            );
+        }
     }
     match train.get("base_model") {
         None => {}
@@ -487,6 +490,50 @@ fn invalid(ctx: &mut CheckContext, path: &str, field: &str, expected: &str) {
         format!("Training spec `{field}` must be {expected}"),
         None::<&str>,
     );
+}
+
+/// The help for a spec without `train.stages`: the one-stage list that replaces its
+/// `method`, `learning_rate` and method block, written from its own values.
+fn stages_for(train: &Map<String, Value>, stage_keys: &[&str]) -> String {
+    let mut stage = vec![format!(
+        "method: {}",
+        train.get("method").map_or_else(|| "sft".to_owned(), flow)
+    )];
+    stage.extend(
+        stage_keys
+            .iter()
+            .filter(|key| **key != "method")
+            .map(|key| format!("{key}: {}", flow(&train[*key]))),
+    );
+    let stages = format!("stages: [{{{}}}]", stage.join(", "));
+    if stage_keys.is_empty() {
+        format!("add under `train:`: `{stages}`")
+    } else {
+        let moved: Vec<String> = stage_keys.iter().map(|key| format!("`{key}`")).collect();
+        format!(
+            "under `train:`, replace {} with `{stages}`",
+            moved.join(", ")
+        )
+    }
+}
+
+/// A value as YAML flow style, for a one-line suggestion.
+fn flow(value: &Value) -> String {
+    match value {
+        Value::Object(map) => format!(
+            "{{{}}}",
+            map.iter()
+                .map(|(key, value)| format!("{key}: {}", flow(value)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Value::Array(items) => format!(
+            "[{}]",
+            items.iter().map(flow).collect::<Vec<_>>().join(", ")
+        ),
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
 }
 
 fn display(value: &Value) -> String {
@@ -901,27 +948,22 @@ evaluate:
     }
 
     #[test]
-    fn a_spec_without_stages_is_refused_with_how_to_move() {
+    fn a_spec_without_stages_is_refused_with_the_stages_to_write() {
         let diagnostics = training_diagnostics(&spec(
             "train:\n  method: dpo\n  learning_rate: 1.0e-5\n  dpo:\n    beta: 0.1\n",
         ));
-        let codes: Vec<_> = diagnostics.iter().map(|d| d.code.as_str()).collect();
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(diagnostics[0].code, "training.stages_required");
+        assert_eq!(diagnostics[0].severity, Severity::Error);
         assert_eq!(
-            codes,
-            [
-                "training.stage_field",
-                "training.stage_field",
-                "training.stage_field",
-                "training.stages_required"
-            ],
-            "{diagnostics:?}"
+            diagnostics[0].help.as_deref(),
+            Some("under `train:`, replace `method`, `learning_rate`, `dpo` with `stages: [{method: dpo, learning_rate: 0.00001, dpo: {beta: 0.1}}]`")
         );
-        assert!(diagnostics.iter().all(|d| d.severity == Severity::Error));
-        assert!(diagnostics[3]
-            .help
-            .as_deref()
-            .unwrap_or_default()
-            .contains("method: sft"));
+        let bare = training_diagnostics(&spec("train:\n  provider: tinker\n"));
+        assert_eq!(
+            bare[0].help.as_deref(),
+            Some("add under `train:`: `stages: [{method: sft}]`")
+        );
     }
 
     #[test]
