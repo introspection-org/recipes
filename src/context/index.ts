@@ -54,7 +54,7 @@ function subagentContextFolder(ctx: ExtensionContext): string {
 }
 
 const CHARS_PER_TOKEN = 4;
-const PREVIEW_CHARS = 100;
+const PREVIEW_CHARS = 60;
 
 type Part = {
   type?: string;
@@ -144,17 +144,25 @@ export function contextNote(
   const contextFolder = offload.contextFolder ?? CONTEXT_FOLDER;
   const paragraphs: string[] = [];
   const latest = " Your latest step can't be removed.";
+  const keep = (where: string) =>
+    ` Before you drop an entry, put anything the task still needs ${where}.`;
   if (config.editing === "files") {
     paragraphs.push(
       `Your context is in ${contextFolder}/, one file per entry, rewritten before each request. ` +
-        "Edit a file to change its entry, or delete it to drop the entry; a new file becomes a note." +
+        "Edit a file to change its entry, or delete it to drop the entry; a new file becomes a note. " +
+        "index.md lists each entry's file, size in characters and a preview: decide what to drop from it, " +
+        "without reading the entry files, which repeat what you already see." +
+        keep("in a note or a file") +
         latest,
     );
   }
   if (config.editing === "transcript") {
     paragraphs.push(
       `Your context is in ${contextFolder}/${TRANSCRIPT_FILE}, rewritten before each request. ` +
-        'Edit it to change or drop items; keep the "id" of each item you keep, and an item without one replaces the items removed just before it.' +
+        'Edit it to change or drop items; keep the "id" of each item you keep, and an item without one replaces the items removed just before it. ' +
+        "To choose, print each item's id, role and size with one short script, not the file; " +
+        "then replace the content of the items you shorten in one script." +
+        keep("in a file, or in an item without an id") +
         latest,
     );
   }
@@ -163,6 +171,16 @@ export function contextNote(
       "Your context is editable with the context tool: `list` shows its size and every entry by id, size and a preview; " +
         "`omit` drops entries and `replace` swaps them for a shorter text, from your next turn on." +
         latest,
+    );
+  }
+  if (config.meter) {
+    paragraphs.push(
+      "After each turn a [harness] line gives the turn, your context size out of the model's window, " +
+        "the tokens and cost so far, and the time elapsed." +
+        (config.editing === "off"
+          ? ""
+          : " A smaller context costs less on every later turn, but each edit rewrites the cache from the entry edited on: " +
+            "edit once the context passes about a tenth of the window and many turns remain, not to tidy small entries."),
     );
   }
   return paragraphs.length > 0 ? paragraphs.join("\n\n") : undefined;
@@ -439,20 +457,18 @@ function callMarker(part: Part & { id?: string; name?: string }): string {
   return `[call ${part.id}] ${part.name ?? "tool"} ${args.length > 200 ? `${args.slice(0, 200)}…` : args}`.trimEnd();
 }
 
-const METER_FILE = "meter.md";
-
 function isMeter(item: TranscriptItem): boolean {
   return (item as { customType?: string }).customType === "context-meter";
 }
 
-/** The meter's status lines, in context order, for `meter.md`. */
+/** The meter's status lines, in context order; `index.md` heads with the latest. */
 export function meterLines(written: WrittenItem[]): string[] {
   return written
     .filter(({ item }) => isMeter(item))
     .map(({ item }) => textOf(item.content));
 }
 
-/** The editable items, as one file each, numbered by their place in the session; meter lines go to `meter.md` instead. */
+/** The editable items, as one file each, numbered by their place in the session; meter lines get no file. */
 export function entryFiles(
   written: WrittenItem[],
   ordinals?: ReadonlyMap<string, number>,
@@ -512,7 +528,7 @@ function folderNotes(
   path: string,
   files: readonly EntryFile[],
 ): { name: string; text: string }[] {
-  const known = new Set([...files.map((f) => f.name), "index.md", METER_FILE]);
+  const known = new Set([...files.map((f) => f.name), "index.md"]);
   return readdirSync(path)
     .filter((name) => !known.has(name) && !name.startsWith("."))
     .filter((name) => statSync(join(path, name)).isFile())
@@ -524,8 +540,11 @@ function folderNotes(
     .filter((note) => note.text);
 }
 
-/** `index.md`: every entry's file, role and calls, size and a preview. */
-export function entryIndex(files: EntryFile[]): string {
+/** `index.md`: the latest meter line, then every entry's file, size in characters, calls and a preview. */
+export function entryIndex(
+  files: EntryFile[],
+  meter: readonly string[] = [],
+): string {
   const lines = files.map((file) => {
     const calls = file.keep
       .filter((part) => part.type === "toolCall")
@@ -533,9 +552,14 @@ export function entryIndex(files: EntryFile[]): string {
     const lines = file.written.split("\n");
     const body = lines.filter((line) => !CALL_MARKER.test(line)).join(" ");
     const preview = body.trim() ? body : lines.join(" ");
-    return `${file.name} | ${file.role}${calls.length ? ` (calls ${calls.join(", ")})` : ""} | ${file.written.length} chars | ${preview.replace(/\s+/g, " ").slice(0, PREVIEW_CHARS)}`;
+    return `${file.name} | ${file.written.length} | ${calls.length ? `[calls ${calls.join(", ")}] ` : ""}${preview.replace(/\s+/g, " ").slice(0, PREVIEW_CHARS)}`;
   });
-  return ["file | role | size | preview", ...lines].join("\n") + "\n";
+  const latest = meter.at(-1);
+  return (
+    [...(latest ? [latest, ""] : []), "file | chars | preview", ...lines].join(
+      "\n",
+    ) + "\n"
+  );
 }
 
 /**
@@ -1023,7 +1047,8 @@ export function registerContextManagement(
         type: "custom_message",
         customType: "context-meter",
         content:
-          `[harness] turn ${event.turnIndex + 1} | context ${totals.context.toLocaleString("en-US")} tokens | ` +
+          `[harness] turn ${event.turnIndex + 1} | context ${totals.context.toLocaleString("en-US")}` +
+          `${ctx.model?.contextWindow ? ` of ${ctx.model.contextWindow.toLocaleString("en-US")}` : ""} tokens | ` +
           `total in ${totals.input.toLocaleString("en-US")} (cached ${totals.cached.toLocaleString("en-US")}) ` +
           `out ${totals.output.toLocaleString("en-US")} | $${totals.cost.toFixed(2)} | ` +
           `${((Date.now() - totals.started) / 60_000).toFixed(1)} min elapsed`,
@@ -1089,10 +1114,10 @@ export function registerContextManagement(
       const files = entryFiles(items, entryOrdinals(ctx));
       for (const file of files)
         writeFileSync(join(path, file.name), file.written);
-      writeFileSync(join(path, "index.md"), entryIndex(files));
-      const meter = meterLines(items);
-      if (meter.length)
-        writeFileSync(join(path, METER_FILE), meter.join("\n") + "\n");
+      writeFileSync(
+        join(path, "index.md"),
+        entryIndex(files, meterLines(items)),
+      );
       folder = { path, files };
       return undefined;
     }

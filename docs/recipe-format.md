@@ -312,10 +312,10 @@ context overflow. Under `pi --recipe` the host's settings apply.
   `.context/` in the session's working directory, named
   `NNNN-<role>[-<tool>].md`, where `NNNN` is the entry's place in the session,
   so a file keeps its name for the whole session and an omitted entry leaves a
-  gap, with an `index.md` listing each file's role,
-  calls, size (calls included) and a preview. With `meter: true`, the meter's
-  status lines are collected in `meter.md`, in order, rather than a file each;
-  changes to it are ignored. An assistant entry's file ends with one
+  gap, with an `index.md` listing each file's size in
+  characters (calls included), its calls and a preview. With `meter: true`, `index.md` starts
+  with the meter's latest status line, and meter lines get no file of their
+  own; changes to `index.md` are ignored. An assistant entry's file ends with one
   `[call <id>] <name> <arguments>` line per tool call. At the end of each turn
   the model's changes are saved as `context_edit` entries: a changed file
   replaces its entry's text and keeps its calls; an emptied or deleted file
@@ -344,7 +344,10 @@ The tools edit with: `transcript` needs `bash` in the agent's `tools`, and
 or the parent's) are not checked.
 
 `meter` adds one line to the conversation after each turn: the turn number,
-the context size, the tokens and cost so far, and the time elapsed.
+the context size out of the model's window, the tokens and cost so far, and
+the time elapsed. The system prompt says what the line is and, when editing is
+on, to edit once the context passes about a tenth of the window with many turns
+left, since each edit rewrites the cache from the entry edited on.
 
 #### Offload
 

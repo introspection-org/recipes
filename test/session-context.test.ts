@@ -262,15 +262,23 @@ describe("contextNote", () => {
     expect(note).not.toContain("file tools");
   });
 
-  it("is about the context alone, not offload or the meter", () => {
+  it("explains the meter, and when to edit only where the model can", () => {
+    const files = contextNote(
+      config({ editing: "files", meter: true, offload: { mode: "auto" } }),
+    )!;
+    expect(files).toContain("After each turn a [harness] line");
+    expect(files).toContain("a tenth of the window");
+    expect(contextNote(config({ editing: "files" }))).not.toContain(
+      "[harness]",
+    );
+    const meterOnly = contextNote(
+      config({ meter: true, offload: { mode: "auto" } }),
+    )!;
+    expect(meterOnly).toContain("After each turn a [harness] line");
+    expect(meterOnly).not.toContain("edit");
     expect(
-      contextNote(
-        config({ editing: "files", meter: true, offload: { mode: "auto" } }),
-      ),
-    ).toBe(contextNote(config({ editing: "files" })));
-    expect(
-      contextNote(config({ meter: true, offload: { mode: "auto" } })),
-    ).toBeUndefined();
+      contextNote(config({ editing: "transcript", meter: true })),
+    ).toContain("in an item without an id");
   });
 
   it("names the transcript file", () => {
@@ -374,11 +382,11 @@ describe("entry files", () => {
 
   it("counts an entry's calls in its size, and previews a call when there is no text", () => {
     expect(entryIndex(entryFiles(written))).toContain(
-      '0002-assistant.md | assistant (calls bash) | 37 chars | [call c1] bash {"command":"echo one"}',
+      '0002-assistant.md | 37 | [calls bash] [call c1] bash {"command":"echo one"}',
     );
   });
 
-  it("collects the meter's lines in meter.md rather than a file each", () => {
+  it("heads index.md with the latest meter line rather than a file each", () => {
     const withMeter = [
       written[0]!,
       w("m1", "custom", "[harness] turn 1", { customType: "context-meter" }),
@@ -393,6 +401,9 @@ describe("entry files", () => {
       "[harness] turn 1",
       "[harness] turn 2",
     ]);
+    const index = entryIndex(entryFiles(withMeter), meterLines(withMeter));
+    expect(index.startsWith("[harness] turn 2\n\nfile | chars")).toBe(true);
+    expect(index).not.toContain("turn 1");
   });
 
   it("names each entry's file and marks its calls", () => {
@@ -407,7 +418,7 @@ describe("entry files", () => {
       'now two\n[call c2] bash {"command":"seq 1 9"}',
     );
     expect(entryIndex(files)).toContain(
-      "0004-assistant.md | assistant (calls bash) | 44 chars | now two",
+      "0004-assistant.md | 44 | [calls bash] now two",
     );
   });
 
@@ -769,8 +780,13 @@ describe("session.context in a session", () => {
     script(handle, bigThenSmall, requests, systems, conversation);
     await handle.session.prompt("go");
 
-    expect(requests[1]).toContain("[harness] turn 1 | context 510 tokens");
-    expect(requests[2]).toContain("[harness] turn 2 | context 40,010 tokens");
+    expect(systems[0]).toContain("After each turn a [harness] line");
+    expect(requests[1]).toContain(
+      "[harness] turn 1 | context 510 of 1,000,000 tokens",
+    );
+    expect(requests[2]).toContain(
+      "[harness] turn 2 | context 40,010 of 1,000,000 tokens",
+    );
   });
 
   it("offers the context tool only when editing is tool", async () => {
