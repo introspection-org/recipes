@@ -1600,9 +1600,9 @@ struct AuthoredMcpServer {
     id: String,
     #[serde(default)]
     required: bool,
-    #[serde(default)]
-    discovery: Option<McpDiscovery>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
+    discovery: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
     tools: Option<Value>,
 }
 
@@ -1656,6 +1656,12 @@ pub fn parse_mcp_servers(package_json: &str) -> Result<Vec<McpServerDeclaration>
                     "server id '{id}' is declared twice, once normalized to '{normalized_id}'"
                 )));
             }
+            let discovery = match server.discovery {
+                None => None,
+                Some(discovery) => Some(serde_json::from_value::<McpDiscovery>(discovery).map_err(
+                    |_| invalid(&format!("servers[{index}].discovery must be \"require\" or \"defer\"")),
+                )?),
+            };
             let tools = match server.tools {
                 None => None,
                 Some(tools @ Value::Object(_)) => Some(
@@ -1684,7 +1690,7 @@ pub fn parse_mcp_servers(package_json: &str) -> Result<Vec<McpServerDeclaration>
                 id,
                 normalized_id,
                 required: server.required,
-                discovery: server.discovery,
+                discovery,
                 tools,
             })
         })
