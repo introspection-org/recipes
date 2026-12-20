@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.76.0](https://github.com/introspection-org/recipes/compare/v0.75.0...v0.76.0) (2026-12-20)
+
+
+### Features
+
+* **recipe-check:** check a Recipe's policies/bindings.yaml ([#692](https://github.com/introspection-org/recipes/issues/692)) ([0203258](https://github.com/introspection-org/recipes/commit/0203258b8a230af5dafe2205f149e5a5376c9481))
+
 ## [0.75.0](https://github.com/introspection-org/recipes/compare/v0.74.0...v0.75.0) (2026-12-20)
 
 
