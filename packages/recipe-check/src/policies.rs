@@ -11,7 +11,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value};
 
-use crate::spec::{parse_policy_bindings, PolicyContext, PolicyResource};
+use crate::spec::{
+    is_mission_judge, parse_policy_bindings, validate_mission_judge, MissionJudgeDefinition,
+    PolicyContext, PolicyResource,
+};
 use crate::{span_from_message, validate_tool_selectors, CheckContext, SelectorOwner};
 
 pub(crate) const BINDINGS_PATH: &str = "policies/bindings.yaml";
@@ -258,17 +261,20 @@ fn overlap(rules: &[(BTreeSet<String>, BTreeSet<String>)]) -> Option<String> {
     None
 }
 
-/// The names of the `type: mission` judges in `judges/`, which a rule may name.
+/// The names of the `type: mission` judges in `judges/`, which a rule may name,
+/// read as the judge validator reads them.
 fn mission_judges(ctx: &CheckContext) -> BTreeSet<String> {
     ctx.child_files(JUDGES_DIR)
         .into_iter()
         .filter(|path| crate::is_yaml_path(path))
         .filter_map(|path| {
-            let judge: Value = serde_saphyr::from_str(ctx.content(path)?).ok()?;
-            let judge = judge.as_object()?;
-            (judge.get("type").and_then(Value::as_str) == Some("mission"))
-                .then(|| judge.get("name").and_then(Value::as_str).map(str::to_owned))
-                .flatten()
+            let content = ctx.content(path)?;
+            if !is_mission_judge(content) {
+                return None;
+            }
+            let judge = serde_saphyr::from_str::<MissionJudgeDefinition>(content).ok()?;
+            validate_mission_judge(&judge, path).ok()?;
+            Some(judge.name)
         })
         .collect()
 }
@@ -443,6 +449,17 @@ mcp:
         }
         // An empty section binds nothing.
         assert!(codes("api:\nmcp:\n").is_empty());
+    }
+
+    #[test]
+    fn a_rule_names_a_judge_as_the_judge_validator_reads_its_name() {
+        let numeric = MISSION_JUDGE.replace("name: booking", "name: 123");
+        let bindings = BINDINGS.replace("judge: booking", "judge: \"123\"");
+        let codes = codes_with(&[
+            ("judges/numeric.yaml", numeric.as_str()),
+            ("policies/bindings.yaml", bindings.as_str()),
+        ]);
+        assert!(codes.is_empty(), "{codes:?}");
     }
 
     #[test]
