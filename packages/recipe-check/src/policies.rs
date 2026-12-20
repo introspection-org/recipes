@@ -321,7 +321,20 @@ fn validate_decision(
         }
     }
     let wants_judgement = context.iter().any(|name| name == "judgement");
-    match rule.get("judge").and_then(Value::as_str) {
+    let judge = match rule.get("judge") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(judge)) => Some(judge.as_str()),
+        Some(other) => {
+            ctx.error(
+                "policies.bindings_judge_invalid",
+                BINDINGS_PATH,
+                format!("{field}: judge must be a mission judge's name, not {other}"),
+                Some("write `judge: <name>`, naming a `type: mission` judge in judges/"),
+            );
+            return;
+        }
+    };
+    match judge {
         Some(judge) if !judges.contains(judge) => ctx.error(
             "policies.bindings_judge_unknown",
             BINDINGS_PATH,
@@ -547,6 +560,18 @@ mcp:
                 codes(&bindings),
                 ["policies.bindings_context_invalid"],
                 "{context}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_judge_is_named_by_a_string() {
+        for judge in ["123", "{name: booking}", "[booking]"] {
+            let bindings = BINDINGS.replacen("judge: booking", &format!("judge: {judge}"), 1);
+            assert_eq!(
+                codes(&bindings),
+                ["policies.bindings_judge_invalid"],
+                "{judge}"
             );
         }
     }
