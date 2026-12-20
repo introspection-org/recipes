@@ -19,6 +19,11 @@
 //! ([`case_approval_hash`], [`eval_case_body`]). That parse is lenient where the
 //! judge parse is strict: unknown keys are allowed, because the other
 //! front-matter fields and the body are for people.
+//!
+//! And it types a training spec, `training/<name>.yaml` ([`TrainingSpec`],
+//! [`parse_training_spec`]), as a trainer runs it: its stages in order with
+//! `train:`'s defaults applied. That parse is lenient too, since recipe
+//! checking reports what is wrong with a spec.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
@@ -1360,6 +1365,122 @@ where
     optional_scalar(deserializer)?.ok_or_else(|| D::Error::custom("must not be empty"))
 }
 
+/// A training spec, `training/<name>.yaml`, as a trainer runs it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct TrainingSpec {
+    /// The agent it trains; unset, the Recipe's `agent`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_model: Option<String>,
+    /// The training's steps, which a stage without its own takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_steps: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lora_rank: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_seq_len: Option<u64>,
+    /// `select.include`: the labels it trains on.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub include: Vec<String>,
+    /// `train.stages`, in order.
+    pub stages: Vec<TrainingStage>,
+}
+
+/// One of a spec's stages, its method's block flattened and `train:`'s
+/// `epochs` and `batch_size` applied where it sets none.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct TrainingStage {
+    pub method: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub epochs: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_steps: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch_size: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub learning_rate: Option<f64>,
+    /// `dpo.beta`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dpo_beta: Option<f64>,
+    /// `base` or `policy`: the model whose reply to each prompt is the rejected side.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rejected: Option<String>,
+}
+
+/// The training spec in `content`; `Ok(None)` when its YAML is not a spec
+/// (no `train` mapping), and an error only when it is not YAML. A value of the
+/// wrong type reads as unset, and a stage with no `method` is skipped.
+pub fn parse_training_spec(content: &str) -> Result<Option<TrainingSpec>, String> {
+    let document: Value = serde_saphyr::from_str(content).map_err(|err| err.to_string())?;
+    let Some(train) = document.get("train").and_then(Value::as_object) else {
+        return Ok(None);
+    };
+    let text = |map: &Map<String, Value>, key: &str| {
+        map.get(key)
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    };
+    let count = |map: &Map<String, Value>, key: &str| {
+        map.get(key)
+            .and_then(Value::as_u64)
+            .filter(|value| *value > 0)
+    };
+    let rate = |map: &Map<String, Value>, key: &str| {
+        map.get(key)
+            .and_then(Value::as_f64)
+            .filter(|value| *value > 0.0)
+    };
+    let stages = train
+        .get("stages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object)
+        .filter_map(|stage| {
+            Some(TrainingStage {
+                method: text(stage, "method")?,
+                epochs: count(stage, "epochs").or_else(|| count(train, "epochs")),
+                max_steps: count(stage, "max_steps"),
+                batch_size: count(stage, "batch_size").or_else(|| count(train, "batch_size")),
+                learning_rate: rate(stage, "learning_rate"),
+                dpo_beta: stage
+                    .get("dpo")
+                    .and_then(Value::as_object)
+                    .and_then(|dpo| rate(dpo, "beta")),
+                rejected: text(stage, "rejected"),
+            })
+        })
+        .collect();
+    let empty = Map::new();
+    let select = document
+        .get("select")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    Ok(Some(TrainingSpec {
+        agent: document
+            .as_object()
+            .and_then(|document| text(document, "agent")),
+        provider: text(train, "provider"),
+        base_model: text(train, "base_model"),
+        max_steps: count(train, "max_steps"),
+        lora_rank: count(train, "lora_rank"),
+        max_seq_len: count(train, "max_seq_len"),
+        include: select
+            .get("include")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        stages,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2256,5 +2377,43 @@ questions:
             let err = parse_eval_case(content).unwrap_err().to_string();
             assert!(err.contains(needle), "{content:?}: {err}");
         }
+    }
+
+    #[test]
+    fn a_training_spec_runs_its_stages_with_train_s_defaults() {
+        let spec = parse_training_spec(
+            "agent: tone-of-voice\nselect:\n  include: [tone-of-voice-seed]\ntrain:\n  provider: tinker\n  base_model: thinkingmachines/Inkling-2-Mini\n  lora_rank: 32\n  max_seq_len: 4096\n  batch_size: 8\n  stages:\n    - method: sft\n      epochs: 8\n      learning_rate: 1.0e-4\n    - method: dpo\n      rejected: base\n      batch_size: 4\n      dpo:\n        beta: 0.1\n",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(&spec).unwrap(),
+            json!({
+                "agent": "tone-of-voice",
+                "provider": "tinker",
+                "base_model": "thinkingmachines/Inkling-2-Mini",
+                "lora_rank": 32,
+                "max_seq_len": 4096,
+                "include": ["tone-of-voice-seed"],
+                "stages": [
+                    {"method": "sft", "epochs": 8, "batch_size": 8, "learning_rate": 1.0e-4},
+                    {"method": "dpo", "batch_size": 4, "dpo_beta": 0.1, "rejected": "base"},
+                ],
+            })
+        );
+    }
+
+    #[test]
+    fn yaml_without_a_train_mapping_is_not_a_training_spec() {
+        assert_eq!(parse_training_spec("title: notes\n").unwrap(), None);
+        assert_eq!(parse_training_spec("train: 3\n").unwrap(), None);
+        assert!(parse_training_spec("train: [unclosed\n").is_err());
+        let spec = parse_training_spec(
+            "train:\n  lora_rank: high\n  stages: [{epochs: 2}, {method: sft}]\n",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(spec.lora_rank, None);
+        assert_eq!(spec.stages.len(), 1);
     }
 }
