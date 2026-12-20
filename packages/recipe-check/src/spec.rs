@@ -497,7 +497,7 @@ where
         .ok_or_else(|| D::Error::custom(format!("expected a number, found {value}")))
 }
 
-/// The `type` of a judge a recipe's `policies/routes.yaml` names. A judge with
+/// The `type` of a judge a recipe's `policies/routes.yaml` or `policies/bindings.yaml` names. A judge with
 /// no `type` is an online eval ([`JudgeDefinition`]).
 pub const MISSION_JUDGE_TYPE: &str = "mission";
 /// The `type` values of a [`JudgeDefinition`].

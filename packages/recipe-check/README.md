@@ -10,6 +10,10 @@ The checker validates the portable authored contract:
   declared skill or subagent references;
 - package and agent MCP authorization policy;
 - direct-child `judges/*.yaml` definitions (`online` and `mission`) and their typed authored schema;
+- `policies/bindings.yaml`, when present: `api` routes keyed by host and `mcp`
+  tool rules keyed by a declared `pi.mcp` server id, each tool selected by one
+  rule, and each named judge a `mission` judge in `judges/` (whether an action
+  or resource type is in the Cedar schema is the host's to check);
 - direct-child `training/*.yaml` specs (a mapping with a `train` key): the
   `agent` they name, the `select.holdout` and `target.script` paths (a
   warning only when `.recipeignore` excludes a path the snapshot lacks),

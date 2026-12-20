@@ -161,7 +161,8 @@ questions:
 - `online`, the default: at the end of every runtime conversation `on`
   selects, or of a sample of them (see [Sampling](#sampling)).
 - `mission`: on a request leaving the sandbox, which a route in the Recipe's
-  `policies/routes.yaml` names. Its answers reach the Recipe's Cedar policy
+  `policies/routes.yaml`, or a route or MCP tool rule in its
+  `policies/bindings.yaml`, names. Its answers reach the Recipe's Cedar policy
   before the request is allowed.
 
 An eval-only judge is defined in its eval suite, not in `judges/`: a Vitest
