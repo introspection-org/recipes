@@ -6,6 +6,7 @@
 
 mod judges;
 mod locate;
+mod policies;
 mod prompts;
 pub mod resources;
 pub mod spec;
@@ -325,6 +326,7 @@ pub fn check_recipe_files(input: &RecipeFiles) -> Report {
 
     let package = read_package(&mut ctx);
     let mut training_agents = None;
+    let mut declared_mcp_ids = None;
     if let Some(package) = package {
         validate_package_identity(&package, &mut ctx);
         validate_dependency_package(&package, &mut ctx);
@@ -337,6 +339,7 @@ pub fn check_recipe_files(input: &RecipeFiles) -> Report {
             .map(|policy| policy.into_keys().collect())
             .unwrap_or_default();
         validate_mcp_local_config(&declared_mcp_servers, &mut ctx);
+        declared_mcp_ids = Some(declared_mcp_servers);
         validate_api_local_config(&mut ctx);
         validate_mcp_local_example(&mut ctx);
 
@@ -377,6 +380,7 @@ pub fn check_recipe_files(input: &RecipeFiles) -> Report {
     }
 
     let judge_count = judges::validate_judges(&mut ctx);
+    policies::validate_policy_bindings(declared_mcp_ids.as_ref(), &mut ctx);
     if judge_count > 0 {
         resource_counts.insert("judges".to_owned(), judge_count);
     }
@@ -5408,6 +5412,8 @@ fn parse_tool_mode(value: &JsonValue) -> Option<ToolMode> {
 enum SelectorOwner<'a> {
     McpServer(&'a str),
     Tools,
+    /// A tool rule for this MCP server in `policies/bindings.yaml`.
+    PolicyRule(&'a str),
 }
 
 impl SelectorOwner<'_> {
@@ -5415,6 +5421,7 @@ impl SelectorOwner<'_> {
         match self {
             Self::McpServer(_) => mcp_code,
             Self::Tools => "agent.tools_invalid",
+            Self::PolicyRule(_) => "policies.bindings_selector_invalid",
         }
     }
 
@@ -5422,19 +5429,20 @@ impl SelectorOwner<'_> {
         match self {
             Self::McpServer(id) => format!("Agent mcp server '{id}'"),
             Self::Tools => "Agent tools".to_owned(),
+            Self::PolicyRule(id) => format!("policies/bindings.yaml mcp.{id} rule"),
         }
     }
 
     fn field(self, key: &str) -> String {
         match self {
-            Self::McpServer(id) => format!("mcp.{id}.{key}"),
+            Self::McpServer(id) | Self::PolicyRule(id) => format!("mcp.{id}.{key}"),
             Self::Tools => format!("tools.{key}"),
         }
     }
 
     const fn mode_field(self) -> &'static str {
         match self {
-            Self::McpServer(_) => "mcp.mode",
+            Self::McpServer(_) | Self::PolicyRule(_) => "mcp.mode",
             Self::Tools => "tools.mode",
         }
     }

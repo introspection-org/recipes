@@ -20,6 +20,12 @@
 //! judge parse is strict: unknown keys are allowed, because the other
 //! front-matter fields and the body are for people.
 //!
+//! And it types `policies/bindings.yaml` ([`PolicyBindings`],
+//! [`parse_policy_bindings`]): each API host's routes and each MCP server's
+//! tool rules, as the host's egress decides them. That parse checks the file's
+//! shape only; [`crate::check_recipe_files`] adds the rules that read other
+//! files (declared servers, mission judges) and the Cedar schema is the host's.
+//!
 //! And it types a training spec, `training/<name>.yaml` ([`TrainingSpec`],
 //! [`parse_training_spec`]), as a trainer runs it: its stages in order with
 //! `train:`'s defaults applied. That parse is lenient too, since recipe
@@ -502,7 +508,7 @@ where
         .ok_or_else(|| D::Error::custom(format!("expected a number, found {value}")))
 }
 
-/// The `type` of a judge a recipe's `policies/routes.yaml` names. A judge with
+/// The `type` of a judge a recipe's `policies/routes.yaml` or `policies/bindings.yaml` names. A judge with
 /// no `type` is an online eval ([`JudgeDefinition`]).
 pub const MISSION_JUDGE_TYPE: &str = "mission";
 /// The `type` values of a [`JudgeDefinition`].
@@ -633,7 +639,7 @@ pub fn parse_mission_judge_definitions(
     let mut seen = HashSet::new();
     let mut parsed = Vec::with_capacity(ordered.len());
     for source in ordered {
-        let definition: MissionJudgeDefinition = match serde_saphyr::from_str(&source.content) {
+        let definition = match parse_mission_judge(&source.content) {
             Ok(definition) => definition,
             Err(err) => spec_bail!("parsing judge YAML {}: {err}", source.path),
         };
@@ -647,6 +653,13 @@ pub fn parse_mission_judge_definitions(
         });
     }
     Ok(parsed)
+}
+
+/// Read one mission judge's YAML. Through JSON, whose strings are only strings,
+/// so `name: 123` is refused as the control plane refuses it, not read as "123".
+pub fn parse_mission_judge(content: &str) -> Result<MissionJudgeDefinition, String> {
+    let value: Value = serde_saphyr::from_str(content).map_err(|err| err.to_string())?;
+    serde_json::from_value(value).map_err(|err| err.to_string())
 }
 
 /// Validate one mission judge against the authored contract.
@@ -1363,6 +1376,178 @@ where
 {
     use serde::de::Error;
     optional_scalar(deserializer)?.ok_or_else(|| D::Error::custom("must not be empty"))
+}
+
+/// Error raised when `policies/bindings.yaml` does not have the bindings shape.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicySpecError(String);
+
+impl fmt::Display for PolicySpecError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for PolicySpecError {}
+
+/// `policies/bindings.yaml`: the routes of each API host, and the tool rules of
+/// each MCP server, keyed by its `pi.mcp` server id.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolicyBindings {
+    #[serde(default, deserialize_with = "null_as_empty")]
+    pub api: BTreeMap<String, Vec<PolicyRoute>>,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    pub mcp: BTreeMap<String, Vec<PolicyToolRule>>,
+}
+
+/// An empty `api:` or `mcp:` binds nothing, as the control plane reads it.
+fn null_as_empty<'de, D, T>(deserializer: D) -> Result<BTreeMap<String, T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Option::<BTreeMap<String, T>>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// An API route: the requests it matches, and the Cedar request each is decided as.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolicyRoute {
+    pub method: String,
+    pub path: String,
+    pub action: String,
+    pub resource: PolicyResource,
+    #[serde(default)]
+    pub context: Vec<PolicyContext>,
+    /// A `type: mission` judge in `judges/`, by name.
+    #[serde(default)]
+    pub judge: Option<String>,
+}
+
+/// An MCP tool rule: the tools it selects, as a `pi.mcp` server's `tools`
+/// selects them, and the Cedar request each call is decided as.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolicyToolRule {
+    /// Tool names or `*`, trimmed, sorted and unique, as the control plane reads them.
+    #[serde(default, deserialize_with = "tool_names")]
+    pub include: Vec<String>,
+    /// Tool names, trimmed, sorted and unique.
+    #[serde(default, deserialize_with = "tool_names")]
+    pub exclude: Vec<String>,
+    pub action: String,
+    pub resource: PolicyResource,
+    #[serde(default)]
+    pub context: Vec<PolicyContext>,
+    /// A `type: mission` judge in `judges/`, by name.
+    #[serde(default)]
+    pub judge: Option<String>,
+}
+
+impl PolicyToolRule {
+    /// Whether this rule decides calls to `tool`.
+    pub fn selects(&self, tool: &str) -> bool {
+        (self.include.iter().any(|name| name == "*" || name == tool))
+            && !self.exclude.iter().any(|name| name == tool)
+    }
+}
+
+fn tool_names<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    let names = Vec::<String>::deserialize(deserializer)?;
+    let names: BTreeSet<String> = names.iter().map(|name| name.trim().to_owned()).collect();
+    Ok(names.into_iter().collect())
+}
+
+/// The Cedar resource a call is decided on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolicyResource {
+    #[serde(rename = "type")]
+    pub entity_type: String,
+    /// Each resource attribute, by the JSON pointer into the request it is read from.
+    #[serde(default)]
+    pub attribute_map: BTreeMap<String, String>,
+    #[serde(default)]
+    pub claims: Option<PolicyClaims>,
+}
+
+/// Resource attributes read from a claim set in the request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolicyClaims {
+    pub from: String,
+    pub attributes: Vec<String>,
+}
+
+/// What a decision reads beyond the request: the task's mission, or a mission
+/// judge's answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PolicyContext {
+    Mission,
+    Judgement,
+}
+
+/// Parse `policies/bindings.yaml`. An empty file binds nothing.
+///
+/// Each field holds what the control plane's model holds: a YAML number is not
+/// read as a name, an action and a resource type are Cedar names, and a claims
+/// set is read from a JSON pointer and names at least one attribute.
+pub fn parse_policy_bindings(content: &str) -> Result<PolicyBindings, PolicySpecError> {
+    let invalid = |err: &dyn fmt::Display| {
+        PolicySpecError(format!("policies/bindings.yaml is not valid: {err}"))
+    };
+    // Through JSON, whose strings are only strings: YAML deserializing straight
+    // to a `String` reads `action: 1` as the name "1".
+    let value = serde_saphyr::from_str::<Option<Value>>(content).map_err(|err| invalid(&err))?;
+    let Some(value) = value else {
+        return Ok(PolicyBindings::default());
+    };
+    let bindings: PolicyBindings = serde_json::from_value(value).map_err(|err| invalid(&err))?;
+    let decisions = bindings
+        .api
+        .iter()
+        .flat_map(|(host, routes)| {
+            routes
+                .iter()
+                .map(move |route| (format!("api.{host}"), &route.action, &route.resource))
+        })
+        .chain(bindings.mcp.iter().flat_map(|(server, rules)| {
+            rules
+                .iter()
+                .map(move |rule| (format!("mcp.{server}"), &rule.action, &rule.resource))
+        }));
+    for (field, action, resource) in decisions {
+        if !is_cedar_name(action) {
+            return Err(invalid(&format!(
+                "{field}: action '{action}' is not a Cedar name"
+            )));
+        }
+        if !is_cedar_name(&resource.entity_type) {
+            return Err(invalid(&format!(
+                "{field}: resource type '{}' is not a Cedar name",
+                resource.entity_type
+            )));
+        }
+        if let Some(claims) = &resource.claims {
+            if !claims.from.starts_with('/') || claims.attributes.is_empty() {
+                return Err(invalid(&format!(
+                    "{field}: claims are read from a JSON pointer (`from: /...`) and name at least one attribute"
+                )));
+            }
+        }
+    }
+    Ok(bindings)
+}
+
+/// `^[A-Za-z_][A-Za-z0-9_.:-]*$`, the control plane's pattern for an action and a resource type.
+fn is_cedar_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '-'))
 }
 
 /// A training spec, `training/<name>.yaml`, as a trainer runs it.
