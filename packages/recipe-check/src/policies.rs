@@ -470,6 +470,28 @@ mcp:
     }
 
     #[test]
+    fn a_misspelled_resource_field_is_malformed_not_dropped() {
+        let resource = BINDINGS.replacen(
+            "resource: { type: Booking }",
+            "resource: { type: Booking, attribute_maps: { owner: /owner } }",
+            1,
+        );
+        assert_eq!(codes(&resource), ["policies.bindings_malformed"]);
+        let claims = BINDINGS.replacen(
+            "resource: { type: Booking }",
+            "resource: { type: Booking, claims: { from: /claims, attribute: [owner] } }",
+            1,
+        );
+        assert_eq!(codes(&claims), ["policies.bindings_malformed"]);
+        let mapped = BINDINGS.replacen(
+            "resource: { type: Booking }",
+            "resource: { type: Booking, attribute_map: { owner: /owner }, claims: { from: /claims, attributes: [owner] } }",
+            1,
+        );
+        assert!(codes(&mapped).is_empty(), "{:?}", codes(&mapped));
+    }
+
+    #[test]
     fn a_tool_rule_selects_tools_as_a_pi_mcp_server_does() {
         for rule in [
             "    - action: x.y\n      resource: { type: T }\n",

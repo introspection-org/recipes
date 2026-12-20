@@ -1440,6 +1440,7 @@ fn tool_names<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<S
 
 /// The Cedar resource a call is decided on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PolicyResource {
     #[serde(rename = "type")]
     pub entity_type: String,
@@ -1452,6 +1453,7 @@ pub struct PolicyResource {
 
 /// Resource attributes read from a claim set in the request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PolicyClaims {
     pub from: String,
     pub attributes: Vec<String>,
