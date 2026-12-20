@@ -410,13 +410,39 @@ mcp:
 
     #[test]
     fn a_judge_is_named_by_a_string() {
-        // A YAML scalar reads as its text, so `123` names a judge that does not exist.
-        let bindings = BINDINGS.replacen("judge: booking", "judge: 123", 1);
-        assert_eq!(codes(&bindings), ["policies.bindings_judge_unknown"]);
-        for judge in ["{name: booking}", "[booking]"] {
+        for judge in ["123", "{name: booking}", "[booking]"] {
             let bindings = BINDINGS.replacen("judge: booking", &format!("judge: {judge}"), 1);
             assert_eq!(codes(&bindings), ["policies.bindings_malformed"], "{judge}");
         }
+    }
+
+    /// What the control plane's model refuses at deploy, refused here first.
+    #[test]
+    fn each_field_holds_what_the_control_plane_holds() {
+        for (from, to) in [
+            ("action: booking.search", "action: 1"),
+            ("action: booking.search", "action: \"booking search\""),
+            ("type: Search", "type: \"a b\""),
+            ("include: [reserve]", "include: [1]"),
+            (
+                "resource: { type: Search }",
+                "resource: { type: Search, attribute_map: { a: 1 } }",
+            ),
+            (
+                "resource: { type: Search }",
+                "resource: { type: Search, claims: { from: c, attributes: [a] } }",
+            ),
+            (
+                "resource: { type: Search }",
+                "resource: { type: Search, claims: { from: /c, attributes: [] } }",
+            ),
+        ] {
+            let bindings = BINDINGS.replacen(from, to, 1);
+            assert_ne!(bindings, BINDINGS, "{from}");
+            assert_eq!(codes(&bindings), ["policies.bindings_malformed"], "{to}");
+        }
+        // An empty section binds nothing.
+        assert!(codes("api:\nmcp:\n").is_empty());
     }
 
     #[test]

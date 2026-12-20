@@ -1383,10 +1383,19 @@ impl std::error::Error for PolicySpecError {}
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PolicyBindings {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_empty")]
     pub api: BTreeMap<String, Vec<PolicyRoute>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_empty")]
     pub mcp: BTreeMap<String, Vec<PolicyToolRule>>,
+}
+
+/// An empty `api:` or `mcp:` binds nothing, as the control plane reads it.
+fn null_as_empty<'de, D, T>(deserializer: D) -> Result<BTreeMap<String, T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Option::<BTreeMap<String, T>>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 /// An API route: the requests it matches, and the Cedar request each is decided as.
@@ -1469,10 +1478,64 @@ pub enum PolicyContext {
 }
 
 /// Parse `policies/bindings.yaml`. An empty file binds nothing.
+///
+/// Each field holds what the control plane's model holds: a YAML number is not
+/// read as a name, an action and a resource type are Cedar names, and a claims
+/// set is read from a JSON pointer and names at least one attribute.
 pub fn parse_policy_bindings(content: &str) -> Result<PolicyBindings, PolicySpecError> {
-    serde_saphyr::from_str::<Option<PolicyBindings>>(content)
-        .map(Option::unwrap_or_default)
-        .map_err(|err| PolicySpecError(format!("policies/bindings.yaml is not valid: {err}")))
+    let invalid = |err: &dyn fmt::Display| {
+        PolicySpecError(format!("policies/bindings.yaml is not valid: {err}"))
+    };
+    // Through JSON, whose strings are only strings: YAML deserializing straight
+    // to a `String` reads `action: 1` as the name "1".
+    let value = serde_saphyr::from_str::<Option<Value>>(content).map_err(|err| invalid(&err))?;
+    let Some(value) = value else {
+        return Ok(PolicyBindings::default());
+    };
+    let bindings: PolicyBindings = serde_json::from_value(value).map_err(|err| invalid(&err))?;
+    let decisions = bindings
+        .api
+        .iter()
+        .flat_map(|(host, routes)| {
+            routes
+                .iter()
+                .map(move |route| (format!("api.{host}"), &route.action, &route.resource))
+        })
+        .chain(bindings.mcp.iter().flat_map(|(server, rules)| {
+            rules
+                .iter()
+                .map(move |rule| (format!("mcp.{server}"), &rule.action, &rule.resource))
+        }));
+    for (field, action, resource) in decisions {
+        if !is_cedar_name(action) {
+            return Err(invalid(&format!(
+                "{field}: action '{action}' is not a Cedar name"
+            )));
+        }
+        if !is_cedar_name(&resource.entity_type) {
+            return Err(invalid(&format!(
+                "{field}: resource type '{}' is not a Cedar name",
+                resource.entity_type
+            )));
+        }
+        if let Some(claims) = &resource.claims {
+            if !claims.from.starts_with('/') || claims.attributes.is_empty() {
+                return Err(invalid(&format!(
+                    "{field}: claims are read from a JSON pointer (`from: /...`) and name at least one attribute"
+                )));
+            }
+        }
+    }
+    Ok(bindings)
+}
+
+/// `^[A-Za-z_][A-Za-z0-9_.:-]*$`, the control plane's pattern for an action and a resource type.
+fn is_cedar_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '-'))
 }
 
 #[cfg(test)]
