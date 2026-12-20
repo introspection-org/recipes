@@ -9,18 +9,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{Map, Value};
+use serde_json::{json, Value};
 
+use crate::spec::{parse_policy_bindings, PolicyContext, PolicyResource};
 use crate::{span_from_message, validate_tool_selectors, CheckContext, SelectorOwner};
 
 pub(crate) const BINDINGS_PATH: &str = "policies/bindings.yaml";
 const ROUTES_PATH: &str = "policies/routes.yaml";
 const JUDGES_DIR: &str = "judges";
-const ROUTE_FIELDS: &[&str] = &["method", "path", "action", "resource", "context", "judge"];
-const TOOL_RULE_FIELDS: &[&str] = &[
-    "include", "exclude", "action", "resource", "context", "judge",
-];
-const CONTEXTS: &[&str] = &["mission", "judgement"];
 
 /// Check `policies/bindings.yaml` when the Recipe ships one. `declared` is the
 /// Recipe's `pi.mcp` server ids, or `None` when its package could not be read.
@@ -40,250 +36,159 @@ pub(super) fn validate_policy_bindings(
         );
         return;
     };
-    let parsed: Value = match serde_saphyr::from_str(&content) {
-        Ok(value) => value,
+    let bindings = match parse_policy_bindings(&content) {
+        Ok(bindings) => bindings,
         Err(err) => {
             let message = err.to_string();
             ctx.error_at(
                 "policies.bindings_malformed",
                 BINDINGS_PATH,
                 span_from_message(&message),
-                format!("policies/bindings.yaml is not valid YAML: {message}"),
-                Some("write each key once in a mapping"),
+                message,
+                Some("use `api` for API hosts and `mcp` for pi.mcp server ids; an MCP tool rule selects tools with include and exclude"),
             );
             return;
         }
     };
-    let bindings = match parsed {
-        Value::Null => return,
-        Value::Object(map) => map,
-        _ => {
-            ctx.error(
-                "policies.bindings_malformed",
-                BINDINGS_PATH,
-                "policies/bindings.yaml must be a mapping with `api` and `mcp` sections",
-                None::<String>,
-            );
-            return;
-        }
-    };
-    for key in bindings.keys() {
-        if key != "api" && key != "mcp" {
-            ctx.error(
-                "policies.bindings_section_unknown",
-                BINDINGS_PATH,
-                format!("policies/bindings.yaml has an unknown section '{key}'"),
-                Some("use `api` for API hosts and `mcp` for MCP server ids"),
-            );
-        }
-    }
     let judges = mission_judges(ctx);
-    if let Some(api) = section(&bindings, "api", ctx) {
-        if !api.values().all(|routes| routes.is_empty()) && ctx.has_file(ROUTES_PATH) {
+
+    if bindings.api.values().any(|routes| !routes.is_empty()) && ctx.has_file(ROUTES_PATH) {
+        ctx.error(
+            "policies.bindings_api_and_routes",
+            BINDINGS_PATH,
+            "API routes are in both policies/routes.yaml and policies/bindings.yaml `api`",
+            Some("keep the API routes in one file"),
+        );
+    }
+    for (host, routes) in &bindings.api {
+        let field = format!("api.{host}");
+        if !is_hostname(host) {
             ctx.error(
-                "policies.bindings_api_and_routes",
+                "policies.bindings_host_invalid",
                 BINDINGS_PATH,
-                "API routes are in both policies/routes.yaml and policies/bindings.yaml `api`",
-                Some("keep the API routes in one file"),
+                format!("{field} is not a lowercase hostname"),
+                Some("key each API binding by its host, such as api.example.com"),
             );
         }
-        for (host, routes) in &api {
-            validate_api_binding(host, routes, &judges, ctx);
+        for route in routes {
+            let method_ok =
+                !route.method.is_empty() && route.method.bytes().all(|b| b.is_ascii_uppercase());
+            if !method_ok || !route.path.starts_with('/') {
+                ctx.error(
+                    "policies.bindings_route_invalid",
+                    BINDINGS_PATH,
+                    format!("{field}: a route needs an uppercase method and a path from /"),
+                    Some("write `method: POST` and `path: /v1/...`"),
+                );
+            }
+            validate_decision(
+                &field,
+                &route.action,
+                &route.resource,
+                &route.context,
+                route.judge.as_deref(),
+                &judges,
+                ctx,
+            );
         }
     }
-    if let Some(mcp) = section(&bindings, "mcp", ctx) {
-        let mut labels = BTreeMap::<String, &str>::new();
-        for (server_id, rules) in &mcp {
-            match edge_label(server_id) {
-                None => ctx.error(
-                    "policies.bindings_server_invalid",
-                    BINDINGS_PATH,
-                    format!("mcp.{server_id} names no MCP server the edge can address"),
-                    Some("use a pi.mcp server id: letters, digits, - and _"),
-                ),
-                Some(label) => {
-                    if let Some(other) = labels.insert(label.clone(), server_id) {
-                        ctx.error(
-                            "policies.bindings_server_invalid",
-                            BINDINGS_PATH,
-                            format!("mcp.{server_id} and mcp.{other} name the same MCP server"),
-                            Some("write each MCP server once"),
-                        );
-                    } else if declared.is_some_and(|declared| {
-                        !declared
-                            .iter()
-                            .any(|id| edge_label(id).as_ref() == Some(&label))
-                    }) {
-                        ctx.error(
-                            "policies.bindings_server_undeclared",
-                            BINDINGS_PATH,
-                            format!("mcp.{server_id} is not an MCP server the Recipe declares"),
-                            Some("declare it in package.json pi.mcp.servers, or remove its rules"),
-                        );
-                    }
+
+    let mut labels = BTreeMap::<String, &str>::new();
+    for (server_id, rules) in &bindings.mcp {
+        let field = format!("mcp.{server_id}");
+        match edge_label(server_id) {
+            None => ctx.error(
+                "policies.bindings_server_invalid",
+                BINDINGS_PATH,
+                format!("{field} names no MCP server the edge can address"),
+                Some("use a pi.mcp server id: letters, digits, - and _"),
+            ),
+            Some(label) => {
+                if let Some(other) = labels.insert(label.clone(), server_id) {
+                    ctx.error(
+                        "policies.bindings_server_invalid",
+                        BINDINGS_PATH,
+                        format!("{field} and mcp.{other} name the same MCP server"),
+                        Some("write each MCP server once"),
+                    );
+                } else if declared.is_some_and(|declared| {
+                    !declared
+                        .iter()
+                        .any(|id| edge_label(id).as_ref() == Some(&label))
+                }) {
+                    ctx.error(
+                        "policies.bindings_server_undeclared",
+                        BINDINGS_PATH,
+                        format!("{field} is not an MCP server the Recipe declares"),
+                        Some("declare it in package.json pi.mcp.servers, or remove its rules"),
+                    );
                 }
             }
-            validate_mcp_binding(server_id, rules, &judges, ctx);
         }
-    }
-}
-
-/// A section's bindings, each a list of rule mappings; `None` once reported invalid.
-fn section(
-    bindings: &Map<String, Value>,
-    name: &str,
-    ctx: &mut CheckContext,
-) -> Option<BTreeMap<String, Vec<Map<String, Value>>>> {
-    let value = bindings.get(name)?;
-    if value.is_null() {
-        return Some(BTreeMap::new());
-    }
-    let invalid = |ctx: &mut CheckContext| {
-        ctx.error(
-            "policies.bindings_malformed",
-            BINDINGS_PATH,
-            format!("policies/bindings.yaml `{name}` must map each binding to a list of rules"),
-            None::<String>,
-        );
-    };
-    let Some(map) = value.as_object() else {
-        invalid(ctx);
-        return None;
-    };
-    let mut out = BTreeMap::new();
-    for (key, rules) in map {
-        let Some(rules) = rules.as_array() else {
-            invalid(ctx);
-            return None;
-        };
-        let Some(rules) = rules
-            .iter()
-            .map(|rule| rule.as_object().cloned())
-            .collect::<Option<Vec<_>>>()
-        else {
-            invalid(ctx);
-            return None;
-        };
-        out.insert(key.clone(), rules);
-    }
-    Some(out)
-}
-
-fn validate_api_binding(
-    host: &str,
-    routes: &[Map<String, Value>],
-    judges: &BTreeSet<String>,
-    ctx: &mut CheckContext,
-) {
-    if !is_hostname(host) {
-        ctx.error(
-            "policies.bindings_host_invalid",
-            BINDINGS_PATH,
-            format!("api.{host} is not a lowercase hostname"),
-            Some("key each API binding by its host, such as api.example.com"),
-        );
-    }
-    for route in routes {
-        let field = format!("api.{host}");
-        reject_unknown_fields(
-            route,
-            ROUTE_FIELDS,
-            &field,
-            "an MCP tool rule goes under `mcp`, keyed by its server id",
-            ctx,
-        );
-        let method_ok = route
-            .get("method")
-            .and_then(Value::as_str)
-            .is_some_and(|m| !m.is_empty() && m.bytes().all(|b| b.is_ascii_uppercase()));
-        let path_ok = route
-            .get("path")
-            .and_then(Value::as_str)
-            .is_some_and(|p| p.starts_with('/'));
-        if !method_ok || !path_ok {
+        if rules.is_empty() {
             ctx.error(
-                "policies.bindings_route_invalid",
+                "policies.bindings_rules_empty",
                 BINDINGS_PATH,
-                format!("{field}: a route needs an uppercase method and a path from /"),
-                Some("write `method: POST` and `path: /v1/...`"),
+                format!("{field} has no tool rules, so none of its calls would be decided"),
+                Some("add a rule, or remove the server"),
+            );
+            continue;
+        }
+        let mut selected = Vec::with_capacity(rules.len());
+        for rule in rules {
+            let selectors = json!({ "include": rule.include, "exclude": rule.exclude });
+            let Value::Object(selectors) = selectors else {
+                unreachable!()
+            };
+            let checked = validate_tool_selectors(
+                &selectors,
+                None,
+                SelectorOwner::PolicyRule(server_id),
+                BINDINGS_PATH,
+                ctx,
+            );
+            let include = checked.include.unwrap_or_default();
+            if include.is_empty() {
+                ctx.error(
+                    "policies.bindings_selector_invalid",
+                    BINDINGS_PATH,
+                    format!("{field}: a tool rule includes no tools"),
+                    Some("name the tools in include, or '*' for every tool"),
+                );
+            }
+            selected.push((include, checked.exclude.unwrap_or_default()));
+            validate_decision(
+                &field,
+                &rule.action,
+                &rule.resource,
+                &rule.context,
+                rule.judge.as_deref(),
+                &judges,
+                ctx,
             );
         }
-        validate_decision(route, &field, judges, ctx);
-    }
-}
-
-fn validate_mcp_binding(
-    server_id: &str,
-    rules: &[Map<String, Value>],
-    judges: &BTreeSet<String>,
-    ctx: &mut CheckContext,
-) {
-    let field = format!("mcp.{server_id}");
-    if rules.is_empty() {
-        ctx.error(
-            "policies.bindings_rules_empty",
-            BINDINGS_PATH,
-            format!("{field} has no tool rules, so none of its calls would be decided"),
-            Some("add a rule, or remove the server"),
-        );
-        return;
-    }
-    let mut selected = Vec::with_capacity(rules.len());
-    for rule in rules {
-        reject_unknown_fields(
-            rule,
-            TOOL_RULE_FIELDS,
-            &field,
-            "a tool rule selects tools with include and exclude",
-            ctx,
-        );
-        let selectors = validate_tool_selectors(
-            rule,
-            None,
-            SelectorOwner::PolicyRule(server_id),
-            BINDINGS_PATH,
-            ctx,
-        );
-        let include = selectors.include.unwrap_or_default();
-        if include.is_empty() {
+        if let Some(tool) = overlap(&selected) {
             ctx.error(
-                "policies.bindings_selector_invalid",
+                "policies.bindings_selector_overlap",
                 BINDINGS_PATH,
-                format!("{field}: a tool rule includes no tools"),
-                Some("name the tools in include, or '*' for every tool"),
+                format!("{field}: more than one rule selects {tool}"),
+                Some("give each tool one rule; the rule that includes '*' excludes the tools others name"),
             );
         }
-        selected.push((include, selectors.exclude.unwrap_or_default()));
-        validate_decision(rule, &field, judges, ctx);
-    }
-    if let Some(tool) = overlap(&selected) {
-        ctx.error(
-            "policies.bindings_selector_overlap",
-            BINDINGS_PATH,
-            format!("{field}: more than one rule selects {tool}"),
-            Some("give each tool one rule; the rule that includes '*' excludes the tools others name"),
-        );
     }
 }
 
 /// A route's or tool rule's action, resource, context and judge.
 fn validate_decision(
-    rule: &Map<String, Value>,
     field: &str,
+    action: &str,
+    resource: &PolicyResource,
+    context: &[PolicyContext],
+    judge: Option<&str>,
     judges: &BTreeSet<String>,
     ctx: &mut CheckContext,
 ) {
-    let has_action = rule
-        .get("action")
-        .and_then(Value::as_str)
-        .is_some_and(|action| !action.trim().is_empty());
-    let has_resource = rule
-        .get("resource")
-        .and_then(Value::as_object)
-        .and_then(|resource| resource.get("type"))
-        .and_then(Value::as_str)
-        .is_some_and(|kind| !kind.trim().is_empty());
-    if !has_action || !has_resource {
+    if action.trim().is_empty() || resource.entity_type.trim().is_empty() {
         ctx.error(
             "policies.bindings_rule_invalid",
             BINDINGS_PATH,
@@ -291,49 +196,7 @@ fn validate_decision(
             Some("name the Cedar action and `resource: {type: ...}` the call is decided as"),
         );
     }
-    let context: Vec<String> = match rule.get("context") {
-        None => Vec::new(),
-        Some(Value::Array(items)) => items
-            .iter()
-            .map(|item| {
-                item.as_str()
-                    .map_or_else(|| item.to_string(), str::to_owned)
-            })
-            .collect(),
-        Some(_) => {
-            ctx.error(
-                "policies.bindings_context_invalid",
-                BINDINGS_PATH,
-                format!("{field}: context must be a list"),
-                Some("use `context: [judgement]` or `context: [mission]`"),
-            );
-            Vec::new()
-        }
-    };
-    for name in &context {
-        if !CONTEXTS.contains(&name.as_str()) {
-            ctx.error(
-                "policies.bindings_context_invalid",
-                BINDINGS_PATH,
-                format!("{field}: context entry '{name}' is not mission or judgement"),
-                Some("use mission or judgement"),
-            );
-        }
-    }
-    let wants_judgement = context.iter().any(|name| name == "judgement");
-    let judge = match rule.get("judge") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(judge)) => Some(judge.as_str()),
-        Some(other) => {
-            ctx.error(
-                "policies.bindings_judge_invalid",
-                BINDINGS_PATH,
-                format!("{field}: judge must be a mission judge's name, not {other}"),
-                Some("write `judge: <name>`, naming a `type: mission` judge in judges/"),
-            );
-            return;
-        }
-    };
+    let wants_judgement = context.contains(&PolicyContext::Judgement);
     match judge {
         Some(judge) if !judges.contains(judge) => ctx.error(
             "policies.bindings_judge_unknown",
@@ -354,25 +217,6 @@ fn validate_decision(
             Some("add `judge: <name>`, or remove judgement from context"),
         ),
         _ => {}
-    }
-}
-
-fn reject_unknown_fields(
-    rule: &Map<String, Value>,
-    fields: &[&str],
-    field: &str,
-    help: &'static str,
-    ctx: &mut CheckContext,
-) {
-    for key in rule.keys() {
-        if !fields.contains(&key.as_str()) {
-            ctx.error(
-                "policies.bindings_field_unknown",
-                BINDINGS_PATH,
-                format!("{field}: unknown field '{key}'"),
-                Some(help),
-            );
-        }
     }
 }
 
@@ -558,7 +402,7 @@ mcp:
             );
             assert_eq!(
                 codes(&bindings),
-                ["policies.bindings_context_invalid"],
+                ["policies.bindings_malformed"],
                 "{context}"
             );
         }
@@ -566,13 +410,12 @@ mcp:
 
     #[test]
     fn a_judge_is_named_by_a_string() {
-        for judge in ["123", "{name: booking}", "[booking]"] {
+        // A YAML scalar reads as its text, so `123` names a judge that does not exist.
+        let bindings = BINDINGS.replacen("judge: booking", "judge: 123", 1);
+        assert_eq!(codes(&bindings), ["policies.bindings_judge_unknown"]);
+        for judge in ["{name: booking}", "[booking]"] {
             let bindings = BINDINGS.replacen("judge: booking", &format!("judge: {judge}"), 1);
-            assert_eq!(
-                codes(&bindings),
-                ["policies.bindings_judge_invalid"],
-                "{judge}"
-            );
+            assert_eq!(codes(&bindings), ["policies.bindings_malformed"], "{judge}");
         }
     }
 
@@ -588,12 +431,12 @@ mcp:
     fn an_unknown_section_a_misplaced_field_and_a_repeated_key_are_errors() {
         assert_eq!(
             codes("apis:\n  api.booking.example: []\n"),
-            ["policies.bindings_section_unknown"]
+            ["policies.bindings_malformed"]
         );
         // The draft shape, one tool per rule.
         assert_eq!(
             codes("mcp:\n  company:\n    - tool: reserve\n      include: [reserve]\n      action: x.y\n      resource: { type: T }\n"),
-            ["policies.bindings_field_unknown"]
+            ["policies.bindings_malformed"]
         );
         assert_eq!(
             codes("mcp:\n  company:\n    - include: [a]\n      action: x.y\n      resource: { type: T }\n  company: []\n"),
@@ -627,7 +470,7 @@ mcp:
         );
         assert_eq!(
             codes("mcp:\n  company:\n    - include: [a]\n"),
-            ["policies.bindings_rule_invalid"]
+            ["policies.bindings_malformed"]
         );
     }
 
@@ -645,5 +488,28 @@ mcp:
             ]),
             ["policies.bindings_api_and_routes"]
         );
+    }
+
+    #[test]
+    fn the_spec_parse_names_what_is_wrong_and_types_what_is_right() {
+        let bindings = crate::spec::parse_policy_bindings(BINDINGS).unwrap();
+        let rules = &bindings.mcp["company"];
+        assert!(rules[0].selects("reserve") && !rules[1].selects("reserve"));
+        assert!(rules[1].selects("search"));
+        assert_eq!(rules[0].judge.as_deref(), Some("booking"));
+        assert_eq!(
+            bindings.api["api.booking.example"][0].resource.entity_type,
+            "Booking"
+        );
+        assert_eq!(
+            crate::spec::parse_policy_bindings("").unwrap(),
+            Default::default()
+        );
+
+        let draft = "mcp:\n  company:\n    - tool: reserve\n      action: x.y\n      resource: { type: T }\n";
+        let err = crate::spec::parse_policy_bindings(draft)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("unknown field `tool`"), "{err}");
     }
 }

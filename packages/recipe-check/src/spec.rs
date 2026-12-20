@@ -19,6 +19,12 @@
 //! ([`case_approval_hash`], [`eval_case_body`]). That parse is lenient where the
 //! judge parse is strict: unknown keys are allowed, because the other
 //! front-matter fields and the body are for people.
+//!
+//! And it types `policies/bindings.yaml` ([`PolicyBindings`],
+//! [`parse_policy_bindings`]): each API host's routes and each MCP server's
+//! tool rules, as the host's egress decides them. That parse checks the file's
+//! shape only; [`crate::check_recipe_files`] adds the rules that read other
+//! files (declared servers, mission judges) and the Cedar schema is the host's.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
@@ -1358,6 +1364,105 @@ where
 {
     use serde::de::Error;
     optional_scalar(deserializer)?.ok_or_else(|| D::Error::custom("must not be empty"))
+}
+
+/// Error raised when `policies/bindings.yaml` does not have the bindings shape.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicySpecError(String);
+
+impl fmt::Display for PolicySpecError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for PolicySpecError {}
+
+/// `policies/bindings.yaml`: the routes of each API host, and the tool rules of
+/// each MCP server, keyed by its `pi.mcp` server id.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolicyBindings {
+    #[serde(default)]
+    pub api: BTreeMap<String, Vec<PolicyRoute>>,
+    #[serde(default)]
+    pub mcp: BTreeMap<String, Vec<PolicyToolRule>>,
+}
+
+/// An API route: the requests it matches, and the Cedar request each is decided as.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolicyRoute {
+    pub method: String,
+    pub path: String,
+    pub action: String,
+    pub resource: PolicyResource,
+    #[serde(default)]
+    pub context: Vec<PolicyContext>,
+    /// A `type: mission` judge in `judges/`, by name.
+    #[serde(default)]
+    pub judge: Option<String>,
+}
+
+/// An MCP tool rule: the tools it selects, as a `pi.mcp` server's `tools`
+/// selects them, and the Cedar request each call is decided as.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolicyToolRule {
+    #[serde(default)]
+    pub include: Vec<String>,
+    #[serde(default)]
+    pub exclude: Vec<String>,
+    pub action: String,
+    pub resource: PolicyResource,
+    #[serde(default)]
+    pub context: Vec<PolicyContext>,
+    /// A `type: mission` judge in `judges/`, by name.
+    #[serde(default)]
+    pub judge: Option<String>,
+}
+
+impl PolicyToolRule {
+    /// Whether this rule decides calls to `tool`.
+    pub fn selects(&self, tool: &str) -> bool {
+        (self.include.iter().any(|name| name == "*" || name == tool))
+            && !self.exclude.iter().any(|name| name == tool)
+    }
+}
+
+/// The Cedar resource a call is decided on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PolicyResource {
+    #[serde(rename = "type")]
+    pub entity_type: String,
+    /// Each resource attribute, by the JSON pointer into the request it is read from.
+    #[serde(default)]
+    pub attribute_map: BTreeMap<String, String>,
+    #[serde(default)]
+    pub claims: Option<PolicyClaims>,
+}
+
+/// Resource attributes read from a claim set in the request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PolicyClaims {
+    pub from: String,
+    pub attributes: Vec<String>,
+}
+
+/// What a decision reads beyond the request: the task's mission, or a mission
+/// judge's answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PolicyContext {
+    Mission,
+    Judgement,
+}
+
+/// Parse `policies/bindings.yaml`. An empty file binds nothing.
+pub fn parse_policy_bindings(content: &str) -> Result<PolicyBindings, PolicySpecError> {
+    serde_saphyr::from_str::<Option<PolicyBindings>>(content)
+        .map(Option::unwrap_or_default)
+        .map_err(|err| PolicySpecError(format!("policies/bindings.yaml is not valid: {err}")))
 }
 
 #[cfg(test)]
