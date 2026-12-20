@@ -9,6 +9,41 @@ from urllib.parse import unquote, urlparse
 
 from introspection_recipe_check import _native
 
+__all__ = [
+    "Diagnostic",
+    "JudgeDefinition",
+    "JudgeSource",
+    "McpServerDeclaration",
+    "McpToolSelection",
+    "ParsedJudgeDefinition",
+    "PolicyBindings",
+    "PolicyClaims",
+    "PolicyResource",
+    "PolicyRoute",
+    "PolicyToolRule",
+    "RecipeFile",
+    "RecipeFiles",
+    "Report",
+    "Span",
+    "Suggestion",
+    "TemplateCaseResult",
+    "TemplateManifest",
+    "TemplateVariable",
+    "check_recipe_files",
+    "check_template_cases",
+    "ensure_identity",
+    "judge_definition_schema",
+    "list_recipe_suggestions",
+    "load_recipe_dir",
+    "parse_judge_definitions",
+    "parse_mcp_servers",
+    "parse_mission_judge_definitions",
+    "parse_policy_bindings",
+    "parse_template_manifest",
+    "render_template",
+    "resolve_template_variables",
+]
+
 
 class _RecipeFileOptional(TypedDict, total=False):
     content: str | None
@@ -425,6 +460,165 @@ def parse_mission_judge_definitions(
         )
         for item in raw
     )
+
+
+@dataclass(frozen=True, slots=True)
+class PolicyClaims:
+    """Where a resource's claims are read from, and which of them it keeps."""
+
+    from_: str
+    attributes: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PolicyResource:
+    """The Cedar resource a request becomes: its entity type and attributes."""
+
+    type: str
+    attribute_map: dict[str, str]
+    claims: PolicyClaims | None
+
+
+@dataclass(frozen=True, slots=True)
+class PolicyRoute:
+    """An API host's route: the requests it matches and the Cedar request it makes."""
+
+    method: str
+    path: str
+    action: str
+    resource: PolicyResource
+    context: tuple[Literal["mission", "judgement"], ...]
+    judge: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class PolicyToolRule:
+    """An MCP server's tool rule: the tools it selects and the Cedar request each call makes."""
+
+    include: tuple[str, ...]
+    exclude: tuple[str, ...]
+    action: str
+    resource: PolicyResource
+    context: tuple[Literal["mission", "judgement"], ...]
+    judge: str | None
+
+    def selects(self, tool: str) -> bool:
+        return (
+            any(name in ("*", tool) for name in self.include)
+            and tool not in self.exclude
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class PolicyBindings:
+    """A Recipe's `policies/bindings.yaml`: routes by API host, tool rules by MCP server id."""
+
+    api: dict[str, tuple[PolicyRoute, ...]]
+    mcp: dict[str, tuple[PolicyToolRule, ...]]
+
+
+def _policy_resource(raw: dict[str, object]) -> PolicyResource:
+    claims = cast(dict[str, object] | None, raw.get("claims"))
+    return PolicyResource(
+        type=cast(str, raw["type"]),
+        attribute_map=cast(dict[str, str], raw["attribute_map"]),
+        claims=None
+        if claims is None
+        else PolicyClaims(
+            from_=cast(str, claims["from"]),
+            attributes=tuple(cast(list[str], claims["attributes"])),
+        ),
+    )
+
+
+def _policy_decision(
+    raw: dict[str, object],
+) -> tuple[
+    str, PolicyResource, tuple[Literal["mission", "judgement"], ...], str | None
+]:
+    """The fields a route and a tool rule share: action, resource, context and judge."""
+    return (
+        cast(str, raw["action"]),
+        _policy_resource(cast(dict[str, object], raw["resource"])),
+        tuple(cast(list[Literal["mission", "judgement"]], raw["context"])),
+        cast(str | None, raw["judge"]),
+    )
+
+
+def parse_policy_bindings(content: str) -> PolicyBindings:
+    """Parse `policies/bindings.yaml` as recipe-check reads it; `ValueError` names what is wrong."""
+    raw = cast(
+        dict[str, dict[str, list[dict[str, object]]]],
+        json.loads(_native.parse_policy_bindings_json(content)),
+    )
+    return PolicyBindings(
+        api={
+            host: tuple(
+                PolicyRoute(
+                    cast(str, route["method"]),
+                    cast(str, route["path"]),
+                    *_policy_decision(route),
+                )
+                for route in routes
+            )
+            for host, routes in raw["api"].items()
+        },
+        mcp={
+            server: tuple(
+                PolicyToolRule(
+                    tuple(cast(list[str], rule["include"])),
+                    tuple(cast(list[str], rule["exclude"])),
+                    *_policy_decision(rule),
+                )
+                for rule in rules
+            )
+            for server, rules in raw["mcp"].items()
+        },
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class McpToolSelection:
+    """The tools an agent may call on an MCP server: exact names, or `*` alone in `include`."""
+
+    include: tuple[str, ...]
+    exclude: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class McpServerDeclaration:
+    """One of `package.json#pi.mcp.servers`; `tools` is `None` when the agent may call none."""
+
+    id: str
+    normalized_id: str
+    required: bool
+    discovery: Literal["require", "defer"] | None
+    tools: McpToolSelection | None
+
+
+def parse_mcp_servers(package_json: str) -> tuple[McpServerDeclaration, ...]:
+    """The MCP servers `package.json` declares, as recipe-check reads them; `ValueError` names what is wrong."""
+    raw = cast(
+        list[dict[str, object]],
+        json.loads(_native.parse_mcp_servers_json(package_json)),
+    )
+    servers = []
+    for server in raw:
+        tools = cast(dict[str, list[str]] | None, server["tools"])
+        servers.append(
+            McpServerDeclaration(
+                id=cast(str, server["id"]),
+                normalized_id=cast(str, server["normalized_id"]),
+                required=cast(bool, server["required"]),
+                discovery=cast(Literal["require", "defer"] | None, server["discovery"]),
+                tools=None
+                if tools is None
+                else McpToolSelection(
+                    include=tuple(tools["include"]), exclude=tuple(tools["exclude"])
+                ),
+            )
+        )
+    return tuple(servers)
 
 
 def judge_definition_schema() -> dict[str, object]:

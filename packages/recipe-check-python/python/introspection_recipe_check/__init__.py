@@ -1,53 +1,6 @@
-from introspection_recipe_check._api import (
-    Diagnostic,
-    JudgeDefinition,
-    JudgeSource,
-    ParsedJudgeDefinition,
-    RecipeFile,
-    RecipeFiles,
-    Report,
-    Span,
-    Suggestion,
-    TemplateCaseResult,
-    TemplateManifest,
-    TemplateVariable,
-    check_recipe_files,
-    check_template_cases,
-    ensure_identity,
-    judge_definition_schema,
-    list_recipe_suggestions,
-    load_recipe_dir,
-    parse_judge_definitions,
-    parse_mission_judge_definitions,
-    parse_template_manifest,
-    render_template,
-    resolve_template_variables,
-)
+from introspection_recipe_check import _api
+from introspection_recipe_check._api import *
 from introspection_recipe_check._native import __version__
 
-__all__ = [
-    "Diagnostic",
-    "JudgeDefinition",
-    "JudgeSource",
-    "ParsedJudgeDefinition",
-    "RecipeFile",
-    "RecipeFiles",
-    "Report",
-    "Span",
-    "Suggestion",
-    "TemplateCaseResult",
-    "TemplateManifest",
-    "TemplateVariable",
-    "__version__",
-    "check_recipe_files",
-    "check_template_cases",
-    "ensure_identity",
-    "judge_definition_schema",
-    "list_recipe_suggestions",
-    "load_recipe_dir",
-    "parse_mission_judge_definitions",
-    "parse_judge_definitions",
-    "parse_template_manifest",
-    "render_template",
-    "resolve_template_variables",
-]
+__all__ = ["__version__"]
+__all__ += _api.__all__

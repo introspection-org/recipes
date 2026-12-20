@@ -1550,6 +1550,153 @@ fn is_cedar_name(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '-'))
 }
 
+/// One of `package.json#pi.mcp.servers`, as a runtime binds it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpServerDeclaration {
+    /// The id as written.
+    pub id: String,
+    /// The id a binding, an endpoint and `policies/bindings.yaml` name it by: lowercase, with
+    /// each run of other characters a single `-`.
+    pub normalized_id: String,
+    pub required: bool,
+    pub discovery: Option<McpDiscovery>,
+    /// The tools the agent may call; `None` gives it none.
+    pub tools: Option<McpToolSelection>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum McpDiscovery {
+    Require,
+    Defer,
+}
+
+/// Exact tool names, or `*` alone in `include`; each trimmed and sorted, none named twice.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpToolSelection {
+    #[serde(default, deserialize_with = "distinct_tool_names")]
+    pub include: Vec<String>,
+    #[serde(default, deserialize_with = "distinct_tool_names")]
+    pub exclude: Vec<String>,
+}
+
+fn distinct_tool_names<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<String>, D::Error> {
+    let mut names = BTreeSet::new();
+    for name in Vec::<String>::deserialize(deserializer)? {
+        let name = name.trim().to_owned();
+        if !names.insert(name.clone()) {
+            return Err(serde::de::Error::custom(format!("'{name}' is named twice")));
+        }
+    }
+    Ok(names.into_iter().collect())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AuthoredMcpServer {
+    id: String,
+    #[serde(default)]
+    required: bool,
+    #[serde(default, deserialize_with = "present")]
+    discovery: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    tools: Option<Value>,
+}
+
+/// The id an MCP server is bound by: `id` lowercased, each run of characters
+/// other than ASCII letters, digits, `_` and `-` made one `-`, and trimmed of
+/// `-`; `mcp` when nothing is left.
+pub fn mcp_server_id(id: &str) -> String {
+    let mut normalized = String::new();
+    let mut previous_dash = false;
+    for ch in id.trim().to_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+            normalized.push(ch);
+            previous_dash = false;
+        } else if !previous_dash {
+            normalized.push('-');
+            previous_dash = true;
+        }
+    }
+    let normalized = normalized.trim_matches('-');
+    if normalized.is_empty() {
+        "mcp".to_owned()
+    } else {
+        normalized.to_owned()
+    }
+}
+
+/// The MCP servers `package.json` declares under `pi.mcp.servers`, in order,
+/// accepting what `check_recipe_files` accepts; empty when it declares none.
+pub fn parse_mcp_servers(package_json: &str) -> Result<Vec<McpServerDeclaration>, PolicySpecError> {
+    let invalid = |err: &dyn fmt::Display| {
+        PolicySpecError(format!("package.json#pi.mcp.servers is not valid: {err}"))
+    };
+    let package: Value = serde_json::from_str(package_json).map_err(|err| invalid(&err))?;
+    let Some(servers) = package.pointer("/pi/mcp/servers") else {
+        return Ok(Vec::new());
+    };
+    let servers: Vec<AuthoredMcpServer> =
+        serde_json::from_value(servers.clone()).map_err(|err| invalid(&err))?;
+    let mut seen = BTreeSet::new();
+    servers
+        .into_iter()
+        .enumerate()
+        .map(|(index, server)| {
+            let id = server.id.trim().to_owned();
+            if id.is_empty() {
+                return Err(invalid(&format!("servers[{index}].id is empty")));
+            }
+            let normalized_id = mcp_server_id(&id);
+            if !seen.insert(normalized_id.clone()) {
+                return Err(invalid(&format!(
+                    "server id '{id}' is declared twice, once normalized to '{normalized_id}'"
+                )));
+            }
+            let discovery = match server.discovery {
+                None => None,
+                Some(discovery) => Some(serde_json::from_value::<McpDiscovery>(discovery).map_err(
+                    |_| invalid(&format!("servers[{index}].discovery must be \"require\" or \"defer\"")),
+                )?),
+            };
+            let tools = match server.tools {
+                None => None,
+                Some(tools @ Value::Object(_)) => Some(
+                    serde_json::from_value::<McpToolSelection>(tools)
+                        .map_err(|err| invalid(&format!("servers[{index}].tools: {err}")))?,
+                ),
+                Some(_) => return Err(invalid(&format!("servers[{index}].tools must be an object"))),
+            };
+            if let Some(tools) = &tools {
+                if let Some(bad) = tools
+                    .include
+                    .iter()
+                    .find(|name| name.is_empty() || (name.as_str() != "*" && name.contains('*')))
+                {
+                    return Err(invalid(&format!(
+                        "servers[{index}].tools.include entry '{bad}' must be an exact tool name or '*'"
+                    )));
+                }
+                if let Some(bad) = tools.exclude.iter().find(|name| name.is_empty() || name.contains('*')) {
+                    return Err(invalid(&format!(
+                        "servers[{index}].tools.exclude entry '{bad}' must be an exact tool name"
+                    )));
+                }
+            }
+            Ok(McpServerDeclaration {
+                id,
+                normalized_id,
+                required: server.required,
+                discovery,
+                tools,
+            })
+        })
+        .collect()
+}
+
 /// A training spec, `training/<name>.yaml`, as a trainer runs it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct TrainingSpec {
