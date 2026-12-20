@@ -28,7 +28,16 @@ pub(super) fn validate_policy_bindings(
     declared: Option<&BTreeSet<String>>,
     ctx: &mut CheckContext,
 ) {
+    if !ctx.has_file(BINDINGS_PATH) {
+        return;
+    }
     let Some(content) = ctx.content(BINDINGS_PATH).map(str::to_owned) else {
+        ctx.error(
+            "policies.bindings_unreadable",
+            BINDINGS_PATH,
+            "policies/bindings.yaml content was not provided",
+            Some("supply policies/bindings.yaml content to the validator"),
+        );
         return;
     };
     let parsed: Value = match serde_saphyr::from_str(&content) {
@@ -495,6 +504,21 @@ mcp:
 
     fn codes(bindings: &str) -> Vec<String> {
         codes_with(&[("policies/bindings.yaml", bindings)])
+    }
+
+    #[test]
+    fn a_bindings_file_whose_content_was_not_supplied_is_reported() {
+        let report = check_recipe_files(&RecipeFiles {
+            files: vec![
+                RecipeFile::new("package.json", PACKAGE),
+                RecipeFile::new("agents/agent.yaml", AGENT),
+                RecipeFile::unread("policies/bindings.yaml"),
+            ],
+            directories: Vec::new(),
+        });
+        assert!(!report.valid);
+        let codes: Vec<&str> = report.diagnostics.iter().map(|d| d.code.as_str()).collect();
+        assert_eq!(codes, ["policies.bindings_unreadable"]);
     }
 
     #[test]
