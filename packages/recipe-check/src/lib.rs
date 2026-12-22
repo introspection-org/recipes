@@ -1014,6 +1014,7 @@ fn validate_pi_config(
         "mcp",
         "runtime",
         "evals",
+        "brand",
     ]
     .into_iter()
     .collect();
@@ -1078,6 +1079,14 @@ fn validate_pi_config(
         validate_provider_family(&SIGNATURE_FAMILY, signature, package, ctx);
     }
     validate_mcp_config(pi.get("mcp"), ctx);
+    if pi.get("brand").is_some_and(|brand| !valid_brand(brand)) {
+        ctx.error(
+            "pi.brand_invalid",
+            PACKAGE_JSON,
+            brand_message("package.json#pi.brand"),
+            Some("set brand to the product name Pi's footer shows, or remove it"),
+        );
+    }
     validate_runtime_config(pi.get("runtime"), ctx);
     validate_recipe_python_project(pi.get("runtime"), ctx);
     validate_evals_config(pi.get("evals"), ctx);
@@ -3491,6 +3500,26 @@ fn validate_agents(
     }
 }
 
+/// The longest `brand` a Recipe or agent may declare, so Pi's footer keeps room for the step.
+const MAX_BRAND_CHARS: usize = 32;
+
+/// A `brand` (`pi.brand` or an agent's): a string that, trimmed, has 1 to
+/// [`MAX_BRAND_CHARS`] characters and no control characters.
+fn valid_brand(value: &JsonValue) -> bool {
+    let Some(brand) = value.as_str().map(str::trim) else {
+        return false;
+    };
+    !brand.is_empty()
+        && brand.chars().count() <= MAX_BRAND_CHARS
+        && !brand.chars().any(char::is_control)
+}
+
+fn brand_message(field: &str) -> String {
+    format!(
+        "{field} must be a non-empty string of at most {MAX_BRAND_CHARS} characters, without control characters"
+    )
+}
+
 fn read_agent(path: &str, ctx: &mut CheckContext) -> Option<RawAgent> {
     let Some(content) = ctx.content(path).map(str::to_owned) else {
         ctx.error(
@@ -3529,6 +3558,7 @@ fn read_agent(path: &str, ctx: &mut CheckContext) -> Option<RawAgent> {
         "name",
         "from",
         "description",
+        "brand",
         "model",
         "ai",
         "session",
@@ -3588,6 +3618,14 @@ fn read_agent(path: &str, ctx: &mut CheckContext) -> Option<RawAgent> {
             path,
             "Agent description must be a string",
             Some("remove description or provide a string"),
+        );
+    }
+    if map.get("brand").is_some_and(|brand| !valid_brand(brand)) {
+        ctx.error(
+            "agent.brand_invalid",
+            path,
+            brand_message("Agent brand"),
+            Some("set brand to the product name Pi's footer shows, or remove it"),
         );
     }
 
@@ -8713,6 +8751,57 @@ mod tests {
         let report = check_recipe_files(&input);
 
         assert!(report.valid, "{:?}", report.diagnostics);
+    }
+
+    #[test]
+    fn checks_recipe_and_agent_brand() {
+        let recipe = |brand: JsonValue, agent_brand: &str| {
+            let manifest = serde_json::to_string_pretty(
+                &json!({ "name": "branded", "pi": { "brand": brand } }),
+            )
+            .expect("serialize package");
+            recipe_files(&[
+                ("package.json", &manifest),
+                (
+                    "agents/agent.yaml",
+                    &format!("name: agent\nmodel:\n  name: test/provider-model\n{agent_brand}"),
+                ),
+            ])
+        };
+        let codes = |report: &Report| -> Vec<String> {
+            report
+                .diagnostics
+                .iter()
+                .filter(|d| {
+                    d.code.contains("brand")
+                        || d.code.ends_with("unknown_key")
+                        || d.code == "agent.key_unknown"
+                })
+                .map(|d| d.code.clone())
+                .collect()
+        };
+
+        let ok = check_recipe_files(&recipe(json!("Acme Travel"), "brand: Acme Support\n"));
+        assert!(codes(&ok).is_empty(), "{:?}", ok.diagnostics);
+
+        for brand in [
+            json!(""),
+            json!("   "),
+            json!(7),
+            json!("x".repeat(33)),
+            json!("Acme\nTravel"),
+        ] {
+            let report = check_recipe_files(&recipe(brand.clone(), ""));
+            assert_eq!(codes(&report), ["pi.brand_invalid"], "{brand}");
+        }
+        for agent_brand in [
+            "brand: \"\"\n",
+            "brand: [Acme]\n",
+            "brand: Acme Travel Support For Every Traveller\n",
+        ] {
+            let report = check_recipe_files(&recipe(json!("Acme"), agent_brand));
+            assert_eq!(codes(&report), ["agent.brand_invalid"], "{agent_brand}");
+        }
     }
 
     #[test]

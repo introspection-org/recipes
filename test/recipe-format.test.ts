@@ -17,6 +17,7 @@ import {
   validatePiPackageManifest,
 } from "../src/recipe/package.js";
 import { resolveRecipe } from "../src/recipe/resolve.js";
+import { footerSkills } from "../src/skill-progress.js";
 import { SLACK_RECIPE_CHANNEL_PACKAGE } from "./helpers/recipe-connectors.js";
 
 const cleanups: Array<() => void> = [];
@@ -65,6 +66,70 @@ function fixture(): string {
 }
 
 describe("Recipe Format", () => {
+  it("names the footer by the agent's brand, else the package's, else none", () => {
+    const recipeDir = fixture();
+    const pkg = JSON.parse(
+      readFileSync(join(recipeDir, "package.json"), "utf8"),
+    );
+    const agent = readFileSync(join(recipeDir, "agents", "agent.yaml"), "utf8");
+    const brands = () => {
+      const recipe = resolveRecipe({ recipeDir });
+      return Object.fromEntries(
+        [...recipe.agents].map(([name, resolved]) => [
+          name,
+          footerSkills(resolved).brand,
+        ]),
+      );
+    };
+    expect(brands()).toEqual({ agent: undefined });
+
+    pkg.pi.brand = "  Acme Travel ";
+    writeFileSync(join(recipeDir, "package.json"), JSON.stringify(pkg));
+    expect(readPiPackageManifest(recipeDir).brand).toBe("Acme Travel");
+    writeFileSync(
+      join(recipeDir, "agents", "support.yaml"),
+      "name: support\nfrom: agent\nbrand: Acme Support\n",
+    );
+    writeFileSync(
+      join(recipeDir, "agents", "escalation.yaml"),
+      "name: escalation\nfrom: support\n",
+    );
+    expect(brands()).toEqual({
+      agent: "Acme Travel",
+      support: "Acme Support",
+      escalation: "Acme Support",
+    });
+    expect(
+      resolveRecipe({ recipeDir }).agents.get("support")?.definition
+        .declaredFields,
+    ).toContain("brand");
+
+    writeFileSync(
+      join(recipeDir, "agents", "agent.yaml"),
+      `${agent}brand: "${"x".repeat(33)}"\n`,
+    );
+    expect(() => resolveRecipe({ recipeDir })).toThrow(
+      /brand must be a non-empty string of at most 32 characters/,
+    );
+  });
+
+  it.each(["", "   ", 7, "x".repeat(33), "Acme\nTravel"])(
+    "rejects pi.brand %j",
+    (brand) => {
+      const recipeDir = fixture();
+      const pkg = JSON.parse(
+        readFileSync(join(recipeDir, "package.json"), "utf8"),
+      );
+      pkg.pi.brand = brand;
+      writeFileSync(join(recipeDir, "package.json"), JSON.stringify(pkg));
+      const manifest = readPiPackageManifest(recipeDir);
+      expect(manifest.brand).toBeUndefined();
+      expect(validatePiPackageManifest(manifest).findings).toEqual([
+        expect.objectContaining({ code: "pi.brand_invalid" }),
+      ]);
+    },
+  );
+
   it.each([true, false, "true", 1, null])(
     "validates requireReply %s",
     (requireReply) => {

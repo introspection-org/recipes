@@ -96,6 +96,7 @@ function inspectAgent(
   const chain = agentChain(recipe, agent);
   const fields: RecipeAgentConfigField[] = [
     "description",
+    "brand",
     "model",
     "ai",
     "session",

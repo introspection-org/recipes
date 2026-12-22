@@ -19,8 +19,10 @@ import {
 } from "./session.js";
 import {
   assertRecipePathContained,
+  brandError,
   isValidRecipeMcpToolSelection,
   packageResourcePaths,
+  parseBrand,
   parseRecipeMcpToolSelection,
   readPiPackageManifest,
   RecipePackageError,
@@ -186,6 +188,8 @@ export interface RecipeAgentDefinition {
   name: string;
   from?: string;
   description?: string;
+  /** The name Pi's footer shows for this agent, over the package's `pi.brand`. */
+  brand?: string;
   model?: {
     name?: string;
     thinkingLevel?: string;
@@ -225,6 +229,7 @@ export interface RecipeAgentDefinition {
 
 export type RecipeAgentConfigField =
   | "description"
+  | "brand"
   | "model"
   | "ai"
   | "session"
@@ -261,6 +266,7 @@ const AGENT_YAML_KEYS = new Set([
   "name",
   "from",
   "description",
+  "brand",
   "model",
   "ai",
   "session",
@@ -413,6 +419,9 @@ function invalidAgentField(data: Record<string, unknown>): string | undefined {
     typeof data.description !== "string"
   ) {
     return "description must be a string";
+  }
+  if (Object.hasOwn(data, "brand") && parseBrand(data.brand) === undefined) {
+    return brandError("brand");
   }
   if (Object.hasOwn(data, "phases")) {
     const invalid = invalidPhases(data.phases);
@@ -895,6 +904,7 @@ function readRecipeAgentSources(
         from: typeof data.from === "string" ? data.from : undefined,
         description:
           typeof data.description === "string" ? data.description : undefined,
+        brand: parseBrand(data.brand),
         model: modelProjection(modelConfig),
         modelConfig,
         sessionConfig,
@@ -919,6 +929,7 @@ function readRecipeAgentSources(
           : {}),
         declaredFields: [
           "description",
+          "brand",
           "model",
           "ai",
           "session",
@@ -1021,6 +1032,9 @@ function definitionsFromSources(
       name: raw.name,
       ...(raw.from ? { from: raw.from } : {}),
       description: raw.description ?? base?.description,
+      ...((raw.brand ?? base?.brand)
+        ? { brand: raw.brand ?? base?.brand }
+        : {}),
       model: modelProjection(modelConfig),
       ...(modelConfig ? { modelConfig } : {}),
       ...(sessionConfig ? { sessionConfig } : {}),
