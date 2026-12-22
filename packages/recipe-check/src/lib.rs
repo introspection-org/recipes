@@ -1014,7 +1014,6 @@ fn validate_pi_config(
         "mcp",
         "runtime",
         "evals",
-        "brand",
     ]
     .into_iter()
     .collect();
@@ -1079,14 +1078,6 @@ fn validate_pi_config(
         validate_provider_family(&SIGNATURE_FAMILY, signature, package, ctx);
     }
     validate_mcp_config(pi.get("mcp"), ctx);
-    if pi.get("brand").is_some_and(|brand| !valid_brand(brand)) {
-        ctx.error(
-            "pi.brand_invalid",
-            PACKAGE_JSON,
-            brand_message("package.json#pi.brand"),
-            Some("set brand to the product name Pi's footer shows, or remove it"),
-        );
-    }
     validate_runtime_config(pi.get("runtime"), ctx);
     validate_recipe_python_project(pi.get("runtime"), ctx);
     validate_evals_config(pi.get("evals"), ctx);
@@ -3500,10 +3491,10 @@ fn validate_agents(
     }
 }
 
-/// The longest `brand` a Recipe or agent may declare, so Pi's footer keeps room for the step.
+/// The longest `brand` an agent may declare, so Pi's footer keeps room for the step.
 const MAX_BRAND_CHARS: usize = 32;
 
-/// A `brand` (`pi.brand` or an agent's): a string that, trimmed, has 1 to
+/// An agent's `brand`: a string that, trimmed, has 1 to
 /// [`MAX_BRAND_CHARS`] characters and no control characters.
 fn valid_brand(value: &JsonValue) -> bool {
     let Some(brand) = value.as_str().map(str::trim) else {
@@ -8754,12 +8745,10 @@ mod tests {
     }
 
     #[test]
-    fn checks_recipe_and_agent_brand() {
-        let recipe = |brand: JsonValue, agent_brand: &str| {
-            let manifest = serde_json::to_string_pretty(
-                &json!({ "name": "branded", "pi": { "brand": brand } }),
-            )
+    fn checks_agent_brand() {
+        let manifest = serde_json::to_string_pretty(&json!({ "name": "branded", "pi": {} }))
             .expect("serialize package");
+        let recipe = |agent_brand: &str| {
             recipe_files(&[
                 ("package.json", &manifest),
                 (
@@ -8772,36 +8761,36 @@ mod tests {
             report
                 .diagnostics
                 .iter()
-                .filter(|d| {
-                    d.code.contains("brand")
-                        || d.code.ends_with("unknown_key")
-                        || d.code == "agent.key_unknown"
-                })
+                .filter(|d| d.code.contains("brand") || d.code.contains("unknown"))
                 .map(|d| d.code.clone())
                 .collect()
         };
 
-        let ok = check_recipe_files(&recipe(json!("Acme Travel"), "brand: Acme Support\n"));
+        let ok = check_recipe_files(&recipe("brand: ◆ Acme Travel\n"));
         assert!(codes(&ok).is_empty(), "{:?}", ok.diagnostics);
-
-        for brand in [
-            json!(""),
-            json!("   "),
-            json!(7),
-            json!("x".repeat(33)),
-            json!("Acme\nTravel"),
-        ] {
-            let report = check_recipe_files(&recipe(brand.clone(), ""));
-            assert_eq!(codes(&report), ["pi.brand_invalid"], "{brand}");
-        }
         for agent_brand in [
             "brand: \"\"\n",
+            "brand: \"   \"\n",
             "brand: [Acme]\n",
             "brand: Acme Travel Support For Every Traveller\n",
+            "brand: \"Acme\\nTravel\"\n",
         ] {
-            let report = check_recipe_files(&recipe(json!("Acme"), agent_brand));
+            let report = check_recipe_files(&recipe(agent_brand));
             assert_eq!(codes(&report), ["agent.brand_invalid"], "{agent_brand}");
         }
+
+        let package_brand = serde_json::to_string_pretty(
+            &json!({ "name": "branded", "pi": { "brand": "Acme Travel" } }),
+        )
+        .expect("serialize package");
+        let report = check_recipe_files(&recipe_files(&[
+            ("package.json", &package_brand),
+            (
+                "agents/agent.yaml",
+                "name: agent\nmodel:\n  name: test/provider-model\n",
+            ),
+        ]));
+        assert_eq!(codes(&report), ["pi.unknown_key"]);
     }
 
     #[test]

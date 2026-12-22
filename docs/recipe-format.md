@@ -57,23 +57,6 @@ and `prompts/` directories are discovered when present. Executable extensions
 and MCP servers are never discovered by convention and MUST be declared
 explicitly.
 
-`pi.brand` MAY name the product Pi's footer shows in place of
-`⧈ Introspection`, for a Recipe shipped to people who know it by its own name:
-
-```json
-{
-  "name": "acme-travel",
-  "pi": { "brand": "Acme Travel" }
-}
-```
-
-It MUST be a string that, trimmed, has 1 to 32 characters and no control
-characters. It is shown as written, without Introspection's ⧈ mark, so it
-MAY include its own glyph (`◆ Acme Travel`). It changes only the footer (see
-[Where the agent is](pi-extension.md#where-the-agent-is)), never telemetry,
-artifacts or an agent's identity. An agent MAY override it with its own
-`brand`.
-
 Omission and an explicit empty array are different:
 
 - an omitted `agents`, `skills`, or `prompts` key opts into its documented
@@ -168,10 +151,20 @@ agent's `skills`. It changes only what Pi's footer shows: the phase of the
 step skill last read, with the agent's other skills shown as helpers. See
 [Where the agent is](pi-extension.md#where-the-agent-is).
 
-`brand` MAY name the product Pi's footer shows while this agent runs, over the
-package's `pi.brand`, with the same rules: a string that, trimmed, has 1 to 32
-characters and no control characters. A derived agent inherits it through
-`from`. Like `phases`, it changes only the footer.
+`brand` MAY name the product Pi's footer shows while this agent runs, in place
+of `⧈ Introspection`, for a Recipe shipped to people who know it by its own
+name:
+
+```yaml
+name: agent
+brand: Acme Travel
+```
+
+It MUST be a string that, trimmed, has 1 to 32 characters and no control
+characters. It is shown as written, without Introspection's ⧈ mark, so it MAY
+include its own glyph (`◆ Acme Travel`). A derived agent inherits it through
+`from`. Like `phases`, it changes only the footer, never telemetry, artifacts
+or the agent's identity.
 
 Recipe-authored configuration uses `snake_case`. `ai.options` is normalized at
 the Pi boundary to Pi's camelCase portable `streamSimple` request options, so

@@ -19,10 +19,8 @@ import {
 } from "./session.js";
 import {
   assertRecipePathContained,
-  brandError,
   isValidRecipeMcpToolSelection,
   packageResourcePaths,
-  parseBrand,
   parseRecipeMcpToolSelection,
   readPiPackageManifest,
   RecipePackageError,
@@ -188,7 +186,7 @@ export interface RecipeAgentDefinition {
   name: string;
   from?: string;
   description?: string;
-  /** The name Pi's footer shows for this agent, over the package's `pi.brand`. */
+  /** The name Pi's footer leads with while this agent runs, as written, in place of `⧈ Introspection`. */
   brand?: string;
   model?: {
     name?: string;
@@ -367,6 +365,23 @@ function isNonEmptyStringArray(value: unknown): value is string[] {
   );
 }
 
+/** The longest `brand` an agent may declare, so the footer keeps room for the step. */
+const MAX_BRAND_LENGTH = 32;
+
+/**
+ * A `brand`, trimmed: a plain string of 1 to {@link MAX_BRAND_LENGTH}
+ * characters with no control characters. Undefined for anything else.
+ */
+function parseBrand(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const brand = value.trim();
+  return brand &&
+    [...brand].length <= MAX_BRAND_LENGTH &&
+    !/\p{Cc}/u.test(brand)
+    ? brand
+    : undefined;
+}
+
 function invalidAgentField(data: Record<string, unknown>): string | undefined {
   if (!Object.hasOwn(data, "name")) {
     return "name is required";
@@ -421,7 +436,7 @@ function invalidAgentField(data: Record<string, unknown>): string | undefined {
     return "description must be a string";
   }
   if (Object.hasOwn(data, "brand") && parseBrand(data.brand) === undefined) {
-    return brandError("brand");
+    return `brand must be a non-empty string of at most ${MAX_BRAND_LENGTH} characters, without control characters`;
   }
   if (Object.hasOwn(data, "phases")) {
     const invalid = invalidPhases(data.phases);

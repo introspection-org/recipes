@@ -66,11 +66,8 @@ function fixture(): string {
 }
 
 describe("Recipe Format", () => {
-  it("names the footer by the agent's brand, else the package's, else none", () => {
+  it("names the footer by the agent's brand, inherited through from, else none", () => {
     const recipeDir = fixture();
-    const pkg = JSON.parse(
-      readFileSync(join(recipeDir, "package.json"), "utf8"),
-    );
     const agent = readFileSync(join(recipeDir, "agents", "agent.yaml"), "utf8");
     const brands = () => {
       const recipe = resolveRecipe({ recipeDir });
@@ -83,12 +80,13 @@ describe("Recipe Format", () => {
     };
     expect(brands()).toEqual({ agent: undefined });
 
-    pkg.pi.brand = "  Acme Travel ";
-    writeFileSync(join(recipeDir, "package.json"), JSON.stringify(pkg));
-    expect(readPiPackageManifest(recipeDir).brand).toBe("Acme Travel");
+    writeFileSync(
+      join(recipeDir, "agents", "agent.yaml"),
+      `${agent}brand: "  Acme Travel "\n`,
+    );
     writeFileSync(
       join(recipeDir, "agents", "support.yaml"),
-      "name: support\nfrom: agent\nbrand: Acme Support\n",
+      "name: support\nfrom: agent\nbrand: ◆ Acme Support\n",
     );
     writeFileSync(
       join(recipeDir, "agents", "escalation.yaml"),
@@ -96,39 +94,44 @@ describe("Recipe Format", () => {
     );
     expect(brands()).toEqual({
       agent: "Acme Travel",
-      support: "Acme Support",
-      escalation: "Acme Support",
+      support: "◆ Acme Support",
+      escalation: "◆ Acme Support",
     });
     expect(
       resolveRecipe({ recipeDir }).agents.get("support")?.definition
         .declaredFields,
     ).toContain("brand");
-
-    writeFileSync(
-      join(recipeDir, "agents", "agent.yaml"),
-      `${agent}brand: "${"x".repeat(33)}"\n`,
-    );
-    expect(() => resolveRecipe({ recipeDir })).toThrow(
-      /brand must be a non-empty string of at most 32 characters/,
-    );
   });
 
   it.each(["", "   ", 7, "x".repeat(33), "Acme\nTravel"])(
-    "rejects pi.brand %j",
+    "rejects an agent brand %j",
     (brand) => {
       const recipeDir = fixture();
-      const pkg = JSON.parse(
-        readFileSync(join(recipeDir, "package.json"), "utf8"),
+      const agent = readFileSync(
+        join(recipeDir, "agents", "agent.yaml"),
+        "utf8",
       );
-      pkg.pi.brand = brand;
-      writeFileSync(join(recipeDir, "package.json"), JSON.stringify(pkg));
-      const manifest = readPiPackageManifest(recipeDir);
-      expect(manifest.brand).toBeUndefined();
-      expect(validatePiPackageManifest(manifest).findings).toEqual([
-        expect.objectContaining({ code: "pi.brand_invalid" }),
-      ]);
+      writeFileSync(
+        join(recipeDir, "agents", "agent.yaml"),
+        `${agent}brand: ${JSON.stringify(brand)}\n`,
+      );
+      expect(() => resolveRecipe({ recipeDir })).toThrow(
+        /brand must be a non-empty string of at most 32 characters/,
+      );
     },
   );
+
+  it("rejects pi.brand: the brand is an agent's", () => {
+    const recipeDir = fixture();
+    const pkg = JSON.parse(
+      readFileSync(join(recipeDir, "package.json"), "utf8"),
+    );
+    pkg.pi.brand = "Acme Travel";
+    writeFileSync(join(recipeDir, "package.json"), JSON.stringify(pkg));
+    expect(
+      validatePiPackageManifest(readPiPackageManifest(recipeDir)).findings,
+    ).toEqual([expect.objectContaining({ code: "pi.unknown_key" })]);
+  });
 
   it.each([true, false, "true", 1, null])(
     "validates requireReply %s",

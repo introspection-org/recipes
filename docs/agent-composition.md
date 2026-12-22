@@ -90,7 +90,7 @@ Omission means "inherit" for a derived agent. Declaring a field means
 | Field                 | Derived-agent behavior                                                                                              |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `description`         | Child value replaces the base; omission inherits it                                                                 |
-| `brand`               | Child value replaces the base; omission inherits it, and an agent with none shows the package's `pi.brand`          |
+| `brand`               | Child value replaces the base; omission inherits it                                                                 |
 | `ai`                  | Merges by key when `model` is omitted; declaring `ai.model` starts a fresh AI configuration                         |
 | `session`             | Merges by key; nested settings objects merge recursively; `context` merges by key, `offload` as a whole             |
 | `tools`               | Child array replaces the inherited allowlist; `[]` clears it                                                        |

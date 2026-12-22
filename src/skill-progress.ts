@@ -26,7 +26,7 @@ import type {
 
 import { skillName } from "./recipe/skills.js";
 
-/** Introspection's mark (two concentric squares) and name, at the front of the footer line when the Recipe declares no `brand`. */
+/** Introspection's mark (two concentric squares) and name, at the front of the footer line when the agent declares no `brand`. */
 const DEFAULT_BRAND = "⧈ Introspection";
 
 /** The current step's mark while the clock is paused for the person, in place of ▸. */
@@ -86,14 +86,13 @@ export type RecipeSkills = {
   phases?: readonly string[];
   /** The skills a phase names as its steps, for a phase that lists them rather than matching by prefix. */
   phaseSkills?: PhaseSkills;
-  /** The footer's lead, shown as written: the agent's `brand`, else the Recipe's `pi.brand`; `⧈ Introspection` without one. */
+  /** The footer's lead, shown as written: the agent's `brand`; `⧈ Introspection` without one. */
   brand?: string;
 };
 
 /**
  * What the footer needs of a resolved agent: its skills and phases, and its
- * name, the agent's own `brand` (or one inherited through `from`), else the
- * Recipe's `pi.brand`.
+ * name, the agent's own `brand` or one inherited through `from`.
  */
 export function footerSkills(agent: {
   readonly definition: {
@@ -102,11 +101,10 @@ export function footerSkills(agent: {
     readonly phaseSkills?: PhaseSkills;
     readonly brand?: string;
   };
-  readonly manifest: { readonly brand?: string };
   readonly skillPaths: readonly string[];
   readonly recipeDir: string;
 }): RecipeSkills {
-  const brand = agent.definition.brand ?? agent.manifest.brand;
+  const brand = agent.definition.brand;
   return {
     names: agent.definition.skills,
     folders: skillFolders(agent.skillPaths, agent.recipeDir),

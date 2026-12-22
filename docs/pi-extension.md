@@ -118,16 +118,11 @@ Both forms can be mixed in one list; a phase that lists its skills takes only th
 
 A helper read counts the same way a step read does: a glance at its top (fewer than 100 lines, or `head`) doesn't. While the clock is paused the step shows ⏸ as before, and a resumed session restores phase, step and helper from its earlier reads. Without `phases`, the footer works as described above.
 
-A Recipe shipped to people who know it by its own name puts that name in place of `⧈ Introspection`. Declare it once for the package in `package.json`:
-
-```json
-"pi": { "brand": "Acme Travel" }
-```
-
-and, for an agent that should show another name, in its agent file (a derived agent inherits it through `from`):
+A Recipe shipped to people who know it by its own name puts that name in place of `⧈ Introspection` with `brand` in the agent file (a derived agent inherits it through `from`):
 
 ```yaml
-brand: Acme Support
+name: agent
+brand: Acme Travel
 ```
 
 The footer then reads:
