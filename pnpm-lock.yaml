@@ -220,7 +220,7 @@ importers:
         version: 0.18.15
       playwright-core:
         specifier: ^1.65.0
-        version: 1.65.2
+        version: 1.66.1
       turndown:
         specifier: ^7.2.5
         version: 7.2.5
@@ -2953,8 +2953,8 @@ packages:
     resolution: {integrity: sha512-vCc54+qyIfKC5e2UN28AZKElwqjLINgiIV3RKI8pDu93TjaAJoB3QrgMzEBouy8yOKsXVXdAinO1QArJf9x5WA==}
     engines: {node: '>=16.20.0'}
 
-  playwright-core@1.65.2:
-    resolution: {integrity: sha512-aHu9F46Mx5ha9iiB+VLZMUUtex3PBw4am9MHptc0IXaJhz++6YXsH96eEyThwCwMkIUiB8TdZcwXqnb3xKDzmA==}
+  playwright-core@1.66.1:
+    resolution: {integrity: sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -6161,7 +6161,7 @@ snapshots:
 
   pkce-challenge@5.0.2: {}
 
-  playwright-core@1.65.2: {}
+  playwright-core@1.66.1: {}
 
   postcss@8.5.35:
     dependencies:
