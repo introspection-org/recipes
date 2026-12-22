@@ -349,7 +349,7 @@ describe("where the agent is", () => {
         ctx,
       );
       expect(branded.statuses.at(-1)).toBe(
-        "⧈ Acme Travel check ▸ connect ○ scan ○ review ○ fix · 00:00",
+        "Acme Travel check ▸ connect ○ scan ○ review ○ fix · 00:00",
       );
       expect(working("ar-connect").statuses.at(-1)).toBe(
         "⧈ Introspection check ▸ connect ○ scan ○ review ○ fix · 00:00",

@@ -256,7 +256,7 @@ export interface RecipePackageManifest {
   signature?: RecipePackageSignature[];
   mcp: RecipePackageMcpConfig;
   runtime?: RecipeRuntimeRequirements;
-  /** The name Pi's footer shows (`pi.brand`), in place of Introspection; an agent's `brand` overrides it. */
+  /** The name Pi's footer leads with (`pi.brand`), as written, in place of `⧈ Introspection`; an agent's `brand` overrides it. */
   brand?: string;
 }
 

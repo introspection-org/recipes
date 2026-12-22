@@ -26,11 +26,8 @@ import type {
 
 import { skillName } from "./recipe/skills.js";
 
-/** Introspection's mark (two concentric squares), at the front of the footer line. */
-const MARK = "⧈";
-
-/** The name after the mark when the Recipe declares no `brand`. */
-const DEFAULT_BRAND = "Introspection";
+/** Introspection's mark (two concentric squares) and name, at the front of the footer line when the Recipe declares no `brand`. */
+const DEFAULT_BRAND = "⧈ Introspection";
 
 /** The current step's mark while the clock is paused for the person, in place of ▸. */
 const PAUSED_MARK = "⏸";
@@ -89,7 +86,7 @@ export type RecipeSkills = {
   phases?: readonly string[];
   /** The skills a phase names as its steps, for a phase that lists them rather than matching by prefix. */
   phaseSkills?: PhaseSkills;
-  /** The name after the mark: the agent's `brand`, else the Recipe's `pi.brand`; Introspection without one. */
+  /** The footer's lead, shown as written: the agent's `brand`, else the Recipe's `pi.brand`; `⧈ Introspection` without one. */
   brand?: string;
 };
 
@@ -556,7 +553,7 @@ export function registerSkillProgress(
     shown = ctx;
     ctx.ui.setStatus(
       STEP_STATUS_KEY,
-      `${MARK} ${current.skills.brand ?? DEFAULT_BRAND} ${positionLine(current.at, current.skills, [agents?.summary?.(), elapsed(worked())].filter(Boolean).join(" · "), runningSince === undefined)}`,
+      `${current.skills.brand ?? DEFAULT_BRAND} ${positionLine(current.at, current.skills, [agents?.summary?.(), elapsed(worked())].filter(Boolean).join(" · "), runningSince === undefined)}`,
     );
     stop ??= every(() => {
       if (shown) show(shown);

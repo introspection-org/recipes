@@ -57,8 +57,8 @@ and `prompts/` directories are discovered when present. Executable extensions
 and MCP servers are never discovered by convention and MUST be declared
 explicitly.
 
-`pi.brand` MAY name the product Pi's footer shows in place of Introspection,
-for a Recipe shipped to people who know it by its own name:
+`pi.brand` MAY name the product Pi's footer shows in place of
+`⧈ Introspection`, for a Recipe shipped to people who know it by its own name:
 
 ```json
 {
@@ -68,7 +68,8 @@ for a Recipe shipped to people who know it by its own name:
 ```
 
 It MUST be a string that, trimmed, has 1 to 32 characters and no control
-characters. It changes only the footer (see
+characters. It is shown as written, without Introspection's ⧈ mark, so it
+MAY include its own glyph (`◆ Acme Travel`). It changes only the footer (see
 [Where the agent is](pi-extension.md#where-the-agent-is)), never telemetry,
 artifacts or an agent's identity. An agent MAY override it with its own
 `brand`.
