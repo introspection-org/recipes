@@ -7,9 +7,9 @@ import {
   commandVariant,
 } from "../command-parameters.js";
 import { BROWSER_ARGUMENTS } from "./arguments.generated.js";
-import { hostAllowed, normalizeDomain } from "./domains.js";
+import { hostAllowed, intersectDomains, normalizeDomain } from "./domains.js";
 
-export { hostAllowed } from "./domains.js";
+export { hostAllowed, intersectDomains } from "./domains.js";
 
 /**
  * The `browser` tool: one tool with a `command` discriminator, shaped like
@@ -63,13 +63,24 @@ export function resolveBrowserConfig(
   return { cdpUrl, allowedDomains, ...(jevUrl ? { jevUrl, jevManaged } : {}) };
 }
 
+/** The events of a browser-agent session this module reads. */
+export type BrowserSessionEvent =
+  | { type: "page.navigated" | "tab.created"; tab_id: string; url: string }
+  | { type: "tab.closed"; tab_id: string }
+  | { type: string; tab_id?: string; url?: string };
+
+/** The slice of a browser-agent `BrowserSession` this module uses. */
+export interface BrowserSessionHandle {
+  onEvent?(listener: (event: BrowserSessionEvent) => void): () => void;
+}
+
 /** The slice of `@introspection-sdk/browser-agent` this module uses. */
 export interface BrowserAgentModule {
   BrowserSession: {
     connect(
       endpoint: string,
       options: { allowedDomains?: string[] },
-    ): Promise<unknown>;
+    ): Promise<BrowserSessionHandle>;
   };
   createBrowserTool(options: {
     session: unknown;
@@ -204,7 +215,18 @@ export function registerBrowserTool(
     }
   }
   if (selected.length === 0) return;
-  const recipeDomains = (options.allowedDomains ?? []).map(normalizeDomain);
+  const domains = intersectDomains(
+    config?.allowedDomains ?? [],
+    options.allowedDomains?.map(normalizeDomain),
+  );
+  const admitted = (url: string) =>
+    !domains ||
+    url === "" ||
+    url === "about:blank" ||
+    hostAllowed(url, domains);
+  // Tabs a click, form or redirect took outside `domains`: browser-agent
+  // checks only `navigate`, so the tool refuses to read past one.
+  const outside = new Map<string, string>();
   const loadAgent = options.loadAgent ?? loadBrowserAgent;
 
   let tool:
@@ -217,10 +239,33 @@ export function registerBrowserTool(
           "This task has no browser: INTROSPECTION_TASK_BROWSER_CDP_URL is not set.",
         );
       }
+      if (domains?.length === 0) {
+        throw new Error(
+          "No host is in both this Recipe's allowedDomains and the platform's browser allowlist.",
+        );
+      }
       const agent = await loadAgent();
       const session = await agent.BrowserSession.connect(config.cdpUrl, {
-        allowedDomains: config.allowedDomains,
+        allowedDomains: domains ?? [],
       });
+      if (domains) {
+        if (!session.onEvent) {
+          throw new Error(
+            "The runtime's browser-agent reports no navigations, so this Recipe's allowedDomains cannot be enforced.",
+          );
+        }
+        session.onEvent((event) => {
+          if (event.tab_id === undefined) return;
+          if (event.type === "tab.closed") outside.delete(event.tab_id);
+          else if (
+            (event.type === "page.navigated" || event.type === "tab.created") &&
+            typeof event.url === "string"
+          ) {
+            if (admitted(event.url)) outside.delete(event.tab_id);
+            else outside.set(event.tab_id, event.url);
+          }
+        });
+      }
       return agent.createBrowserTool({
         session,
         commands: selected,
@@ -242,7 +287,7 @@ export function registerBrowserTool(
             }
           : {}),
         validateTarget: (url: string) => {
-          if (!hostAllowed(url, recipeDomains)) {
+          if (!admitted(url)) {
             throw new Error(`${url} is outside this Recipe's allowed domains`);
           }
         },
@@ -290,7 +335,24 @@ export function registerBrowserTool(
           "act takes an element or x and y, not both; follow the command schema.",
         );
       }
-      return toolResult(await (await ready()).call(params));
+      const browser = await ready();
+      const fenced = (tab: string) =>
+        new Error(
+          `Tab ${tab} left this Recipe's allowed domains for ${outside.get(tab)}; navigate it to an allowed URL before using it.`,
+        );
+      const [held] = outside.keys();
+      if (
+        held !== undefined &&
+        input.command !== "navigate" &&
+        input.command !== "tabs"
+      ) {
+        throw fenced(held);
+      }
+      const before = new Set(outside.keys());
+      const result = await browser.call(params);
+      const left = [...outside.keys()].find((tab) => !before.has(tab));
+      if (left !== undefined) throw fenced(left);
+      return toolResult(result);
     },
   } as never);
 }

@@ -577,7 +577,13 @@ function browserSourceShapeFindings(
           typeof entry === "string" ? normalizeDomain(entry) : "",
         )
       : undefined;
-    if (!domains || !uniqueStrings(domains)) {
+    if (domains?.length === 0) {
+      findings.push(
+        invalid(
+          "package.json#pi.browser.allowedDomains must list at least one host; omit it to use the platform's allowlist",
+        ),
+      );
+    } else if (!domains || !uniqueStrings(domains)) {
       findings.push(
         invalid(
           "package.json#pi.browser.allowedDomains must be an array of unique non-empty host names, compared case-insensitively",

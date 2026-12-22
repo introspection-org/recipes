@@ -35,3 +35,36 @@ export function hostAllowed(url: string, allowed: readonly string[]): boolean {
         : host === pattern,
     );
 }
+
+/** The narrower of two normalized entries when one admits the other, if any. */
+function narrower(a: string, b: string): string | undefined {
+  if (a === b) return a;
+  const within = (entry: string, wildcard: string) =>
+    wildcard.startsWith("*.") && entry.endsWith(wildcard.slice(1));
+  if (within(a, b)) return a;
+  if (within(b, a)) return b;
+  return undefined;
+}
+
+/**
+ * The entries the platform's list and the Recipe's both admit, so one list
+ * configures the session. Undefined when neither restricts; empty when
+ * nothing is admitted by both, which must fail closed, never read as "any".
+ */
+export function intersectDomains(
+  platform: readonly string[],
+  recipe: readonly string[] | undefined,
+): string[] | undefined {
+  const own = recipe?.map(normalizeDomain);
+  const theirs = platform.map(normalizeDomain);
+  if (own === undefined) return theirs.length > 0 ? theirs : undefined;
+  if (theirs.length === 0) return [...new Set(own)];
+  const both = new Set<string>();
+  for (const a of theirs) {
+    for (const b of own) {
+      const entry = narrower(a, b);
+      if (entry !== undefined) both.add(entry);
+    }
+  }
+  return [...both];
+}

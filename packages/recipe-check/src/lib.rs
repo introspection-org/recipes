@@ -1951,7 +1951,11 @@ fn validate_browser_config(value: &JsonValue, ctx: &mut CheckContext) {
             let mut seen = BTreeSet::new();
             entries.iter().all(|entry| !entry.is_empty() && seen.insert(entry.as_str()))
         });
-        if !unique {
+        if normalized.as_ref().is_some_and(Vec::is_empty) {
+            ctx.error("pi.browser_invalid", PACKAGE_JSON,
+                "package.json#pi.browser.allowedDomains must list at least one host; omit it to use the platform's allowlist",
+                Some("list host names, or *.host for subdomains"));
+        } else if !unique {
             ctx.error("pi.browser_invalid", PACKAGE_JSON,
                 "package.json#pi.browser.allowedDomains must be an array of unique non-empty host names, compared case-insensitively",
                 Some("list host names, or *.host for subdomains"));
@@ -7714,6 +7718,7 @@ mod tests {
             (json!({ "allowedDomains": ["https://app.example.com"] }), false),
             (json!({ "allowedDomains": ["app.example.com:443"] }), false),
             (json!({ "allowedDomains": ["*"] }), false),
+            (json!({ "allowedDomains": [] }), false),
             (json!({ "profile": "sometimes" }), false),
             (json!({ "backend": "sidecar" }), false),
         ] {

@@ -21,11 +21,18 @@ reach it.
 An agent selects it with `tools: [browser]`. The host fails when an agent names
 `browser` and the Recipe does not declare `pi.browser`.
 
-| Field            | Meaning                                                                                                                                                                                                                                            |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `commands`       | Allowlist of commands for every agent in the Recipe. Omitted: every supported command. An empty list registers no tool.                                                                                                                            |
-| `allowedDomains` | Hosts the browser may reach. The platform admits them on the task's egress; the tool refuses navigation elsewhere. `*.example.com` admits subdomains only; list `example.com` too for the apex. Omitted: only the platform's default egress hosts. |
-| `profile`        | `none`, `optional` or `required`: whether a task must name a stored browser profile (signed-in cookies). Defaults to `none`.                                                                                                                       |
+| Field            | Meaning                                                                                                                                                                                                                                                                                                                                         |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `commands`       | Allowlist of commands for every agent in the Recipe. Omitted: every supported command. An empty list registers no tool.                                                                                                                                                                                                                         |
+| `allowedDomains` | Hosts the browser may reach, matched case-insensitively. The platform admits them on the task's egress; the tool works only within the hosts both this list and the platform's allow. `*.example.com` admits subdomains only; list `example.com` too for the apex. Omitted: only the platform's default egress hosts. An empty list is invalid. |
+| `profile`        | `none`, `optional` or `required`: whether a task must name a stored browser profile (signed-in cookies). Defaults to `none`.                                                                                                                                                                                                                    |
+
+The session is configured with the hosts both lists allow, and `navigate`
+refuses any other. A link, form, redirect or `run` that lands outside them is
+not followed further: the call that got there fails, and every command but
+`navigate` and `tabs` refuses until that tab is navigated back to an allowed
+host. The request has still been made by then; the platform's egress is what
+stops it reaching a host the platform does not allow.
 
 Unknown or unsupported commands fail at registration, and invalid arguments are
 rejected before the browser is touched.
