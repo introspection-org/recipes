@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { BROWSER_ARGUMENTS } from "../src/browser/arguments.generated.js";
 import { CHANNELS_ARGUMENTS } from "../src/channels/arguments.generated.js";
 import {
   registerChannelTools,
@@ -41,6 +42,7 @@ const GENERATED: Record<string, Record<string, ObjectSchema>> = {
   channels: CHANNELS_ARGUMENTS,
   issues: ISSUES_ARGUMENTS,
   documents: DOCUMENTS_ARGUMENTS,
+  browser: BROWSER_ARGUMENTS,
 };
 
 interface RegisteredTool {

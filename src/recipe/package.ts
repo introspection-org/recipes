@@ -140,7 +140,16 @@ export interface RecipePackageBrowser {
   profile?: "none" | "optional" | "required";
 }
 
-const BROWSER_COMMAND_NAMES = ["observe", "act", "press", "scroll", "navigate", "tabs", "screenshot", "run"];
+const BROWSER_COMMAND_NAMES = [
+  "observe",
+  "act",
+  "press",
+  "scroll",
+  "navigate",
+  "tabs",
+  "screenshot",
+  "run",
+];
 const BROWSER_PROFILE_MODES = ["none", "optional", "required"];
 
 export function recipeChannelPackageName(provider: string): string {
@@ -515,17 +524,27 @@ function sourceShapeFindings(
   return findings;
 }
 
-function browserSourceShapeFindings(value: unknown, packageName: string): RecipeValidationFinding[] {
+function browserSourceShapeFindings(
+  value: unknown,
+  packageName: string,
+): RecipeValidationFinding[] {
   if (value === undefined) return [];
-  const invalid = (message: string) => finding("pi.browser_invalid", message, packageName);
+  const invalid = (message: string) =>
+    finding("pi.browser_invalid", message, packageName);
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return [invalid("package.json#pi.browser must be an object")];
   }
   const browser = value as Record<string, unknown>;
   const findings: RecipeValidationFinding[] = [];
-  const unknown = Object.keys(browser).filter((key) => !["commands", "allowedDomains", "profile"].includes(key));
+  const unknown = Object.keys(browser).filter(
+    (key) => !["commands", "allowedDomains", "profile"].includes(key),
+  );
   if (unknown.length > 0) {
-    findings.push(invalid(`package.json#pi.browser contains unknown field(s): ${unknown.join(", ")}`));
+    findings.push(
+      invalid(
+        `package.json#pi.browser contains unknown field(s): ${unknown.join(", ")}`,
+      ),
+    );
   }
   const uniqueStrings = (list: unknown) =>
     Array.isArray(list) &&
@@ -533,19 +552,43 @@ function browserSourceShapeFindings(value: unknown, packageName: string): Recipe
     new Set(list).size === list.length;
   if (browser.commands !== undefined) {
     if (!uniqueStrings(browser.commands)) {
-      findings.push(invalid("package.json#pi.browser.commands must be an array of unique non-empty strings"));
+      findings.push(
+        invalid(
+          "package.json#pi.browser.commands must be an array of unique non-empty strings",
+        ),
+      );
     } else {
-      const unknownCommands = (browser.commands as string[]).filter((c) => !BROWSER_COMMAND_NAMES.includes(c));
+      const unknownCommands = (browser.commands as string[]).filter(
+        (c) => !BROWSER_COMMAND_NAMES.includes(c),
+      );
       if (unknownCommands.length > 0) {
-        findings.push(invalid(`package.json#pi.browser.commands contains unknown command(s): ${unknownCommands.join(", ")}`));
+        findings.push(
+          invalid(
+            `package.json#pi.browser.commands contains unknown command(s): ${unknownCommands.join(", ")}`,
+          ),
+        );
       }
     }
   }
-  if (browser.allowedDomains !== undefined && !uniqueStrings(browser.allowedDomains)) {
-    findings.push(invalid("package.json#pi.browser.allowedDomains must be an array of unique non-empty strings"));
+  if (
+    browser.allowedDomains !== undefined &&
+    !uniqueStrings(browser.allowedDomains)
+  ) {
+    findings.push(
+      invalid(
+        "package.json#pi.browser.allowedDomains must be an array of unique non-empty strings",
+      ),
+    );
   }
-  if (browser.profile !== undefined && !BROWSER_PROFILE_MODES.includes(browser.profile as string)) {
-    findings.push(invalid(`package.json#pi.browser.profile must be one of: ${BROWSER_PROFILE_MODES.join(", ")}`));
+  if (
+    browser.profile !== undefined &&
+    !BROWSER_PROFILE_MODES.includes(browser.profile as string)
+  ) {
+    findings.push(
+      invalid(
+        `package.json#pi.browser.profile must be one of: ${BROWSER_PROFILE_MODES.join(", ")}`,
+      ),
+    );
   }
   return findings;
 }
@@ -1657,12 +1700,17 @@ function parseProductivity(value: unknown): RecipePackageProductivity[] {
 }
 
 function parseBrowser(value: unknown): RecipePackageBrowser | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return undefined;
   const browser = asRecord(value);
   const profile = stringValue(browser.profile);
   return {
-    ...(Array.isArray(browser.commands) ? { commands: stringArray(browser.commands) } : {}),
-    ...(Array.isArray(browser.allowedDomains) ? { allowedDomains: stringArray(browser.allowedDomains) } : {}),
+    ...(Array.isArray(browser.commands)
+      ? { commands: stringArray(browser.commands) }
+      : {}),
+    ...(Array.isArray(browser.allowedDomains)
+      ? { allowedDomains: stringArray(browser.allowedDomains) }
+      : {}),
     ...(profile && BROWSER_PROFILE_MODES.includes(profile)
       ? { profile: profile as RecipePackageBrowser["profile"] }
       : {}),
