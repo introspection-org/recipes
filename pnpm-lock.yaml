@@ -147,19 +147,19 @@ importers:
         version: 1.10.0(@modelcontextprotocol/sdk@1.29.0(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.2)(zod@4.6.7)
       '@introspection-ai/eval-simulate':
         specifier: '>=0.6.0'
-        version: 0.9.0(@emulators/core@0.13.0)(@emulators/google@0.13.0)(@modelcontextprotocol/client@2.4.0)(typebox@1.4.7)
+        version: 0.9.0(@emulators/core@0.13.0)(@emulators/google@0.13.0)(@modelcontextprotocol/client@2.6.0)(typebox@1.4.7)
       '@introspection-ai/recipes':
         specifier: workspace:*
         version: link:..
       '@introspection-ai/vitest-evals':
         specifier: '>=0.8.0'
-        version: 0.11.0(@introspection-ai/eval-simulate@0.9.0(@emulators/core@0.13.0)(@emulators/google@0.13.0)(@modelcontextprotocol/client@2.4.0)(typebox@1.4.7))(vitest-evals@0.19.0(tinyrainbow@3.2.0)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.0.16(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(zod@4.6.7))(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.0.16(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))
+        version: 0.11.0(@introspection-ai/eval-simulate@0.9.0(@emulators/core@0.13.0)(@emulators/google@0.13.0)(@modelcontextprotocol/client@2.6.0)(typebox@1.4.7))(vitest-evals@0.19.0(tinyrainbow@3.2.0)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.0.16(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(zod@4.6.7))(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.0.16(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))
       '@introspection-sdk/introspection-node':
         specifier: '>=0.60.0'
         version: 0.60.0(@earendil-works/pi-agent-core@1.10.0(@modelcontextprotocol/sdk@1.29.0(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.2)(zod@4.6.7))(@earendil-works/pi-ai@1.10.0(@modelcontextprotocol/sdk@1.29.0(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.2)(zod@4.6.7))(@opentelemetry/api-logs@0.221.0)(@opentelemetry/core@2.10.0(@opentelemetry/api@1.10.0))(@opentelemetry/resources@2.10.0(@opentelemetry/api@1.10.0))(@opentelemetry/sdk-logs@0.221.0(@opentelemetry/api@1.10.0))(@opentelemetry/semantic-conventions@1.45.0)(zod@4.6.7)
       '@modelcontextprotocol/client':
         specifier: ^2.3.1
-        version: 2.4.0
+        version: 2.6.0
       '@toon-format/toon':
         specifier: ^4.4.0
         version: 4.4.0
@@ -907,8 +907,8 @@ packages:
   '@mixmark-io/domino@2.2.0':
     resolution: {integrity: sha512-Y28PR25bHXUg88kCV7nivXrP2Nj2RueZ3/l/jdx6J9f8J4nsEGcgX0Qe6lt7Pa+J79+kPiJU3LguR6O/6zrLOw==}
 
-  '@modelcontextprotocol/client@2.4.0':
-    resolution: {integrity: sha512-LgrD2OphHuG12vfKFKz6SOnq7bKHQmhGJIAYdD+MZBn2npHEyry6uD8zvktodtl5CQM85MO0anUyD9JwmUmxww==}
+  '@modelcontextprotocol/client@2.6.0':
+    resolution: {integrity: sha512-I7lOxh0EitQQ8NkzuA7uQ5iF2adnJerxi0TVoLm5ARl7SnlrzpxeO6oH5QjedITWgndGT/j1gJJeUDLbqPOY3A==}
     engines: {node: '>=20'}
 
   '@modelcontextprotocol/core@2.3.1':
@@ -917,6 +917,10 @@ packages:
 
   '@modelcontextprotocol/core@2.4.0':
     resolution: {integrity: sha512-z8QBKqdfXLPzkLQuG4xp8hrVEMm1PZ1IgxMN2sMbJiFiAKOWXnAzogXn2W4aqIBlP1ea6U5yiqVquvUNM1Cj6Q==}
+    engines: {node: '>=20'}
+
+  '@modelcontextprotocol/core@2.6.0':
+    resolution: {integrity: sha512-FQ6rdYfD52Nn+wQCUYi+QpHNvFfiBobEcWyUYsWCo4gbmwHoaDwaTTjRQccRW7d4MtfQgdG1JlNlkGh5OzR5bA==}
     engines: {node: '>=20'}
 
   '@modelcontextprotocol/sdk@1.29.0':
@@ -964,6 +968,10 @@ packages:
 
   '@opentelemetry/api@1.10.0':
     resolution: {integrity: sha512-lMkyes8iHrG+mk6WH7X70MdCLI2RS0FwNBY1PyQ8UemaijE2m5mv5A0Niy3HtbYTFrgkUEQjFMXmSAk2hQDuPQ==}
+    engines: {node: '>=8.0.0'}
+
+  '@opentelemetry/api@1.9.1':
+    resolution: {integrity: sha512-gLyJlPHPZYdAk1JENA9LeHejZe1Ti77/pTeFm/nMXmQH/HFZlcS/O2XJB+L8fkbrNSqhdtlvjBVjxwUYanNH5Q==}
     engines: {node: '>=8.0.0'}
 
   '@opentelemetry/core@2.10.0':
@@ -2514,9 +2522,6 @@ packages:
     resolution: {integrity: sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ==}
     hasBin: true
 
-  jose@6.2.14:
-    resolution: {integrity: sha512-3JasLuki1NRLQvY4wCoC37KZk4qxoBx2k2aFqLxT84IezqW0bkJKnNtxnZj/Fu1xsQivoc/lytxaRHJoGLjJ1A==}
-
   jose@6.2.18:
     resolution: {integrity: sha512-doV4thUwgkrycJH4yLeqwTGIIZphHl+pk7CPReuMIhYhncmgzdko85MaCG4YQFTxqMFr1/oEH32tZuKKovcDEg==}
 
@@ -2940,10 +2945,6 @@ packages:
   picomatch@4.0.7:
     resolution: {integrity: sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==}
     engines: {node: '>=12'}
-
-  pkce-challenge@5.0.1:
-    resolution: {integrity: sha512-wQ0b/W4Fr01qtpHlqSqspcj3EhBvimsdh0KlHhH8HRZnMsEa0ea2fTULOXOS9ccQr3om+GcGRk4e+isrZWV8qQ==}
-    engines: {node: '>=16.20.0'}
 
   pkce-challenge@5.0.2:
     resolution: {integrity: sha512-vCc54+qyIfKC5e2UN28AZKElwqjLINgiIV3RKI8pDu93TjaAJoB3QrgMzEBouy8yOKsXVXdAinO1QArJf9x5WA==}
@@ -4137,7 +4138,7 @@ snapshots:
 
   '@iarna/toml@2.2.5': {}
 
-  '@introspection-ai/eval-simulate@0.9.0(@emulators/core@0.13.0)(@emulators/google@0.13.0)(@modelcontextprotocol/client@2.4.0)(typebox@1.4.7)':
+  '@introspection-ai/eval-simulate@0.9.0(@emulators/core@0.13.0)(@emulators/google@0.13.0)(@modelcontextprotocol/client@2.6.0)(typebox@1.4.7)':
     dependencies:
       '@modelcontextprotocol/server': 2.3.1
       '@toon-format/toon': 2.3.1
@@ -4147,14 +4148,14 @@ snapshots:
     optionalDependencies:
       '@emulators/core': 0.13.0
       '@emulators/google': 0.13.0
-      '@modelcontextprotocol/client': 2.4.0
+      '@modelcontextprotocol/client': 2.6.0
 
-  '@introspection-ai/vitest-evals@0.11.0(@introspection-ai/eval-simulate@0.9.0(@emulators/core@0.13.0)(@emulators/google@0.13.0)(@modelcontextprotocol/client@2.4.0)(typebox@1.4.7))(vitest-evals@0.19.0(tinyrainbow@3.2.0)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.0.16(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(zod@4.6.7))(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.0.16(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))':
+  '@introspection-ai/vitest-evals@0.11.0(@introspection-ai/eval-simulate@0.9.0(@emulators/core@0.13.0)(@emulators/google@0.13.0)(@modelcontextprotocol/client@2.6.0)(typebox@1.4.7))(vitest-evals@0.19.0(tinyrainbow@3.2.0)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.0.16(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(zod@4.6.7))(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.0.16(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))':
     dependencies:
       vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.0.16(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vitest-evals: 0.19.0(tinyrainbow@3.2.0)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.0.16(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(zod@4.6.7)
     optionalDependencies:
-      '@introspection-ai/eval-simulate': 0.9.0(@emulators/core@0.13.0)(@emulators/google@0.13.0)(@modelcontextprotocol/client@2.4.0)(typebox@1.4.7)
+      '@introspection-ai/eval-simulate': 0.9.0(@emulators/core@0.13.0)(@emulators/google@0.13.0)(@modelcontextprotocol/client@2.6.0)(typebox@1.4.7)
 
   '@introspection-sdk/http@0.60.0(@opentelemetry/api-logs@0.221.0)(@opentelemetry/api@1.10.0)(@opentelemetry/sdk-logs@0.221.0(@opentelemetry/api@1.10.0))':
     dependencies:
@@ -4242,14 +4243,15 @@ snapshots:
 
   '@mixmark-io/domino@2.2.0': {}
 
-  '@modelcontextprotocol/client@2.4.0':
+  '@modelcontextprotocol/client@2.6.0':
     dependencies:
-      '@modelcontextprotocol/core': 2.4.0
-      cross-spawn: 7.0.6
+      '@modelcontextprotocol/core': 2.6.0
+      '@opentelemetry/api': 1.9.1
+      cross-spawn: 7.1.2
       eventsource: 3.0.7
       eventsource-parser: 3.1.1
-      jose: 6.2.14
-      pkce-challenge: 5.0.1
+      jose: 6.3.1
+      pkce-challenge: 5.0.2
       zod: 4.6.7
 
   '@modelcontextprotocol/core@2.3.1':
@@ -4257,6 +4259,10 @@ snapshots:
       zod: 4.6.7
 
   '@modelcontextprotocol/core@2.4.0':
+    dependencies:
+      zod: 4.6.7
+
+  '@modelcontextprotocol/core@2.6.0':
     dependencies:
       zod: 4.6.7
 
@@ -4319,6 +4325,8 @@ snapshots:
       '@opentelemetry/api': 1.10.0
 
   '@opentelemetry/api@1.10.0': {}
+
+  '@opentelemetry/api@1.9.1': {}
 
   '@opentelemetry/core@2.10.0(@opentelemetry/api@1.10.0)':
     dependencies:
@@ -5735,12 +5743,9 @@ snapshots:
 
   jiti@2.7.0: {}
 
-  jose@6.2.14: {}
-
   jose@6.2.18: {}
 
-  jose@6.3.1:
-    optional: true
+  jose@6.3.1: {}
 
   js-yaml@4.3.2:
     dependencies:
@@ -6153,10 +6158,7 @@ snapshots:
 
   picomatch@4.0.7: {}
 
-  pkce-challenge@5.0.1: {}
-
-  pkce-challenge@5.0.2:
-    optional: true
+  pkce-challenge@5.0.2: {}
 
   playwright-core@1.65.2: {}
 
