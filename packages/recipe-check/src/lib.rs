@@ -1886,6 +1886,25 @@ fn validate_provider_options(
 const BROWSER_COMMANDS: [&str; 8] = ["observe", "act", "press", "scroll", "navigate", "tabs", "screenshot", "run"];
 const BROWSER_PROFILE_MODES: [&str; 3] = ["none", "optional", "required"];
 
+/// A `pi.browser.allowedDomains` entry as the tool matches it: trimmed,
+/// lowercase, without a trailing dot (`src/browser/domains.ts`).
+fn normalize_browser_domain(entry: &str) -> String {
+    let entry = entry.trim().to_ascii_lowercase();
+    entry.strip_suffix('.').map(str::to_owned).unwrap_or(entry)
+}
+
+/// A host name, or `*.` and a host name, which admits subdomains only.
+fn is_browser_domain_pattern(entry: &str) -> bool {
+    let host = entry.strip_prefix("*.").unwrap_or(entry);
+    host.split('.').all(|label| {
+        let bytes = label.as_bytes();
+        !bytes.is_empty()
+            && bytes.iter().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-')
+            && bytes[0] != b'-'
+            && bytes[bytes.len() - 1] != b'-'
+    })
+}
+
 fn validate_browser_config(value: &JsonValue, ctx: &mut CheckContext) {
     let Some(browser) = value.as_object() else {
         ctx.error(
@@ -1924,9 +1943,27 @@ fn validate_browser_config(value: &JsonValue, ctx: &mut CheckContext) {
             }
         }
     }
-    if browser.get("allowedDomains").is_some_and(|value| !unique_strings(value)) {
-        ctx.error("pi.browser_invalid", PACKAGE_JSON,
-            "package.json#pi.browser.allowedDomains must be an array of unique non-empty strings", Some("list host names, or *.host for subdomains"));
+    if let Some(domains) = browser.get("allowedDomains") {
+        let normalized: Option<Vec<String>> = domains
+            .as_array()
+            .map(|values| values.iter().map(|value| value.as_str().map(normalize_browser_domain).unwrap_or_default()).collect());
+        let unique = normalized.as_ref().is_some_and(|entries| {
+            let mut seen = BTreeSet::new();
+            entries.iter().all(|entry| !entry.is_empty() && seen.insert(entry.as_str()))
+        });
+        if !unique {
+            ctx.error("pi.browser_invalid", PACKAGE_JSON,
+                "package.json#pi.browser.allowedDomains must be an array of unique non-empty host names, compared case-insensitively",
+                Some("list host names, or *.host for subdomains"));
+        } else {
+            let malformed: Vec<String> =
+                normalized.into_iter().flatten().filter(|entry| !is_browser_domain_pattern(entry)).collect();
+            if !malformed.is_empty() {
+                ctx.error("pi.browser_invalid", PACKAGE_JSON,
+                    format!("package.json#pi.browser.allowedDomains entries must be a host name or *.host name, without a scheme, port or path: {}", malformed.join(", ")),
+                    Some("list host names, or *.host for subdomains"));
+            }
+        }
     }
     if browser.get("profile").is_some_and(|value| !value.as_str().is_some_and(|mode| BROWSER_PROFILE_MODES.contains(&mode))) {
         ctx.error("pi.browser_invalid", PACKAGE_JSON,
@@ -7672,6 +7709,11 @@ mod tests {
             (json!({ "commands": ["observe", "observe"] }), false),
             (json!({ "commands": ["teleport"] }), false),
             (json!({ "allowedDomains": [""] }), false),
+            (json!({ "allowedDomains": [" APP.example.com", "*.Shop.TEST."] }), true),
+            (json!({ "allowedDomains": ["app.example.com", "APP.example.com"] }), false),
+            (json!({ "allowedDomains": ["https://app.example.com"] }), false),
+            (json!({ "allowedDomains": ["app.example.com:443"] }), false),
+            (json!({ "allowedDomains": ["*"] }), false),
             (json!({ "profile": "sometimes" }), false),
             (json!({ "backend": "sidecar" }), false),
         ] {

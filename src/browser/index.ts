@@ -7,6 +7,9 @@ import {
   commandVariant,
 } from "../command-parameters.js";
 import { BROWSER_ARGUMENTS } from "./arguments.generated.js";
+import { hostAllowed, normalizeDomain } from "./domains.js";
+
+export { hostAllowed } from "./domains.js";
 
 /**
  * The `browser` tool: one tool with a `command` discriminator, shaped like
@@ -52,7 +55,7 @@ export function resolveBrowserConfig(
   if (!cdpUrl) return null;
   const allowedDomains = (env.INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS ?? "")
     .split(",")
-    .map((d) => d.trim())
+    .map(normalizeDomain)
     .filter(Boolean);
   const jevUrl = env.INTROSPECTION_TASK_BROWSER_JEV_URL?.trim();
   const jevManaged =
@@ -140,21 +143,6 @@ const ACT_TARGET = {
   ],
 };
 
-export function hostAllowed(url: string, allowed: readonly string[]): boolean {
-  if (allowed.length === 0) return true;
-  let host: string;
-  try {
-    host = new URL(url).hostname;
-  } catch {
-    return false;
-  }
-  return allowed.some((pattern) =>
-    pattern.startsWith("*.")
-      ? host === pattern.slice(2) || host.endsWith(pattern.slice(1))
-      : host === pattern,
-  );
-}
-
 function toolResult(details: unknown) {
   const shot = details as {
     mime_type?: string;
@@ -216,7 +204,7 @@ export function registerBrowserTool(
     }
   }
   if (selected.length === 0) return;
-  const recipeDomains = options.allowedDomains ?? [];
+  const recipeDomains = (options.allowedDomains ?? []).map(normalizeDomain);
   const loadAgent = options.loadAgent ?? loadBrowserAgent;
 
   let tool:

@@ -29,6 +29,7 @@ import {
   type IssuesOptionsSchema,
   type IssuesProviderOptions,
 } from "../issues/types.js";
+import { isDomainPattern, normalizeDomain } from "../browser/domains.js";
 import { PRODUCTIVITY_COMMANDS } from "../productivity/types.js";
 import { SEARCH_PROVIDER_IDS } from "../search/types.js";
 import {
@@ -134,7 +135,7 @@ export interface RecipePackageChannel {
 export interface RecipePackageBrowser {
   /** Allowlist of `browser` commands; absent means every supported command. */
   commands?: string[];
-  /** Hosts the browser may load (`*.example.com` includes the apex). */
+  /** Hosts the browser may load, normalized; `*.example.com` admits subdomains only. */
   allowedDomains?: string[];
   /** Whether a task must, may, or must not name a browser profile. */
   profile?: "none" | "optional" | "required";
@@ -570,15 +571,28 @@ function browserSourceShapeFindings(
       }
     }
   }
-  if (
-    browser.allowedDomains !== undefined &&
-    !uniqueStrings(browser.allowedDomains)
-  ) {
-    findings.push(
-      invalid(
-        "package.json#pi.browser.allowedDomains must be an array of unique non-empty strings",
-      ),
-    );
+  if (browser.allowedDomains !== undefined) {
+    const domains = Array.isArray(browser.allowedDomains)
+      ? browser.allowedDomains.map((entry) =>
+          typeof entry === "string" ? normalizeDomain(entry) : "",
+        )
+      : undefined;
+    if (!domains || !uniqueStrings(domains)) {
+      findings.push(
+        invalid(
+          "package.json#pi.browser.allowedDomains must be an array of unique non-empty host names, compared case-insensitively",
+        ),
+      );
+    } else {
+      const malformed = domains.filter((entry) => !isDomainPattern(entry));
+      if (malformed.length > 0) {
+        findings.push(
+          invalid(
+            `package.json#pi.browser.allowedDomains entries must be a host name or *.host name, without a scheme, port or path: ${malformed.join(", ")}`,
+          ),
+        );
+      }
+    }
   }
   if (
     browser.profile !== undefined &&
@@ -1709,7 +1723,15 @@ function parseBrowser(value: unknown): RecipePackageBrowser | undefined {
       ? { commands: stringArray(browser.commands) }
       : {}),
     ...(Array.isArray(browser.allowedDomains)
-      ? { allowedDomains: stringArray(browser.allowedDomains) }
+      ? {
+          allowedDomains: [
+            ...new Set(
+              stringArray(browser.allowedDomains)
+                .map(normalizeDomain)
+                .filter(Boolean),
+            ),
+          ],
+        }
       : {}),
     ...(profile && BROWSER_PROFILE_MODES.includes(profile)
       ? { profile: profile as RecipePackageBrowser["profile"] }

@@ -112,9 +112,23 @@ describe("resolveBrowserConfig", () => {
   it("matches hosts and wildcards", () => {
     expect(hostAllowed("https://x.test", [])).toBe(true);
     expect(hostAllowed("https://eu.shop.test/a", ["*.shop.test"])).toBe(true);
-    expect(hostAllowed("https://shop.test/", ["*.shop.test"])).toBe(true);
     expect(hostAllowed("https://evilshop.test/", ["*.shop.test"])).toBe(false);
     expect(hostAllowed("nope", ["a.test"])).toBe(false);
+  });
+
+  it("does not admit the apex through a wildcard", () => {
+    expect(hostAllowed("https://shop.test/", ["*.shop.test"])).toBe(false);
+    expect(hostAllowed("https://shop.test./", ["*.shop.test"])).toBe(false);
+    expect(
+      hostAllowed("https://shop.test/", ["*.shop.test", "shop.test"]),
+    ).toBe(true);
+  });
+
+  it("matches entries case- and whitespace-insensitively", () => {
+    expect(hostAllowed("https://APP.example.com/", [" App.Example.COM "])).toBe(
+      true,
+    );
+    expect(hostAllowed("https://eu.shop.test./", ["*.SHOP.test."])).toBe(true);
   });
 });
 
@@ -268,6 +282,23 @@ describe("browser tool", () => {
     expect(act?.anyOf).toBeDefined();
   });
 
+  it("never navigates to the apex a Recipe's wildcard leaves out", async () => {
+    const agent = agentModule();
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, {
+      env: {
+        ...ENV,
+        INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS: "shop.test,*.shop.test",
+      },
+      allowedDomains: ["*.SHOP.test"],
+      loadAgent: async () => agent.module,
+    });
+    await exec(pi, { command: "navigate", url: "https://eu.shop.test/" });
+    await expect(
+      exec(pi, { command: "navigate", url: "https://shop.test/" }),
+    ).rejects.toThrow(/outside this Recipe's allowed domains/);
+  });
+
   it("applies the Recipe's allowed domains on navigate", async () => {
     const agent = agentModule();
     const pi = createMockExtensionAPI();
@@ -403,8 +434,26 @@ describe("pi.browser declaration", () => {
       allowedDomains: ["app.example.com"],
       profile: "required",
     });
+    expect(
+      readPiPackageManifest(
+        recipe({ allowedDomains: [" APP.Example.com ", "*.Shop.TEST."] }),
+      ).browser,
+    ).toEqual({ allowedDomains: ["app.example.com", "*.shop.test"] });
     expect(readPiPackageManifest(recipe({})).browser).toEqual({});
     expect(readPiPackageManifest(recipe(undefined)).browser).toBeUndefined();
+  });
+
+  it("accepts host names in any case, and wildcards", () => {
+    const report = validatePiPackageManifest(
+      readPiPackageManifest(
+        recipe({
+          allowedDomains: [" APP.example.com", "*.shop.test", "localhost"],
+        }),
+      ),
+    );
+    expect(
+      report.findings.filter((f) => f.code === "pi.browser_invalid"),
+    ).toEqual([]);
   });
 
   it("reports malformed declarations", async () => {
@@ -413,6 +462,13 @@ describe("pi.browser declaration", () => {
       [{ commands: ["teleport"] }, "unknown command(s): teleport"],
       [{ commands: ["act", "act"] }, "unique non-empty strings"],
       [{ allowedDomains: [""] }, "allowedDomains must be"],
+      [
+        { allowedDomains: ["app.example.com", " APP.example.com"] },
+        "compared case-insensitively",
+      ],
+      [{ allowedDomains: ["https://app.example.com"] }, "without a scheme"],
+      [{ allowedDomains: ["app.example.com:443"] }, "without a scheme"],
+      [{ allowedDomains: ["*"] }, "without a scheme"],
       [{ profile: "sometimes" }, "profile must be one of"],
       [{ backend: "sidecar" }, "unknown field(s): backend"],
     ] as const) {
