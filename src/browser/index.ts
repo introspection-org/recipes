@@ -129,6 +129,17 @@ const DESCRIPTIONS: Record<BrowserCommandId, string> = {
     "It returns the result, or stops and returns the trajectory so you can continue with observe and act.",
 };
 
+/**
+ * A type cannot say "element, or both x and y", so the act variant carries it
+ * as alternatives of required fields; a point is only ever clicked.
+ */
+const ACT_TARGET = {
+  anyOf: [
+    { required: ["element"] },
+    { required: ["x", "y"], properties: { action: { const: "click" } } },
+  ],
+};
+
 export function hostAllowed(url: string, allowed: readonly string[]): boolean {
   if (allowed.length === 0) return true;
   let host: string;
@@ -257,7 +268,10 @@ export function registerBrowserTool(
     const schema = BROWSER_ARGUMENTS[command];
     return {
       line: `${commandSignature(command, schema)}: ${DESCRIPTIONS[command]}`,
-      schema: commandVariant(command, schema, DESCRIPTIONS[command]),
+      schema: {
+        ...commandVariant(command, schema, DESCRIPTIONS[command]),
+        ...(command === "act" ? ACT_TARGET : {}),
+      },
     };
   });
   const parameters = commandParameters(
@@ -276,6 +290,16 @@ export function registerBrowserTool(
       if (!Check(parameters, params)) {
         throw new Error(
           "Invalid browser command or arguments; follow the command schema.",
+        );
+      }
+      const input: Record<string, unknown> = params;
+      if (
+        input.command === "act" &&
+        input.element !== undefined &&
+        (input.x !== undefined || input.y !== undefined)
+      ) {
+        throw new Error(
+          "act takes an element or x and y, not both; follow the command schema.",
         );
       }
       return toolResult(await (await ready()).call(params));

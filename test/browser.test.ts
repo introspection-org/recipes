@@ -238,6 +238,36 @@ describe("browser tool", () => {
     );
   });
 
+  it("requires act to name an element, or both x and y to click", async () => {
+    const agent = agentModule();
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, { env: ENV, loadAgent: async () => agent.module });
+    for (const input of [
+      { command: "act", action: "click" },
+      { command: "act", action: "click", x: 10 },
+      { command: "act", action: "click", y: 20 },
+      { command: "act", action: "type", text: "hi", x: 10, y: 20 },
+      { command: "act", action: "click", element: "el_a_1", x: 10, y: 20 },
+    ]) {
+      await expect(exec(pi, input), JSON.stringify(input)).rejects.toThrow(
+        /follow the command schema/,
+      );
+    }
+    expect(agent.calls).toEqual([]);
+    await exec(pi, { command: "act", action: "click", x: 10, y: 20 });
+    await exec(pi, { command: "act", action: "type", element: "el_a_1" });
+    expect(agent.calls).toHaveLength(2);
+    const act = (
+      tool(pi).parameters as {
+        anyOf: Array<{
+          properties: { command: { const: string } };
+          anyOf?: unknown;
+        }>;
+      }
+    ).anyOf.find((variant) => variant.properties.command.const === "act");
+    expect(act?.anyOf).toBeDefined();
+  });
+
   it("applies the Recipe's allowed domains on navigate", async () => {
     const agent = agentModule();
     const pi = createMockExtensionAPI();
