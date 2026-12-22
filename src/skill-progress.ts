@@ -26,8 +26,8 @@ import type {
 
 import { skillName } from "./recipe/skills.js";
 
-/** Introspection's mark (two concentric squares) and name, at the front of the footer line. */
-const BRAND = "⧈ Introspection";
+/** Introspection's mark (two concentric squares) and name, at the front of the footer line when the agent declares no `brand`. */
+const DEFAULT_BRAND = "⧈ Introspection";
 
 /** The current step's mark while the clock is paused for the person, in place of ▸. */
 const PAUSED_MARK = "⏸";
@@ -86,7 +86,33 @@ export type RecipeSkills = {
   phases?: readonly string[];
   /** The skills a phase names as its steps, for a phase that lists them rather than matching by prefix. */
   phaseSkills?: PhaseSkills;
+  /** The footer's lead, shown as written: the agent's `brand`; `⧈ Introspection` without one. */
+  brand?: string;
 };
+
+/**
+ * What the footer needs of a resolved agent: its skills and phases, and its
+ * name, the agent's own `brand` or one inherited through `from`.
+ */
+export function footerSkills(agent: {
+  readonly definition: {
+    readonly skills: readonly string[];
+    readonly phases?: readonly string[];
+    readonly phaseSkills?: PhaseSkills;
+    readonly brand?: string;
+  };
+  readonly skillPaths: readonly string[];
+  readonly recipeDir: string;
+}): RecipeSkills {
+  const brand = agent.definition.brand;
+  return {
+    names: agent.definition.skills,
+    folders: skillFolders(agent.skillPaths, agent.recipeDir),
+    phases: agent.definition.phases,
+    phaseSkills: agent.definition.phaseSkills,
+    ...(brand ? { brand } : {}),
+  };
+}
 
 /** Each declared phase that lists its steps, by name: `{ check: [ar-connect, ar-scan] }`. */
 export type PhaseSkills = Readonly<Record<string, readonly string[]>>;
@@ -145,7 +171,7 @@ function helperLabel(skill: string): string {
 }
 
 /** Each skill's name by its folder, for the skills whose `name` isn't their folder's. */
-export function skillFolders(
+function skillFolders(
   skillPaths: readonly string[],
   recipeDir: string,
 ): Map<string, string> {
@@ -525,7 +551,7 @@ export function registerSkillProgress(
     shown = ctx;
     ctx.ui.setStatus(
       STEP_STATUS_KEY,
-      `${BRAND} ${positionLine(current.at, current.skills, [agents?.summary?.(), elapsed(worked())].filter(Boolean).join(" · "), runningSince === undefined)}`,
+      `${current.skills.brand ?? DEFAULT_BRAND} ${positionLine(current.at, current.skills, [agents?.summary?.(), elapsed(worked())].filter(Boolean).join(" · "), runningSince === undefined)}`,
     );
     stop ??= every(() => {
       if (shown) show(shown);

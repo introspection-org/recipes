@@ -151,6 +151,21 @@ agent's `skills`. It changes only what Pi's footer shows: the phase of the
 step skill last read, with the agent's other skills shown as helpers. See
 [Where the agent is](pi-extension.md#where-the-agent-is).
 
+`brand` MAY name the product Pi's footer shows while this agent runs, in place
+of `⧈ Introspection`, for a Recipe shipped to people who know it by its own
+name:
+
+```yaml
+name: agent
+brand: Acme Travel
+```
+
+It MUST be a string that, trimmed, has 1 to 32 characters and no control
+characters. It is shown as written, without Introspection's ⧈ mark, so it MAY
+include its own glyph (`◆ Acme Travel`). A derived agent inherits it through
+`from`. Like `phases`, it changes only the footer, never telemetry, artifacts
+or the agent's identity.
+
 Recipe-authored configuration uses `snake_case`. `ai.options` is normalized at
 the Pi boundary to Pi's camelCase portable `streamSimple` request options, so
 newly added portable Pi options do not require a Recipe schema release. It is

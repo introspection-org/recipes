@@ -186,6 +186,8 @@ export interface RecipeAgentDefinition {
   name: string;
   from?: string;
   description?: string;
+  /** The name Pi's footer leads with while this agent runs, as written, in place of `⧈ Introspection`. */
+  brand?: string;
   model?: {
     name?: string;
     thinkingLevel?: string;
@@ -225,6 +227,7 @@ export interface RecipeAgentDefinition {
 
 export type RecipeAgentConfigField =
   | "description"
+  | "brand"
   | "model"
   | "ai"
   | "session"
@@ -261,6 +264,7 @@ const AGENT_YAML_KEYS = new Set([
   "name",
   "from",
   "description",
+  "brand",
   "model",
   "ai",
   "session",
@@ -361,6 +365,23 @@ function isNonEmptyStringArray(value: unknown): value is string[] {
   );
 }
 
+/** The longest `brand` an agent may declare, so the footer keeps room for the step. */
+const MAX_BRAND_LENGTH = 32;
+
+/**
+ * A `brand`, trimmed: a plain string of 1 to {@link MAX_BRAND_LENGTH}
+ * characters with no control characters. Undefined for anything else.
+ */
+function parseBrand(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const brand = value.trim();
+  return brand &&
+    [...brand].length <= MAX_BRAND_LENGTH &&
+    !/\p{Cc}/u.test(brand)
+    ? brand
+    : undefined;
+}
+
 function invalidAgentField(data: Record<string, unknown>): string | undefined {
   if (!Object.hasOwn(data, "name")) {
     return "name is required";
@@ -413,6 +434,9 @@ function invalidAgentField(data: Record<string, unknown>): string | undefined {
     typeof data.description !== "string"
   ) {
     return "description must be a string";
+  }
+  if (Object.hasOwn(data, "brand") && parseBrand(data.brand) === undefined) {
+    return `brand must be a non-empty string of at most ${MAX_BRAND_LENGTH} characters, without control characters`;
   }
   if (Object.hasOwn(data, "phases")) {
     const invalid = invalidPhases(data.phases);
@@ -895,6 +919,7 @@ function readRecipeAgentSources(
         from: typeof data.from === "string" ? data.from : undefined,
         description:
           typeof data.description === "string" ? data.description : undefined,
+        brand: parseBrand(data.brand),
         model: modelProjection(modelConfig),
         modelConfig,
         sessionConfig,
@@ -919,6 +944,7 @@ function readRecipeAgentSources(
           : {}),
         declaredFields: [
           "description",
+          "brand",
           "model",
           "ai",
           "session",
@@ -1021,6 +1047,9 @@ function definitionsFromSources(
       name: raw.name,
       ...(raw.from ? { from: raw.from } : {}),
       description: raw.description ?? base?.description,
+      ...((raw.brand ?? base?.brand)
+        ? { brand: raw.brand ?? base?.brand }
+        : {}),
       model: modelProjection(modelConfig),
       ...(modelConfig ? { modelConfig } : {}),
       ...(sessionConfig ? { sessionConfig } : {}),

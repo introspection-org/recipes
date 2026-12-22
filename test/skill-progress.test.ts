@@ -339,6 +339,23 @@ describe("where the agent is", () => {
       return { ...f, read };
     };
 
+    it("names the footer by the Recipe's brand, Introspection without one", () => {
+      const branded = harness({ ...listed, brand: "Acme Travel" });
+      const ctx = branded.ctx();
+      branded.progress.resume(ctx as any);
+      branded.handlers.get("agent_start")!({}, ctx);
+      branded.handlers.get("tool_result")!(
+        { toolName: "read", input: { path: "/x/skills/ar-connect/SKILL.md" } },
+        ctx,
+      );
+      expect(branded.statuses.at(-1)).toBe(
+        "Acme Travel check ▸ connect ○ scan ○ review ○ fix · 00:00",
+      );
+      expect(working("ar-connect").statuses.at(-1)).toBe(
+        "⧈ Introspection check ▸ connect ○ scan ○ review ○ fix · 00:00",
+      );
+    });
+
     it("shows only the listed skills as steps, named without their shared prefix", () => {
       const f = working("ar-connect", "ar-scan");
       expect(f.statuses.at(-1)).toBe(

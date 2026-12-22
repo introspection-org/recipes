@@ -1,6 +1,6 @@
 import {
+  footerSkills,
   registerSkillProgress,
-  skillFolders,
   type RecipeSkills,
 } from "./skill-progress.js";
 import { contextToolNames, piContextManagement } from "./context/index.js";
@@ -2346,12 +2346,7 @@ export function createRecipesExtension(
         if (!resolved) return undefined;
         let skills = skillsByRecipe.get(resolved);
         if (!skills) {
-          skills = {
-            names: resolved.definition.skills,
-            folders: skillFolders(resolved.skillPaths, resolved.recipeDir),
-            phases: resolved.definition.phases,
-            phaseSkills: resolved.definition.phaseSkills,
-          };
+          skills = footerSkills(resolved);
           skillsByRecipe.set(resolved, skills);
         }
         return skills;
