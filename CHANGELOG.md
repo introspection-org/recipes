@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.77.0](https://github.com/introspection-org/recipes/compare/v0.76.0...v0.77.0) (2026-12-22)
+
+
+### Features
+
+* let an agent name itself in Pi's footer with brand ([#710](https://github.com/introspection-org/recipes/issues/710)) ([8691784](https://github.com/introspection-org/recipes/commit/8691784e497da08887430dcbe6368c2cbdb9cbe8))
+
 ## [0.76.0](https://github.com/introspection-org/recipes/compare/v0.75.0...v0.76.0) (2026-12-20)
 
 
