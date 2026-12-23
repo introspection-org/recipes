@@ -68,6 +68,7 @@ import {
   type ApiLocalConfig,
   type RecipeSessionApiBindings,
 } from "./api-bindings.js";
+import { assertBrowserDecision } from "./browser/decision.js";
 import { loadRecipeConnectors } from "./connector-tools.js";
 import {
   activateRecipePython,
@@ -1021,6 +1022,7 @@ async function createSessionForAgent(
         ...(recipe.wildcardTools
           ? { wildcardTools: recipe.wildcardTools }
           : {}),
+        decision: recipe.modelConfig?.decision,
       },
     );
     // Bound hosts must be in front of the fetch before the factories run in
@@ -1224,6 +1226,7 @@ async function createSessionForAgent(
     if (!selectedModel) {
       throw new RecipeModelError(modelSpec);
     }
+    await assertBrowserDecision(services.modelRuntime, recipe);
     model = cloneModelForRecipe(selectedModel);
     applyRecipeAgentModelConfigToModel(model, recipe.modelConfig);
     let sessionModel = model;

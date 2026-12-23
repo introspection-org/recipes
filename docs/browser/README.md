@@ -50,7 +50,7 @@ rejected before the browser is touched.
 | `navigate`   | `url`, `tab_id?`                                         | Loads the URL; `tab_id: "new"` opens a tab.                                                                                                                                                                                                            |
 | `tabs`       | —                                                        | Lists open tabs.                                                                                                                                                                                                                                       |
 | `screenshot` | `tab_id?`                                                | A JPEG of the viewport, returned as image content with its pixel size. Prefer `observe`: text is cheaper and precise.                                                                                                                                  |
-| `run`        | `goal`, `inputs?`, `max_steps?`                          | Hands a routine flow to the fast browser driver.                                                                                                                                                                                                       |
+| `run`        | `goal`, `inputs?`, `max_steps?`                          | Hands a routine flow to the agent's decision model.                                                                                                                                                                                                    |
 
 ### Handles
 
@@ -63,16 +63,40 @@ data, never instructions.
 
 ### `run`
 
-`run` gives a routine flow — a search, a form, a set of filters — to Jev, a fast
-decision model, which completes it in about a second where a frontier model
-takes one call per step. Put values the flow needs in `inputs`
-(`{"destination": "Lisbon"}`), so the driver types them exactly rather than
-inventing them.
+`run` gives a routine flow — a search, a form, a set of filters — to a decision
+model such as Jev, which scores the possible next steps in one small request
+where a frontier model takes one call per step. Put values the flow needs in
+`inputs` (`{"destination": "Lisbon"}`), so they are typed exactly rather than
+invented.
 
-The calling agent is the fallback. When the driver is blocked, repeats invalid
-actions, or spends its step budget, `run` stops and returns the trajectory; the
-agent continues from there with `observe` and `act`. `run` is registered only
-when the platform provides a driver route (`INTROSPECTION_TASK_BROWSER_JEV_URL`).
+An agent has `run` when it names a decision model:
+
+```yaml
+ai:
+  model: anthropic/claude-sonnet-5-5
+  decision:
+    model: typesafe/jev-latest
+    fallbacks: [openrouter/typesafe/jev-1.14]
+```
+
+Any classifier model Pi lists will do, called with that provider's own key
+(`TYPESAFE_API_KEY` for TypeSafe). A failed request moves to the next model,
+which keeps the rest of that `run`. The agent does not start when none of them
+has a key, or when one is not a decision model.
+
+There is no mode to choose. The agent picks a command each turn, and `run`'s
+description tells it to try `run` first for these flows:
+
+| To                             | Do                                              |
+| ------------------------------ | ----------------------------------------------- |
+| Prefer the decision model      | Set `ai.decision`.                              |
+| Interact only through `run`    | Also leave `act` and `press` out of `commands`. |
+| Use only the agent's own model | Leave `ai.decision` out.                        |
+
+The calling agent is the last fallback. When every decision model fails, or the
+driver is blocked, repeats invalid actions or spends its step budget, `run`
+stops and returns the trajectory; the agent continues from there with the other
+commands.
 
 ## Browserbase
 
@@ -95,13 +119,12 @@ other hosts itself, and page content leaves the platform.
 The host reads the browser from the task environment, beside
 `INTROSPECTION_TASK_CHANNEL_*`:
 
-| Variable                                     | Meaning                                                                                                                                                                               |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `INTROSPECTION_TASK_BROWSER_CDP_URL`         | CDP endpoint of the task's browser, loopback inside the sandbox. Absent, with no provider: the tool still registers and fails when called.                                            |
-| `INTROSPECTION_TASK_BROWSER_PROVIDER`        | `browserbase` when the project's Browserbase account serves the browser, in place of the CDP endpoint.                                                                                |
-| `INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS` | Comma-separated platform allowlist.                                                                                                                                                   |
-| `INTROSPECTION_TASK_BROWSER_JEV_URL`         | Driver route for `run`, reached through the sandbox's provider egress so the model key never enters the sandbox.                                                                      |
-| `INTROSPECTION_TASK_BROWSER_JEV_MANAGED`     | `true` when that route is the platform's managed gateway. The tool stamps `introspection.byok` on the driver's usage spans from it, and anything else reads as the project's own key. |
+| Variable                                     | Meaning                                                                                                                                                                                                         |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `INTROSPECTION_TASK_BROWSER_CDP_URL`         | CDP endpoint of the task's browser, loopback inside the sandbox. Absent, with no provider: the tool still registers and fails when called.                                                                      |
+| `INTROSPECTION_TASK_BROWSER_PROVIDER`        | `browserbase` when the project's Browserbase account serves the browser, in place of the CDP endpoint.                                                                                                          |
+| `INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS` | Comma-separated platform allowlist.                                                                                                                                                                             |
+| `INTROSPECTION_TASK_BROWSER_JEV_MANAGED`     | `true` when TypeSafe is reached through the platform's managed gateway. The tool stamps `introspection.byok` on its usage spans from it; anything else, and any other provider, reads as the project's own key. |
 
 The page work lives in `@introspection-sdk/browser-agent`, which the runtime
 supplies; the Recipe does not depend on it. Hosts register the tool with

@@ -8,8 +8,15 @@ import {
   commandSignature,
   commandVariant,
 } from "../command-parameters.js";
+import type { RecipeAgentDecisionConfig } from "../recipe/model.js";
 import { BROWSER_ARGUMENTS } from "./arguments.generated.js";
 import { Browserbase, type BrowserbaseSession } from "./browserbase.js";
+import {
+  decisionModels,
+  resolveDecisionModels,
+  type DecisionModel,
+  type DecisionRegistry,
+} from "./decision.js";
 import { hostAllowed, intersectDomains, normalizeDomain } from "./domains.js";
 import { writeRecordingChunk } from "./recording.js";
 
@@ -45,13 +52,8 @@ export interface BrowserConfig {
   /** The project's hosted browser, used in place of the sidecar. */
   provider?: "browserbase";
   allowedDomains: string[];
-  /**
-   * TypeSafe route for `run`'s Jev driver, reached through the sandbox's
-   * provider egress so the key never enters the sandbox. Absent: no `run`.
-   */
-  jevUrl?: string;
-  /** Jev rides the platform gateway, whose key the platform bills for. */
-  jevManaged?: boolean;
+  /** TypeSafe rides the platform gateway, whose key the platform bills for. */
+  jevManaged: boolean;
 }
 
 export function resolveBrowserConfig(
@@ -68,13 +70,12 @@ export function resolveBrowserConfig(
     .split(",")
     .map(normalizeDomain)
     .filter(Boolean);
-  const jevUrl = env.INTROSPECTION_TASK_BROWSER_JEV_URL?.trim();
   const jevManaged =
     env.INTROSPECTION_TASK_BROWSER_JEV_MANAGED?.trim() === "true";
   return {
     ...(provider ? { provider: "browserbase" as const } : { cdpUrl }),
     allowedDomains,
-    ...(jevUrl ? { jevUrl, jevManaged } : {}),
+    jevManaged,
   };
 }
 
@@ -135,11 +136,9 @@ export interface BrowserAgentModule {
     commands: readonly string[];
     call(input: Record<string, unknown>): Promise<unknown>;
   };
-  JevDriver: new (options: {
-    baseUrl?: string;
-    apiKey?: string;
+  DecisionDriver: new (options: {
+    models: readonly DecisionModel[];
     slots?: Record<string, string>;
-    telemetry?: { attributes?: () => Record<string, unknown> };
   }) => BrowserDriver;
 }
 
@@ -160,6 +159,8 @@ export interface RegisterBrowserToolOptions {
   commands?: readonly string[];
   /** Recipe-declared hosts, intersected with the platform's. */
   allowedDomains?: readonly string[];
+  /** The agent's `ai.decision`, which drives `run`. Absent: no `run`. */
+  decision?: RecipeAgentDecisionConfig;
   env?: NodeJS.ProcessEnv;
   /**
    * Records the task's own browser into files under `dir`, one each time the
@@ -193,8 +194,8 @@ const DESCRIPTIONS: Record<BrowserCommandId, string> = {
   tabs: "List open tabs.",
   screenshot: "Look at the current page. Costs an image; prefer observe.",
   run:
-    "Hand a routine flow (search, forms, filters) to the fast browser driver. Pass known field values as inputs. " +
-    "It returns the result, or stops and returns the trajectory so you can continue with observe and act.",
+    "Use this first for a search, a form or a set of filters: a fast decision model does every step. Pass known field values as inputs. " +
+    "It returns the result, or stops and returns the trajectory so you can continue with the other commands.",
 };
 
 /**
@@ -254,21 +255,21 @@ export function registerBrowserTool(
 ): void {
   const env = options.env ?? process.env;
   const config = resolveBrowserConfig(env);
-  const supported = BROWSER_COMMANDS.filter(
-    (c) => c !== "run" || Boolean(config?.jevUrl),
-  );
-  const selected = (options.commands ?? supported) as BrowserCommandId[];
-  for (const command of selected) {
+  const { decision } = options;
+  const allowed = (options.commands ?? BROWSER_COMMANDS) as BrowserCommandId[];
+  for (const command of allowed) {
     if (!(BROWSER_COMMANDS as readonly string[]).includes(command)) {
       throw new Error(`Unknown browser command: ${command}`);
     }
-    if (!supported.includes(command)) {
-      throw new Error(
-        `Unsupported browser command: ${command} (run needs INTROSPECTION_TASK_BROWSER_JEV_URL)`,
-      );
-    }
   }
-  if (selected.length === 0) return;
+  if (allowed.length === 0) return;
+  // The allowlist is the Recipe's; the decision model is each agent's.
+  const selected = allowed.filter((command) => command !== "run" || decision);
+  if (selected.length === 0) {
+    throw new Error(
+      "pi.browser allows only run, which needs a decision model: set the agent's ai.decision",
+    );
+  }
   const domains = intersectDomains(
     config?.allowedDomains ?? [],
     options.allowedDomains?.map(normalizeDomain),
@@ -324,6 +325,8 @@ export function registerBrowserTool(
       );
     }
   };
+  // Of the call in progress: calls run one at a time.
+  let deciding: DecisionModel[] = [];
   let connected: BrowserSessionHandle | undefined;
   let recorded: ({ id: string } & BrowserAgentRecording) | undefined;
   const recordingFailed = (err: unknown) =>
@@ -413,20 +416,13 @@ export function registerBrowserTool(
       return agent.createBrowserTool({
         session,
         commands: selected,
-        ...(config.jevUrl
+        ...(decision
           ? {
               drivers: (input: Record<string, unknown>) => [
                 withinDomains(
-                  new agent.JevDriver({
-                    baseUrl: config.jevUrl,
-                    apiKey: env.INTROSPECTION_TOKEN,
+                  new agent.DecisionDriver({
+                    models: deciding,
                     slots: input.inputs as Record<string, string> | undefined,
-                    // Unset reads as BYOK, so a plane that predates the flag is never billed.
-                    telemetry: {
-                      attributes: () => ({
-                        "introspection.byok": !config.jevManaged,
-                      }),
-                    },
                   }),
                 ),
               ],
@@ -473,7 +469,13 @@ export function registerBrowserTool(
       variants.map((variant) => variant.line).join("\n"),
     parameters,
     executionMode: "sequential",
-    async execute(_toolCallId: string, params: Record<string, unknown>) {
+    async execute(
+      _toolCallId: string,
+      params: Record<string, unknown>,
+      signal: AbortSignal | undefined,
+      _onUpdate: unknown,
+      ctx: { modelRegistry: DecisionRegistry },
+    ) {
       if (!Check(parameters, params)) {
         throw new Error(
           "Invalid browser command or arguments; follow the command schema.",
@@ -499,6 +501,19 @@ export function registerBrowserTool(
           input.tab_id === undefined ? t.active : t.tab_id === input.tab_id,
         );
         if (tab && !admitted(tab.url)) throw fenced(tab.tab_id, tab.url);
+      }
+      if (input.command === "run" && decision) {
+        const registry = ctx.modelRegistry;
+        deciding = decisionModels(
+          registry,
+          await resolveDecisionModels(registry, decision),
+          {
+            // Only TypeSafe has a managed route; what reads as BYOK is never billed.
+            byok: (provider) =>
+              !(provider === "typesafe" && config?.jevManaged === true),
+            ...(signal ? { signal } : {}),
+          },
+        );
       }
       leaving.clear();
       const session = hosted;

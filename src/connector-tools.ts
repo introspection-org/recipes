@@ -14,6 +14,7 @@ import { loadRecipeProductivity } from "./productivity/module.js";
 import { loadRecipePackageModule } from "./recipe/companions.js";
 import { deferTools } from "./tool-search.js";
 import { loadRecipeBrowser } from "./browser/module.js";
+import type { RecipeAgentDecisionConfig } from "./recipe/model.js";
 import {
   recipeChannelPackageName,
   type RecipePackageChannel,
@@ -37,6 +38,8 @@ export interface RecipeConnectorExtensionOptions {
   recipeDir: string;
   env?: NodeJS.ProcessEnv;
   cwd?: string;
+  /** The agent's `ai.decision`, for the browser's `run`. */
+  decision?: RecipeAgentDecisionConfig | undefined;
   /** Prepared package Python environments by package name (see `prepareRecipePython`). */
   python?: Readonly<Record<string, { interpreter: string }>>;
   /** Where companion packages resolve from. Default: where `@introspection-ai/recipes` is installed. */
@@ -267,6 +270,7 @@ export async function loadRecipeConnectors(
   const browser = loadRecipeBrowser(manifest.browser, agentTools, {
     ...(options.env ? { env: options.env } : {}),
     ...(options.cwd ? { cwd: options.cwd } : {}),
+    ...(options.decision ? { decision: options.decision } : {}),
   });
   stripApiBoundHeaders(
     Object.values(search).map(

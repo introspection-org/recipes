@@ -1,6 +1,8 @@
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 
+import type { RecipeAgentDecisionConfig } from "../recipe/model.js";
 import type { RecipePackageBrowser } from "../recipe/package.js";
+import { offersBrowserRun } from "./decision.js";
 import { BROWSER_TOOL_NAME, createBrowserExtension } from "./index.js";
 import { browserRecordingsDir } from "./recording.js";
 
@@ -19,6 +21,8 @@ export function loadRecipeBrowser(
   options: {
     env?: NodeJS.ProcessEnv;
     cwd?: string;
+    /** The agent's `ai.decision`; without it the tool has no `run`. */
+    decision?: RecipeAgentDecisionConfig;
   } = {},
 ): LoadedRecipeBrowser {
   if (
@@ -46,6 +50,9 @@ export function loadRecipeBrowser(
           : {}),
         ...(declaration.allowedDomains !== undefined
           ? { allowedDomains: declaration.allowedDomains }
+          : {}),
+        ...(offersBrowserRun(declaration, agentTools, options.decision)
+          ? { decision: options.decision }
           : {}),
         ...(dir !== undefined
           ? { recording: { dir, maskText: recording === "masked" } }

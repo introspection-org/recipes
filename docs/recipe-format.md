@@ -143,6 +143,21 @@ answered. A model named under `openai` also runs as the same model under
 `openai-codex` when Pi is logged in to ChatGPT and has no OpenAI key, whether
 it is the `ai.model` or a fallback; that alias also applies only to subagents.
 
+`ai.decision` MAY name the decision model behind the browser's `run`, with
+`fallbacks` tried in order:
+
+```yaml
+ai:
+  model: anthropic/claude-sonnet-5-5
+  decision:
+    model: typesafe/jev-latest
+    fallbacks: [openrouter/typesafe/jev-1.14]
+```
+
+A decision model scores choices and cannot chat, so neither kind stands in for
+the other. A child agent inherits it even when it sets its own `ai.model`. See
+[Browser tool](browser/README.md#run).
+
 `phases` MAY list, in order, the phases the agent moves through. An entry is
 either a name, the prefix of its step skills (`build` for `build-draft`), or
 `{ name, skills }`, naming its step skills whatever they are called. A skill

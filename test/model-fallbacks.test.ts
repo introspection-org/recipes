@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -7,7 +7,7 @@ import {
   InMemoryCredentialStore,
 } from "@earendil-works/pi-ai";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   assertRecipeModelTransport,
@@ -16,7 +16,10 @@ import {
   resolveRecipeAgentModels,
   routeRecipeFallbacks,
 } from "../src/model-binding.js";
-import { parseRecipeAgentAiConfig } from "../src/recipe/model.js";
+import {
+  mergeRecipeAgentModelConfig,
+  parseRecipeAgentAiConfig,
+} from "../src/recipe/model.js";
 import { resolveRecipe } from "../src/recipe/resolve.js";
 import { createAgentSession } from "../src/session.js";
 import { cleanEnv, writeFixtureRecipe } from "../src/test-utils.js";
@@ -57,6 +60,99 @@ function registry(loggedIn: string[]) {
         : { ok: true },
   } as any;
 }
+
+describe("ai.decision", () => {
+  const decision = {
+    model: "typesafe/jev-latest",
+    fallbacks: ["openrouter/typesafe/jev-1.14"],
+  };
+
+  it("names a decision model and its fallbacks", () => {
+    expect(
+      parseRecipeAgentAiConfig("agent", {
+        decision: { ...decision, model: " typesafe/jev-latest " },
+      }),
+    ).toEqual({ decision });
+    for (const invalid of [
+      "typesafe/jev-latest",
+      {},
+      { model: "jev-latest" },
+      { ...decision, confidence: 1 },
+    ])
+      expect(() =>
+        parseRecipeAgentAiConfig("agent", { decision: invalid }),
+      ).toThrow(/ai\.decision/);
+  });
+
+  it("is inherited by a child that changes its chat model, unlike the model's own settings", () => {
+    const base = { name: "openai/gpt-6-luna", fallbacks: ["a/b"], decision };
+    expect(
+      mergeRecipeAgentModelConfig(base, {
+        name: "anthropic/claude-sonnet-5-5",
+      }),
+    ).toEqual({ name: "anthropic/claude-sonnet-5-5", decision });
+    const own = { model: "openai/gpt-6-luna" };
+    expect(mergeRecipeAgentModelConfig(base, { decision: own })).toEqual({
+      ...base,
+      decision: own,
+    });
+  });
+
+  it("fails the session's start when no decision model is connected", async () => {
+    const fixture = writeFixtureRecipe();
+    cleanups.push(fixture.cleanup);
+    const file = join(fixture.recipeDir, "package.json");
+    const pkg = JSON.parse(readFileSync(file, "utf8"));
+    pkg.pi = { ...pkg.pi, browser: {} };
+    writeFileSync(file, JSON.stringify(pkg));
+    const start = async (model: string) => {
+      writeFileSync(
+        join(fixture.recipeDir, "agents", "agent.yaml"),
+        [
+          "name: agent",
+          "ai:",
+          "  model: faux/faux-1",
+          `  decision: { model: ${model} }`,
+          "tools: [browser]",
+          "",
+        ].join("\n"),
+      );
+      const faux = fauxProvider({
+        provider: "faux",
+        models: [{ id: "faux-1" }],
+      });
+      const credentials = new InMemoryCredentialStore();
+      await credentials.modify("faux", async () => ({
+        type: "api_key",
+        key: "test-key",
+      }));
+      const handle = await createAgentSession({
+        recipe: resolveRecipe({ recipeDir: fixture.recipeDir }),
+        cwd: fixture.workspaceDir,
+        env: cleanEnv(),
+        credentials,
+        modelOverride: faux.getModel(),
+        extensionFactories: [(pi) => pi.registerProvider(faux.provider)],
+        mcpBindings: { servers: [] },
+      });
+      cleanups.push(() => handle.dispose());
+      return handle;
+    };
+    vi.stubEnv("TYPESAFE_API_KEY", "");
+    cleanups.push(() => void vi.unstubAllEnvs());
+    await expect(start("typesafe/jev-latest")).rejects.toThrow(
+      /add an API key for typesafe\/jev-latest/,
+    );
+    vi.stubEnv("TYPESAFE_API_KEY", "placeholder");
+    await expect(start("openai/gpt-6-sol")).rejects.toThrow(
+      /not a decision model/,
+    );
+    const handle = await start("typesafe/jev-latest");
+    expect(handle.session.getAllTools().map((tool) => tool.name)).toContain(
+      "browser",
+    );
+  });
+});
 
 describe("ai.fallbacks", () => {
   it("parses provider/model entries, in order", () => {

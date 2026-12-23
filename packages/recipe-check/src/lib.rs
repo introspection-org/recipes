@@ -368,6 +368,7 @@ pub fn check_recipe_files(input: &RecipeFiles) -> Report {
             by_name: declared_agent_names(&agent_paths, &ctx),
             uninstalled: uninstalled.clone(),
         });
+        validate_browser_decisions(&agent_paths, &package, uninstalled.is_empty(), &mut ctx);
         validate_agents(
             &agent_paths,
             &resources,
@@ -3548,6 +3549,47 @@ fn declared_agent_names(agent_paths: &[String], ctx: &CheckContext) -> HashMap<S
         .collect()
 }
 
+/// The browser's `run` takes both `pi.browser` allowing it and an agent's
+/// `ai.decision`: warn when one is there without the other.
+fn validate_browser_decisions(
+    agent_paths: &[String],
+    package: &Package,
+    agents_complete: bool,
+    ctx: &mut CheckContext,
+) {
+    let deciding: Vec<&String> = agent_paths
+        .iter()
+        .filter(|path| {
+            ctx.content(path)
+                .and_then(|content| serde_saphyr::from_str::<JsonValue>(content).ok())
+                .is_some_and(|agent| agent.pointer("/ai/decision").is_some())
+        })
+        .collect();
+    let browser = package.pi.as_ref().and_then(|pi| pi.get("browser"));
+    let commands = browser
+        .and_then(|browser| browser.get("commands"))
+        .and_then(JsonValue::as_array);
+    let names_run = commands.is_some_and(|commands| commands.iter().any(|name| name == "run"));
+    if names_run && deciding.is_empty() && agents_complete {
+        ctx.warning(
+            "pi.browser_run_unavailable",
+            PACKAGE_JSON,
+            "package.json#pi.browser.commands allows run, but no agent sets ai.decision, so none gets it",
+            Some("set ai.decision.model on the agent that uses run, or remove run"),
+        );
+    }
+    if browser.is_none() || (commands.is_some() && !names_run) {
+        for path in deciding {
+            ctx.warning(
+                "agent.ai.decision_unused",
+                path,
+                "Agent ai.decision drives the browser's run, which package.json#pi.browser does not allow",
+                Some("declare pi.browser with run among its commands, or remove ai.decision"),
+            );
+        }
+    }
+}
+
 fn validate_agents(
     agent_paths: &[String],
     resources: &HashMap<&'static str, Vec<String>>,
@@ -4304,13 +4346,20 @@ pub(crate) fn validate_ai_block(
         "thinking_level",
         "options",
         "providers",
+        "decision",
     ];
-    for key in ai.keys().filter(|key| !AI_KEYS.contains(&key.as_str())) {
+    // Only an agent drives a browser, so only its block takes `decision`.
+    let known: Vec<&str> = AI_KEYS
+        .iter()
+        .copied()
+        .filter(|key| *key != "decision" || owner.code == "agent")
+        .collect();
+    for key in ai.keys().filter(|key| !known.contains(&key.as_str())) {
         ctx.error(
             owner.code("ai_key_unknown"),
             path,
             format!("{label} ai contains unknown field '{key}'"),
-            Some(format!("supported fields: {}", AI_KEYS.join(", "))),
+            Some(format!("supported fields: {}", known.join(", "))),
         );
     }
     let model_name = obj_string(ai, "model");
@@ -4336,6 +4385,9 @@ pub(crate) fn validate_ai_block(
     }
     if let Some(value) = ai.get("fallbacks") {
         validate_ai_fallbacks(value, path, owner, ctx);
+    }
+    if let Some(value) = ai.get("decision").filter(|_| owner.code == "agent") {
+        validate_ai_decision(value, path, owner, ctx);
     }
     if let Some(value) = ai.get("thinking_level") {
         if !value.as_str().is_some_and(|level| {
@@ -4428,6 +4480,53 @@ pub(crate) fn validate_ai_block(
     }
     validate_model_providers(ai.get("providers"), path, ctx, true, owner);
     model_name.is_some()
+}
+
+/// An agent's `ai.decision`: the decision model behind the browser's `run`.
+/// Whether Pi knows a model as one is checked when the agent starts.
+fn validate_ai_decision(value: &JsonValue, path: &str, owner: &AiOwner, ctx: &mut CheckContext) {
+    let valid_spec = |value: &JsonValue| {
+        value
+            .as_str()
+            .is_some_and(|spec| valid_model_spec(spec.trim()))
+    };
+    let mut invalid = |message: String| {
+        ctx.error(
+            owner.code("ai.decision_invalid"),
+            path,
+            message,
+            Some("set model, and optionally fallbacks, to '<provider>/<model_id>' decision models"),
+        );
+    };
+    let Some(decision) = value.as_object() else {
+        invalid(format!("{} ai.decision must be an object", owner.label));
+        return;
+    };
+    for key in decision
+        .keys()
+        .filter(|key| !matches!(key.as_str(), "model" | "fallbacks"))
+    {
+        invalid(format!(
+            "{} ai.decision contains unknown field '{key}'",
+            owner.label
+        ));
+    }
+    if !decision.get("model").is_some_and(valid_spec) {
+        invalid(format!(
+            "{} ai.decision.model must be '<provider>/<model_id>'",
+            owner.label
+        ));
+    }
+    if decision.get("fallbacks").is_some_and(|fallbacks| {
+        !fallbacks
+            .as_array()
+            .is_some_and(|specs| specs.iter().all(valid_spec))
+    }) {
+        invalid(format!(
+            "{} ai.decision.fallbacks must be a list of '<provider>/<model_id>' strings",
+            owner.label
+        ));
+    }
 }
 
 fn validate_ai_fallbacks(value: &JsonValue, path: &str, owner: &AiOwner, ctx: &mut CheckContext) {
@@ -7851,6 +7950,65 @@ mod tests {
                 .iter()
                 .any(|d| d.code == "pi.unknown_key"));
         }
+    }
+
+    #[test]
+    fn agent_decision_model() {
+        let codes_for = |browser: JsonValue, decision: &str| {
+            let mut files = connector_recipe(&["browser"]);
+            for file in &mut files.files {
+                let content = file.content.take().unwrap();
+                file.content = Some(match file.path.as_str() {
+                    PACKAGE_JSON => {
+                        let mut package: JsonValue = serde_json::from_str(&content).unwrap();
+                        if !browser.is_null() {
+                            package["pi"]["browser"] = browser.clone();
+                        }
+                        package.to_string()
+                    }
+                    "agents/agent.yaml" => content.replace(
+                        "model:\n  name: test/provider-model\n",
+                        &format!("ai:\n  model: test/provider-model\n{decision}"),
+                    ),
+                    _ => content,
+                });
+            }
+            check_recipe_files(&files)
+                .diagnostics
+                .into_iter()
+                .map(|diagnostic| diagnostic.code)
+                .filter(|code| code.contains("decision") || code.contains("run_unavailable"))
+                .collect::<Vec<_>>()
+        };
+        let jev = "  decision:\n    model: typesafe/jev-latest\n    fallbacks: [openrouter/typesafe/jev-1.14]\n";
+        assert!(codes_for(json!({}), jev).is_empty());
+        assert!(codes_for(json!({ "commands": ["observe", "run"] }), jev).is_empty());
+        assert!(codes_for(json!({}), "").is_empty());
+        assert_eq!(
+            codes_for(json!({ "commands": ["run"] }), ""),
+            ["pi.browser_run_unavailable"]
+        );
+        for browser in [JsonValue::Null, json!({ "commands": ["observe"] })] {
+            assert_eq!(codes_for(browser, jev), ["agent.ai.decision_unused"]);
+        }
+        for decision in [
+            "  decision: typesafe/jev-latest\n",
+            "  decision: {}\n",
+            "  decision: { model: jev-latest }\n",
+            "  decision: { model: typesafe/jev-latest, fallbacks: [jev] }\n",
+            "  decision: { model: typesafe/jev-latest, confidence: 1 }\n",
+        ] {
+            assert_eq!(
+                codes_for(json!({}), decision),
+                ["agent.ai.decision_invalid"],
+                "{decision}"
+            );
+        }
+        assert!(!judge_ai_errors(&json!({
+            "model": "openai/gpt-5",
+            "decision": { "model": "typesafe/jev-latest" }
+        }))
+        .is_empty());
     }
 
     #[test]

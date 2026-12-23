@@ -149,6 +149,11 @@ function toDefinition(
   if (!ai?.name) {
     throw new JudgeDefinitionError(`${path}: a judge must declare ai.model`);
   }
+  if (ai.decision) {
+    throw new JudgeDefinitionError(
+      `${path}: a judge has no ai.decision; it drives an agent's browser`,
+    );
+  }
   const on = definition.on;
   const base: JudgeBase = {
     name: definition.name,
