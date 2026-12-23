@@ -73,6 +73,7 @@ export default [
   },
   {
     ignores: [
+      "experiments/**",
       "**/dist/**",
       "**/node_modules/**",
       "target/**",

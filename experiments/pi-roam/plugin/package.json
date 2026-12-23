@@ -1,0 +1,12 @@
+{
+  "name": "pi-roam-recipes-experiment",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@introspection-ai/recipes": ">=0.77.0",
+    "recipe-loader": "file:./recipe-loader",
+    "typebox": ">=1.0.0"
+  },
+  "chord": { "external": ["recipe-loader"] }
+}

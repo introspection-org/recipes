@@ -1,25 +1,68 @@
 # Recipes in Pi Roam
 
-**Status: proposed.** Nothing here is built. It was written from reading Pi's
-source at
-[`507fc3a`](https://github.com/earendil-works/pi/tree/507fc3a60a2d0f65be3bcb642adbd15883319252)
-(Roam and Chord 1.11.0) and Recipes 0.77.0. Roam was not run. Claims that only
-running it can settle are listed under [What to prove first](#what-to-prove-first).
+**Status: proposed, with a working trial.** The trial plugin is in
+[`experiments/pi-roam`](../../experiments/pi-roam/README.md). It ran against
+Roam 1.11.0 and Recipes 0.77.0 with a scripted model, not a real one. Statements
+about Roam's internals come from Pi's source at
+[`507fc3a`](https://github.com/earendil-works/pi/tree/507fc3a60a2d0f65be3bcb642adbd15883319252).
 
 ## Summary
 
 Build one Roam plugin, `@introspection-ai/pi-roam-recipes`, that brings two of
 our Pi CLI features to Roam's browser UI:
 
-1. **The phases bar**, as an item in the session's header.
+1. **The phases bar**, as a line under the message box.
 2. **`ask_user_question`**, as a tool that waits for a form to be answered.
 
 The plugin and the existing Pi extension share a small core with no UI, Node or
 Pi imports. Recipes itself takes no dependency on Roam or Chord.
 
-Loading a whole Recipe in Roam, and serving Roam sessions over AG-UI, are both
-possible but separate. This document sets their direction and leaves their
-design for later.
+The trial went further and ran a small Recipe: its instructions, skills, one
+tool and one subagent. That makes a Recipe you add to a project the better first
+version, because the phases then come from the Recipe and need no setup.
+Serving Roam sessions over AG-UI is possible but separate.
+
+## What the trial showed
+
+| Question                            | Answer                                                                                                                         |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Is it light?                        | Yes for this much: about 350 lines. A supported version also needs the shared core and the gaps below.                         |
+| Does it change how we host Recipes? | No. The Recipe, its tool and our hosts are untouched. Roam is one more place to run a Recipe, with its own server and runtime. |
+| Is the experience like the CLI's?   | Close. The question form and phases line match. The clock and `@` mentions of skills are missing.                              |
+
+What ran, each in an automated test:
+
+- A question form with two questions, answered in the browser. The answer came
+  back as the call's own result.
+- The same question still open after a server restart, then answered with a
+  typed reply.
+- An unmodified Recipe tool.
+- A Recipe subagent as its own conversation, with its answer returned to the
+  call.
+- The phases line, moving as skills were read.
+- The Recipe's instructions and skill list in the prompt.
+- A wrong folder corrected in the Recipe's settings.
+
+The plugin also installed into a normal `pi-roam` server.
+
+**Not shown:** a real model, a real customer Recipe, MCP servers, several people
+in one session, or a session that works on another machine.
+
+### What it cost
+
+- **Roam's plugin build refuses our published package.** It rejects
+  `import.meta.url` in plugin code, and any import that is not a package's public
+  export. The trial loads our package as a Chord `external`, which plain Node
+  loads with `require()`, so that file can have no top-level `await`. The step
+  logic has no public export, so the trial reaches into `dist`. This makes the
+  shared core below a requirement, not a tidy-up.
+- **Recipe tools are loaded the same way**, and Node caches them. From Roam's
+  documentation, a changed tool needs a server restart.
+- **Roam's header slot is not drawn in its coding app**, only where another app
+  embeds a session. The phases line uses the slot under the message box, which is
+  where the CLI's footer sits.
+- **Recipe tools run in Roam's session process**, on the server's computer.
+  We have not checked how that fits Roam's permissions.
 
 ## Background
 
@@ -48,7 +91,7 @@ and page separately. What carries over is the logic, not the wiring.
 
 ## Non-goals
 
-- Running a Recipe's agents, tools or MCP servers in Roam (see
+- Running a Recipe's MCP servers in Roam (see
   [A Recipe kind](#a-recipe-kind)).
 - Rebuilding what Roam already has: its file pane covers `show_artifact`, its
   subagents bar covers our subagent widget, and its `/` templates cover most of
@@ -72,7 +115,7 @@ flowchart TB
   subgraph plugin["Roam plugin, new"]
     worker["Worker: ask tool, step tracker"]
     server["Server: request type, phase settings"]
-    page["Page: header item, question form"]
+    page["Page: phases line, question form"]
   end
 
   steps --> footer
@@ -108,25 +151,10 @@ reserves the `pi.` and `earendil.` prefixes.
 
 ### Where the phases come from
 
-In the CLI, the running agent's YAML declares `phases` and its ordered `skills`.
-Roam has no such agent: it finds skills in folders and lists them in discovery
-order, which says nothing about the order of the steps. So the steps must be
-declared.
-
-The plugin adds a **Phases** setting to a workspace, with the same shape as the
-Recipe field:
-
-```yaml
-phases:
-  - name: build
-    skills: [build-brainstorm, build-draft, build-review]
-  - name: improve
-    skills: [improve-classify, improve-fix]
-```
-
-Every phase lists its skills here; a bare name, which matches by prefix, relies
-on an ordered skill list Roam does not have. With no setting, the bar does not
-show. A Recipe kind would later fill this in from the agent file.
+From the Recipe's agent file, as in the CLI: `phases` and the ordered `skills`.
+A person adds a Recipe to a project and sets its folder, and there is nothing
+else to declare. Skills that Roam finds by itself have no order, so a project
+with no Recipe shows no phases.
 
 ### Following the step
 
@@ -155,10 +183,9 @@ pauses. A crash loses at most the stretch in progress.
 
 ### Display
 
-The header item shows `build ✓ brainstorm ▸ draft ○ review · 12:04`. When space
+The line under the message box shows `build ✓ brainstorm ▸ draft ○ review · 12:04`. When space
 is short it keeps the phase, the current step and the clock, and opens the full
-list when pressed. Roam's coding app shows header items after the gear; Roam's
-plain session view does not show any yet.
+list when pressed.
 
 We leave the agent count and usage to Roam's own subagent display.
 
@@ -171,7 +198,7 @@ two things to build on:
   including `details` that a running tool can update. A long tool can report
   "12 of 40 files" there and draw it in its tool card. It belongs to one call,
   not to the whole task.
-- **The header item.** It draws whatever our plugin publishes, so the phases bar
+- **The phases line.** It draws whatever our plugin publishes, so the phases bar
   can also carry a plan.
 
 Pi's CLI has only example extensions, `todo` and `plan-mode`. `todo` keeps its
@@ -306,6 +333,48 @@ Expiry gets new text because the existing "unavailable" text says nothing was
 shown, which would be untrue. Requests last seven days by default in Roam, and
 we keep that.
 
+## Subagents
+
+Mainline Pi has none: its README says it "skips features like sub-agents and plan
+mode", and only an example extension adds them. Roam has its own, as a plugin.
+They are not part of its runtime, but what they are built on is: Durable lets a
+tool call own a child conversation and wait for its answer without holding a
+process.
+
+So we keep our `agent` tool, and give each run its own Durable conversation:
+
+| Host                 | How a run is held                                       |
+| -------------------- | ------------------------------------------------------- |
+| Our CLI and hosts    | As today                                                |
+| Roam                 | Our tool starts one of Roam's subagents and parks on it |
+| Durable without Roam | Our tool creates the child conversation and parks on it |
+
+The trial did the Roam row. Going through Roam's subagents should also give us
+its subagent bar and side panes, which we did not check. Roam's spawn takes no
+separate system prompt, so the trial puts the Recipe agent's instructions at the
+start of the task. Creating the conversation ourselves would avoid that, at the
+cost of Roam's display.
+
+## Why a plugin, not our own Chord interface
+
+We considered serving an interface that looks like a Roam session and passes
+calls to our own runtime. It is more work, not less:
+
+- Roam's page gets a session through `pi.sessions.agent-conversation`. Names
+  starting `pi.` are reserved, so a plugin cannot serve it.
+- That contract's state is Durable's own view of a conversation. We would have to
+  rebuild it from our events, and follow each change to it.
+- Settings, permissions, the Inbox and side panes are separate contracts.
+
+A thin plugin with its own page that calls our runtime is possible, but it would
+need its own transcript, and would gain little from being in Roam.
+
+**Chord does not map onto AG-UI one for one.** Chord is a general protocol for
+typed objects: methods to call, and state that stays in step. AG-UI is a list of
+events for one agent run. Going from Durable's state to AG-UI events works today.
+The other way loses information, because AG-UI has nothing for the settings,
+permissions, Inbox and panes that Roam's page expects.
+
 ## HTTP, our server and AG-UI
 
 Roam does have an opinion about HTTP: it owns the server. Chord's HTTP layer
@@ -380,16 +449,17 @@ loopback address on the user's own machine.
 `--recipe` is the largest gap. In Roam it would be a "Recipe" you add to a
 workspace. Roam's extension points can carry most of a Recipe:
 
-| Part of a Recipe     | Route into Roam                                                                                        | State                                        |
-| -------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------- |
-| Skills               | Link their folders into the project's `.agents/skills`; no plugin needed                               | Supported by Roam's code; not run            |
-| Skills, isolated     | The plugin lists the Recipe's skills in its own prompt section, and Roam's Skills setting is off there | Possible; loses `@` mentions of those skills |
-| Agent prompt         | A prompt section from the plugin                                                                       | Possible                                     |
-| Phases               | The Phases setting, filled in from the agent file                                                      | Possible                                     |
-| Tools without a UI   | Collect the definitions they pass to `registerTool` and wrap each as a Roam tool                       | Plausible; needs a trial with one tool       |
-| Tools that ask       | Rebuilt as requests, as this document does for questions                                               | Designed for `ask_user_question` only        |
-| MCP servers          | Roam's own MCP support                                                                                 | Needs mapping from our configuration         |
-| Subagents and models | Roam's own                                                                                             | Needs mapping; not looked at closely         |
+| Part of a Recipe   | Route into Roam                                                                                        | State                                                           |
+| ------------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
+| Skills             | Link their folders into the project's `.agents/skills`; no plugin needed                               | Supported by Roam's code; not run                               |
+| Skills, isolated   | The plugin lists the Recipe's skills in its own prompt section, and Roam's Skills setting is off there | Listing ran; switching Roam's off not tried; loses `@` mentions |
+| Agent prompt       | A prompt section from the plugin                                                                       | Ran                                                             |
+| Phases             | Read from the agent file                                                                               | Ran                                                             |
+| Tools without a UI | Collect the definitions they pass to `registerTool` and wrap each as a Roam tool                       | Ran with one tool                                               |
+| Tools that ask     | Rebuilt as requests, as this document does for questions                                               | Designed for `ask_user_question` only                           |
+| MCP servers        | Roam's own MCP support                                                                                 | Needs mapping from our configuration                            |
+| Subagents          | Our `agent` tool over Roam's subagents                                                                 | Ran with one subagent                                           |
+| Models             | Roam's own                                                                                             | Needs mapping; not looked at closely                            |
 
 Roam finds skills only in fixed folders: `.pi/skills` and `.agents/skills` in a
 project, `~/.config/pi/skills` and `~/.agents/skills` for a person. It offers
@@ -419,25 +489,23 @@ the server's. The full kind needs its own design document.
 
 Each step ships on its own.
 
-1. **Prove the risky parts** with a throwaway plugin (next section).
+1. **Prove the risky parts** with a throwaway plugin. Done, with a scripted model.
 2. **Split the shared core.** No behavior change; the current tests must pass
    untouched.
-3. **Ship `ask_user_question`.**
-4. **Ship the phases bar.**
+3. **Run two real Recipes with a real model**, and compare with the CLI.
+4. **Ship the Recipe kind** with questions, phases, tools and subagents, as a
+   preview.
 5. **Try `update_plan`** on real tasks, in the CLI and Roam.
-6. **Decide on reviews, the Recipe kind and AG-UI** from how the first two are
-   used.
+6. **Decide on MCP servers, reviews and AG-UI** from how the preview is used.
 
-Questions come before phases because they are useful with no setup.
+### What is still to prove
 
-### What to prove first
-
-| Claim                                                             | Evidence so far                                                                                                              | If it is wrong                                                |
-| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| A tool can raise a request from `execute` and park on its answer  | Roam's approval example does this from a hook before a tool. Durable documents parking inside a tool. No example joins them. | Ask from a `beforeTool` hook on our own tool                  |
-| A chat message sent while a question is open waits for the answer | Durable places steering messages after the current tool round                                                                | Decide what the page says when that happens                   |
-| Mentions and skill reads give the same step as the CLI            | Both are recorded in the conversation                                                                                        | Follow reads only, and document the gap                       |
-| An event stream can go through a Chord route                      | The code reads a body of unknown size piece by piece                                                                         | Use a separate port, or ask upstream for a streaming response |
+| Claim                                                             | Evidence so far                                               | If it is wrong                                                |
+| ----------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------- |
+| A real model picks our question tool over Roam's `ask`            | None                                                          | Switch Roam's `ask` off where a Recipe is added               |
+| A chat message sent while a question is open waits for the answer | Durable places steering messages after the current tool round | Decide what the page says when that happens                   |
+| Mentions and skill reads give the same step as the CLI            | Reads ran; mentions are recorded in the conversation          | Follow reads only, and document the gap                       |
+| An event stream can go through a Chord route                      | The code reads a body of unknown size piece by piece          | Use a separate port, or ask upstream for a streaming response |
 
 ### Tests
 
@@ -454,13 +522,11 @@ Questions come before phases because they are useful with no setup.
   thin, pins the Roam versions it was tested with, and releases separately.
 - **Two question tools may confuse the model.** We compare which one it picks
   before release. If it picks badly, a workspace can switch Roam's `ask` off.
-- **The session header is small.** Other plugins add to it too.
+- **The space under the message box is shared.** Other plugins add to it too.
 
 ## Open questions
 
 1. Is Roam a product surface we want to support, or an experiment? This decides
-   whether we go past step 4.
+   whether we go past step 3.
 2. Should the plugin be open and published on npm, like the rest of Recipes?
-3. Should the Phases setting read a Recipe's agent file from the project when
-   there is one, instead of being typed in?
-4. Does anyone need AG-UI access to a Roam session?
+3. Does anyone need AG-UI access to a Roam session?

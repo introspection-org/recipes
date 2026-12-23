@@ -5,6 +5,8 @@
   // pi-durable deploy workflow runs wrangler from that example's own install.
   "ignoreBinaries": ["uv", "soffice", "wrangler"],
   "ignoreIssues": {
+    // A trial with its own install, outside the workspace.
+    "experiments/**": ["unlisted"],
     // A companion exports its module by name and as the default export the
     // host's loader imports.
     "packages/*/*/src/index.ts": ["duplicates"],

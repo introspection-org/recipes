@@ -1,0 +1,151 @@
+import { contribute, defineFacet, method, type Static, withTicks } from "@earendil-works/pi-roam/v1";
+import {
+	admitBySessionAccess, chord, hook, raiseAsAgents, RequestSettled, ToolTask, withRequestInvocation,
+} from "@earendil-works/pi-roam/v1/worker";
+import { againAll, againWhen, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
+import { AskQuestions, Questions, RecipeKind, RecipeStep, StepValue } from "./contract.ts";
+import { recipesPlugin } from "./plugin.ts";
+import { advance, type LoadedRecipe, loadRecipe, stepState, wholeSkillRead } from "recipe-loader";
+import { obj, str } from "@earendil-works/pi-roam/v1";
+
+const Step = recipesPlugin.local("step-now", {
+	version: 1,
+	params: {},
+	members: { step: StepValue, move: method(StepValue) },
+});
+
+const text = (value: string) => ({ output: [{ type: "text" as const, text: value }] });
+const SPAWN = "pi__subagents__tools__spawn";
+
+export default defineFacet((host) => {
+	host.serve(Step, (_params, self) => {
+		const step = self.writable<Static<typeof StepValue>>(null);
+		return { step: self.derive([step], ([value]) => value), move: async (value: Static<typeof StepValue>) => {
+			step.set(value);
+			return null;
+		} } as any;
+	});
+	host.serve(RecipeStep, (_params, _principal, _admitted, self) => ({ step: () => self.get(Step, {}).step }), {
+		admit: admitBySessionAccess(RecipeStep),
+	});
+	const loaded = new Map<string, LoadedRecipe | string>();
+	contribute(host, recipesPlugin.id("recipe"), (self) => {
+		const arrived = self.writable("");
+		thingHarness(self, RecipeKind, (things) => {
+			const read = things.map(({ ref }) => withTicks(ref, "read")).findLast((ref) => ref !== undefined);
+			if (read === undefined) return {};
+			const folder = read.folder.value;
+			const recipe = loaded.get(folder);
+			if (recipe === undefined) {
+				const settle = (it: LoadedRecipe | string) => (loaded.set(folder, it), arrived.set(`${arrived.value}+`));
+				if (folder) void loadRecipe(folder).then(settle, (error: Error) => settle(error.message));
+				return { again: againAll(againWhen([read.folder], (v) => v), againWhen([arrived], (v) => v)) };
+			}
+			if (typeof recipe === "string") {
+				return {
+					prompt: [{ key: "recipe", render: () => `The Recipe at ${folder} did not load. Tell the user: ${recipe}` }],
+					again: againWhen([read.folder], (v) => v),
+				};
+			}
+			return {
+				prompt: [
+					{ key: "recipe", render: () => recipe.agent.systemPromptOverride("") },
+					{ key: "recipe_skills", render: () => `Read a skill's file before doing its step.\n${recipe.skills.join("\n")}` },
+					{
+						key: "recipe_missing",
+						render: () => (recipe.skipped.length ? `Not available in Roam yet; say so if you need one:\n${recipe.skipped.join("\n")}` : undefined),
+					},
+				],
+				tools: [ask, ...recipe.tools.map(wrapped), agentTool(recipe)] as any[],
+				hooks: [track(recipe)],
+				again: againAll(againWhen([read.folder], (v) => v), againWhen([arrived], (v) => v)),
+			};
+		});
+	});
+});
+
+/** `ask_user_question`: raises once, parks, and answers as its own result. */
+const ask = {
+	name: "ask_user_question",
+	description: "Ask the user one to four multiple-choice questions and wait for the answers.",
+	parameters: obj({ questions: Questions }),
+	direct: true as const,
+	scope: "main" as const,
+	replay: "safe" as const,
+	executionMode: "sequential" as const,
+	async execute(args: { questions: Static<typeof Questions> }, api: any, context: any) {
+		const { questions } = args;
+		const asked = await api.memo("asked", context);
+		const settled = asked && (await api.readSignal(RequestSettled, asked, context));
+		if (settled?.kind === "value") {
+			const { status, result } = settled.value;
+			if (status === "declined") return text("User declined to answer. Proceed with your best judgment.");
+			if (status !== "resolved") return text("Nobody answered. Don't assume an answer.");
+			if (result.reply) return text(`The user responded: ${result.reply}`);
+			return text(
+				questions.map((q) => `${q.header}: ${result.answers[q.header]?.join(", ") || "(no answer)"}`).join("\n"),
+			);
+		}
+		const { request } = await raiseAsAgents(
+			AskQuestions, { input: { questions }, why: "The agent needs a decision." }, withRequestInvocation(api, context),
+		);
+		await api.memo("asked", request, context);
+		return { kind: "sleep" as const, signals: [RequestSettled.key(request)] };
+	},
+};
+
+/** A Pi tool with no UI, unchanged behind Roam's tool shape. */
+function wrapped(tool: LoadedRecipe["tools"][number]) {
+	return {
+		name: tool.name,
+		description: tool.description,
+		parameters: tool.parameters,
+		direct: true as const,
+		async execute(args: any, api: any, context: any) {
+			const result = await tool.execute(api.callId, args, context.abortSignal, undefined, { hasUI: false });
+			return { output: result.content };
+		},
+	};
+}
+
+/** Our `agent` tool over Roam's subagents: one Durable conversation per run, parked meanwhile. */
+function agentTool(recipe: LoadedRecipe) {
+	return {
+		name: "agent",
+		description: `Run one of this Recipe's agents: ${[...recipe.agent.subagents.keys()].join(", ")}.`,
+		parameters: obj({ agent: str(), task: str() }),
+		direct: true as const,
+		scope: "main" as const,
+		replay: "safe" as const,
+		async execute(args: any, api: any, context: any) {
+			const definition = recipe.agent.subagents.get(args.agent);
+			if (definition === undefined) return { ...text(`No agent named ${args.agent}.`), isError: true };
+			const instructions = (definition as any).systemInstructions?.content;
+			const call = await api.executeTool(
+				SPAWN,
+				{ name: `${args.agent}-${api.taskId}`, task: `${instructions ?? ""}\n\n${args.task}`, tools: definition.tools, once: true },
+				context,
+				{ wait: false, key: "run" },
+			);
+			if (api.wake === undefined) return { kind: "wait" as const, on: [call.taskId], policy: "all" as const };
+			const result = await call.result(context);
+			const answer = result.structuredOutput;
+			return text(answer?.text ?? answer?.error ?? JSON.stringify(result.diagnostics));
+		},
+	};
+}
+
+/** Moves the step on each whole read of a skill, by the CLI's own rules. */
+function track(recipe: LoadedRecipe) {
+	let at = {};
+	return hook(ToolTask, {
+		afterTool: async (call, result, _api, context) => {
+			const skill = result.isError ? undefined : wholeSkillRead(call.arguments, recipe.steps);
+			if (skill === undefined) return undefined;
+			at = advance(at, skill, recipe.steps);
+			const { phase, steps } = stepState(at, recipe.steps);
+			await chord(async (ctx) => (await ctx.get(Step, {})).move({ ...(phase ? { phase } : {}), steps }, ctx), context);
+			return undefined;
+		},
+	});
+}
