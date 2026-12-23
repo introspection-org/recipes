@@ -2,7 +2,8 @@
 
 **Status: proposed, with a working trial.** The trial plugin is in
 [`experiments/pi-roam`](../../experiments/pi-roam/README.md). It ran against
-Roam 1.11.0 and Recipes 0.77.0 with a scripted model, not a real one. Statements
+Roam 1.11.0 and Recipes 0.77.0: automated tests with a scripted model, and one
+run of our Operator with a real one. Statements
 about Roam's internals come from Pi's source at
 [`507fc3a`](https://github.com/earendil-works/pi/tree/507fc3a60a2d0f65be3bcb642adbd15883319252).
 
@@ -45,8 +46,31 @@ What ran, each in an automated test:
 
 The plugin also installed into a normal `pi-roam` server.
 
-**Not shown:** a real model, a real customer Recipe, MCP servers, several people
-in one session, or a session that works on another machine.
+**Not shown:** a customer Recipe, MCP servers, several people in one session, or
+a session that works on another machine.
+
+### Our Operator, with a real model
+
+We ran the Operator's `build` agent in Roam on `gpt-6.1-sol`, from the first
+message to the approval of its cases. It cost $0.13. Its files were not changed.
+
+- It asked how to start, and later which model the new agent should use, both in
+  our question form. It asks about the model only when the owner raises it, which
+  is the Operator's own rule.
+- It created the new agent's repository and wrote the brief and three cases.
+- The phases line showed its build steps.
+
+The run also found gaps the small Recipe could not:
+
+| Gap                                                                                     | Effect in the run                                                                                                 |
+| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `review_artifacts`, `show_artifact`, `introspection_open` and `documents` are missing   | It said so, and asked for approval in chat. The Operator records approvals from a review, so this step is weaker. |
+| Extensions that ask Recipes for their session get none, and do nothing without an error | No workspace note, and no guard against destructive git commands. We supplied the note as an `AGENTS.md`.         |
+| The CLI has its own model sign-in                                                       | `pi --list-models` did not list the provider Roam was using, so one offered model came from another provider.     |
+| Roam had no way to pick an agent                                                        | Fixed in the trial: `#build` after the folder.                                                                    |
+
+We stopped at the approval, so drafting, subagents and deployment of a real build
+are untested.
 
 ### What it cost
 
@@ -492,17 +516,18 @@ Each step ships on its own.
 1. **Prove the risky parts** with a throwaway plugin. Done, with a scripted model.
 2. **Split the shared core.** No behavior change; the current tests must pass
    untouched.
-3. **Run two real Recipes with a real model**, and compare with the CLI.
-4. **Ship the Recipe kind** with questions, phases, tools and subagents, as a
-   preview.
+3. **Run two real Recipes with a real model**, and compare with the CLI. The
+   Operator has run as far as its first approval.
+4. **Ship the Recipe kind** with questions, reviews, phases, tools, subagents and
+   extension sessions, as a preview.
 5. **Try `update_plan`** on real tasks, in the CLI and Roam.
-6. **Decide on MCP servers, reviews and AG-UI** from how the preview is used.
+6. **Decide on MCP servers and AG-UI** from how the preview is used.
 
 ### What is still to prove
 
 | Claim                                                             | Evidence so far                                               | If it is wrong                                                |
 | ----------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------- |
-| A real model picks our question tool over Roam's `ask`            | None                                                          | Switch Roam's `ask` off where a Recipe is added               |
+| A real model picks our question tool over Roam's `ask`            | It did, both times it had a choice to offer                   | Switch Roam's `ask` off where a Recipe is added               |
 | A chat message sent while a question is open waits for the answer | Durable places steering messages after the current tool round | Decide what the page says when that happens                   |
 | Mentions and skill reads give the same step as the CLI            | Reads ran; mentions are recorded in the conversation          | Follow reads only, and document the gap                       |
 | An event stream can go through a Chord route                      | The code reads a body of unknown size piece by piece          | Use a separate port, or ask upstream for a streaming response |

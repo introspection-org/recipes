@@ -31,7 +31,8 @@ Open the link that `pi-roam` prints and sign in to a model provider. Then:
 
 1. Make a project.
 2. Add a **Recipe** to it, and set its folder to a Recipe's full path, such as this repository's
-   `experiments/pi-roam/demo-recipe`. Install that Recipe's own dependencies first.
+   `experiments/pi-roam/demo-recipe`. Install that Recipe's own dependencies first. For a
+   Recipe with several agents, add the agent's name: `/path/to/introspection-operator#build`.
 3. Start a session in the project and ask it to write a brief.
 
 After changing a Recipe's tools, run `pi-roam restart`. To remove the plugin:
@@ -46,6 +47,9 @@ pi-roam plugin remove "$PWD/experiments/pi-roam/plugin"
 
 - The phase clock, and steps started by mentioning a skill with `@`.
 - Extensions that use anything but `registerTool`, and MCP servers. The agent is told which of its tools are missing.
+- Guards and notes an extension adds through hooks. **The Operator's block on destructive git commands does not run
+  here.**
+- `review_artifacts`, `show_artifact`, `introspection_open` and `documents`.
 - The Recipe's model settings. Roam's own model choice applies.
 - Keeping your other skills out. Roam still lists the ones it finds itself.
 
@@ -55,5 +59,5 @@ pi-roam plugin remove "$PWD/experiments/pi-roam/plugin"
 cd experiments/pi-roam && npm install && npm test
 ```
 
-The page test is skipped unless `PI_ROAM_BROWSER_TESTS=1` is set. The model is scripted, so these tests say nothing
-about how a real model behaves.
+The page test is skipped unless `PI_ROAM_BROWSER_TESTS=1` is set. The model is scripted. A run with a real
+one is described in the design document.
