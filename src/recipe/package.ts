@@ -29,6 +29,7 @@ import {
   type IssuesOptionsSchema,
   type IssuesProviderOptions,
 } from "../issues/types.js";
+import { isDomainPattern, normalizeDomain } from "../browser/domains.js";
 import { PRODUCTIVITY_COMMANDS } from "../productivity/types.js";
 import { SEARCH_PROVIDER_IDS } from "../search/types.js";
 import {
@@ -129,6 +130,28 @@ export interface RecipePackageChannel {
   commands?: string[];
   requireReply?: boolean;
 }
+
+/** `package.json#pi.browser`: the task gets a browser sidecar and the `browser` tool. */
+export interface RecipePackageBrowser {
+  /** Allowlist of `browser` commands; absent means every supported command. */
+  commands?: string[];
+  /** Hosts the browser may load, normalized; `*.example.com` admits subdomains only. */
+  allowedDomains?: string[];
+  /** Whether a task must, may, or must not name a browser profile. */
+  profile?: "none" | "optional" | "required";
+}
+
+const BROWSER_COMMAND_NAMES = [
+  "observe",
+  "act",
+  "press",
+  "scroll",
+  "navigate",
+  "tabs",
+  "screenshot",
+  "run",
+];
+const BROWSER_PROFILE_MODES = ["none", "optional", "required"];
 
 export function recipeChannelPackageName(provider: string): string {
   return `@introspection-ai/recipe-channel-${provider}`;
@@ -254,6 +277,7 @@ export interface RecipePackageManifest {
   issues?: RecipePackageIssues[];
   /** Absent without `pi.signature`: then nothing about signature loads. */
   signature?: RecipePackageSignature[];
+  browser?: RecipePackageBrowser;
   mcp: RecipePackageMcpConfig;
   runtime?: RecipeRuntimeRequirements;
 }
@@ -308,6 +332,7 @@ const PI_KEYS = new Set([
   "issues",
   "signature",
   "evals",
+  "browser",
   "mcp",
   "runtime",
 ]);
@@ -493,9 +518,98 @@ function sourceShapeFindings(
       dependencies,
     ),
   );
+  findings.push(...browserSourceShapeFindings(pi.browser, packageName));
   findings.push(...mcpSourceShapeFindings(pi.mcp, packageName));
   findings.push(...runtimeSourceShapeFindings(pi.runtime, packageName));
   findings.push(...peerFindings(dependencies, packageName));
+  return findings;
+}
+
+function browserSourceShapeFindings(
+  value: unknown,
+  packageName: string,
+): RecipeValidationFinding[] {
+  if (value === undefined) return [];
+  const invalid = (message: string) =>
+    finding("pi.browser_invalid", message, packageName);
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return [invalid("package.json#pi.browser must be an object")];
+  }
+  const browser = value as Record<string, unknown>;
+  const findings: RecipeValidationFinding[] = [];
+  const unknown = Object.keys(browser).filter(
+    (key) => !["commands", "allowedDomains", "profile"].includes(key),
+  );
+  if (unknown.length > 0) {
+    findings.push(
+      invalid(
+        `package.json#pi.browser contains unknown field(s): ${unknown.join(", ")}`,
+      ),
+    );
+  }
+  const uniqueStrings = (list: unknown) =>
+    Array.isArray(list) &&
+    list.every((item) => typeof item === "string" && item.trim()) &&
+    new Set(list).size === list.length;
+  if (browser.commands !== undefined) {
+    if (!uniqueStrings(browser.commands)) {
+      findings.push(
+        invalid(
+          "package.json#pi.browser.commands must be an array of unique non-empty strings",
+        ),
+      );
+    } else {
+      const unknownCommands = (browser.commands as string[]).filter(
+        (c) => !BROWSER_COMMAND_NAMES.includes(c),
+      );
+      if (unknownCommands.length > 0) {
+        findings.push(
+          invalid(
+            `package.json#pi.browser.commands contains unknown command(s): ${unknownCommands.join(", ")}`,
+          ),
+        );
+      }
+    }
+  }
+  if (browser.allowedDomains !== undefined) {
+    const domains = Array.isArray(browser.allowedDomains)
+      ? browser.allowedDomains.map((entry) =>
+          typeof entry === "string" ? normalizeDomain(entry) : "",
+        )
+      : undefined;
+    if (domains?.length === 0) {
+      findings.push(
+        invalid(
+          "package.json#pi.browser.allowedDomains must list at least one host; omit it to use the platform's allowlist",
+        ),
+      );
+    } else if (!domains || !uniqueStrings(domains)) {
+      findings.push(
+        invalid(
+          "package.json#pi.browser.allowedDomains must be an array of unique non-empty host names, compared case-insensitively",
+        ),
+      );
+    } else {
+      const malformed = domains.filter((entry) => !isDomainPattern(entry));
+      if (malformed.length > 0) {
+        findings.push(
+          invalid(
+            `package.json#pi.browser.allowedDomains entries must be a host name or *.host name, without a scheme, port or path: ${malformed.join(", ")}`,
+          ),
+        );
+      }
+    }
+  }
+  if (
+    browser.profile !== undefined &&
+    !BROWSER_PROFILE_MODES.includes(browser.profile as string)
+  ) {
+    findings.push(
+      invalid(
+        `package.json#pi.browser.profile must be one of: ${BROWSER_PROFILE_MODES.join(", ")}`,
+      ),
+    );
+  }
   return findings;
 }
 
@@ -1605,6 +1719,32 @@ function parseProductivity(value: unknown): RecipePackageProductivity[] {
   return declarations;
 }
 
+function parseBrowser(value: unknown): RecipePackageBrowser | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return undefined;
+  const browser = asRecord(value);
+  const profile = stringValue(browser.profile);
+  return {
+    ...(Array.isArray(browser.commands)
+      ? { commands: stringArray(browser.commands) }
+      : {}),
+    ...(Array.isArray(browser.allowedDomains)
+      ? {
+          allowedDomains: [
+            ...new Set(
+              stringArray(browser.allowedDomains)
+                .map(normalizeDomain)
+                .filter(Boolean),
+            ),
+          ],
+        }
+      : {}),
+    ...(profile && BROWSER_PROFILE_MODES.includes(profile)
+      ? { profile: profile as RecipePackageBrowser["profile"] }
+      : {}),
+  };
+}
+
 function parseRuntimeRequirements(value: unknown): RecipeRuntimeRequirements {
   const runtime = asRecord(value);
   const python = asRecord(runtime.python);
@@ -1687,6 +1827,7 @@ export function readPiPackageManifest(
     ...(Array.isArray(pi.signature)
       ? { signature: parseSignature(pi.signature) }
       : {}),
+    ...(parseBrowser(pi.browser) ? { browser: parseBrowser(pi.browser) } : {}),
     mcp: parseMcpConfig(pi.mcp),
     runtime: parseRuntimeRequirements(pi.runtime),
   };

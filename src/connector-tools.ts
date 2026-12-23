@@ -13,6 +13,7 @@ import { loadRecipeSignature } from "./signature/module.js";
 import { loadRecipeProductivity } from "./productivity/module.js";
 import { loadRecipePackageModule } from "./recipe/companions.js";
 import { deferTools } from "./tool-search.js";
+import { loadRecipeBrowser } from "./browser/module.js";
 import {
   recipeChannelPackageName,
   type RecipePackageChannel,
@@ -263,6 +264,9 @@ export async function loadRecipeConnectors(
             : {}),
           declarations: manifest.search,
         });
+  const browser = loadRecipeBrowser(manifest.browser, agentTools, {
+    ...(options.env ? { env: options.env } : {}),
+  });
   stripApiBoundHeaders(
     Object.values(search).map(
       (module) => module.capabilities.credential.header,
@@ -292,6 +296,11 @@ export async function loadRecipeConnectors(
       defaultActive: true,
     })),
     ...signature.toolNames.map((name) => ({
+      id: name,
+      name,
+      defaultActive: true,
+    })),
+    ...browser.toolNames.map((name) => ({
       id: name,
       name,
       defaultActive: true,
@@ -328,6 +337,7 @@ export async function loadRecipeConnectors(
       ...(productivity.extension ? [productivity.extension] : []),
       ...(issues.extension ? [issues.extension] : []),
       ...(signature.extension ? [signature.extension] : []),
+      ...(browser.extension ? [browser.extension] : []),
     ],
     loadout: {
       toolNames: selected.map((tool) => tool.name),
