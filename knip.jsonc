@@ -5,8 +5,9 @@
   // pi-durable deploy workflow runs wrangler from that example's own install.
   "ignoreBinaries": ["uv", "soffice", "wrangler"],
   "ignoreIssues": {
-    // Roam provides the page's packages (React, its design kit).
-    "roam/**": ["unlisted"],
+    // Roam provides the page's packages (React, its design kit), and the plugin
+    // imports the built dist/review.js, which may not be built yet.
+    "roam/**": ["unlisted", "unresolved"],
     // A companion exports its module by name and as the default export the
     // host's loader imports.
     "packages/*/*/src/index.ts": ["duplicates"],

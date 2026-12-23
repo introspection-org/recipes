@@ -40,6 +40,8 @@ const BUILT_IN = [
 export interface LoadedRecipe {
   agent: ResolvedRecipeAgent;
   tools: ToolDefinition[];
+  /** The tools only its subagents list, which the agent itself must not get. */
+  subagentTools: ToolDefinition[];
   /** Extensions and tools the plugin cannot run. */
   skipped: string[];
   skills: string[];
@@ -80,16 +82,29 @@ export async function loadRecipe(source: string): Promise<LoadedRecipe> {
       );
     }
   }
-  const listed = tools.filter(
-    ({ name }) => agent.tools.includes(name) && !BUILT_IN.includes(name),
+  const own = new Set(agent.tools);
+  const subagents = new Set(
+    [...agent.subagents.values()].flatMap((subagent) => subagent.tools ?? []),
   );
-  const here = new Set([...BUILT_IN, ...listed.map(({ name }) => name)]);
-  skipped.push(...agent.tools.filter((name) => !here.has(name)));
+  const offered = tools.filter(({ name }) => !BUILT_IN.includes(name));
+  const here = new Set([...BUILT_IN, ...offered.map(({ name }) => name)]);
+  skipped.push(
+    ...[...new Set([...own, ...subagents])].filter((name) => !here.has(name)),
+  );
   const skills = agent.skillPaths.map((path) => {
     const text = readFileSync(path, "utf8");
     const field = (name: string) =>
       text.match(new RegExp(`^${name}: (.*)$`, "m"))?.[1] ?? "";
     return `- ${field("name")}: ${field("description")} (${path})`;
   });
-  return { agent, tools: listed, skipped, skills, steps: footerSkills(agent) };
+  return {
+    agent,
+    tools: offered.filter(({ name }) => own.has(name)),
+    subagentTools: offered.filter(
+      ({ name }) => !own.has(name) && subagents.has(name),
+    ),
+    skipped,
+    skills,
+    steps: footerSkills(agent),
+  };
 }

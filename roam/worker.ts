@@ -68,6 +68,7 @@ export default defineFacet((host) => {
 					ask,
 					...[show, review].filter(({ name }) => recipe.agent.tools.includes(name)),
 					...recipe.tools.map(wrapped),
+					...recipe.subagentTools.map((tool) => subagentsOnly(wrapped(tool))),
 					agentTool(recipe),
 				] as any[],
 				hooks: [ownSkillsOnly, track(recipe)],
@@ -211,6 +212,19 @@ function wrapped(tool: LoadedRecipe["tools"][number]) {
 		async execute(args: any, api: any, context: any) {
 			const result = await tool.execute(api.callId, args, context.abortSignal, undefined, { hasUI: false } as never);
 			return { output: result.content, ...(result.isError ? { isError: true } : {}) };
+		},
+	};
+}
+
+/** `tool`, refused to the main agent. Roam can keep a tool from subagents but not the reverse, so the main agent still sees it listed. */
+function subagentsOnly(tool: ReturnType<typeof wrapped>) {
+	return {
+		...tool,
+		description: `Only for this Recipe's subagents; a call from the main agent is refused. ${tool.description}`,
+		async execute(args: any, api: any, context: any) {
+			const conversation: any = await api.commit((tx: any) => tx.conversation(api.conversationId), context);
+			if (conversation?.owner === undefined) return { output: [{ type: "text", text: `${tool.name} is only for this Recipe's subagents.` }], isError: true };
+			return tool.execute(args, api, context);
 		},
 	};
 }

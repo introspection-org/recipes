@@ -12,4 +12,14 @@ export default function (pi: ExtensionAPI) {
       return { content: [{ type: "text", text: `${words} words` }], details: { words } };
     },
   } as never);
+  // Only the reviewer lists this one.
+  pi.registerTool({
+    name: "list_numbers",
+    label: "List numbers",
+    description: "Lists the numbers in a text, to check each one's source.",
+    parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } as never,
+    async execute(_id: string, params: { text: string }) {
+      return { content: [{ type: "text", text: (params.text.match(/\d+/g) ?? []).join(", ") || "none" }], details: {} };
+    },
+  } as never);
 }
