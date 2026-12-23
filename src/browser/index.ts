@@ -7,6 +7,7 @@ import {
   commandVariant,
 } from "../command-parameters.js";
 import { BROWSER_ARGUMENTS } from "./arguments.generated.js";
+import { Browserbase, type BrowserbaseSession } from "./browserbase.js";
 import { hostAllowed, intersectDomains, normalizeDomain } from "./domains.js";
 
 export { hostAllowed, intersectDomains } from "./domains.js";
@@ -36,8 +37,10 @@ export const BROWSER_TOOL_NAME = "browser";
  * sets beside `INTROSPECTION_TASK_CHANNEL_*`. Nothing here is a secret.
  */
 export interface BrowserConfig {
-  /** CDP endpoint of the task's browser sidecar. */
-  cdpUrl: string;
+  /** CDP endpoint of the task's browser sidecar; absent with `provider`. */
+  cdpUrl?: string;
+  /** The project's hosted browser, used in place of the sidecar. */
+  provider?: "browserbase";
   allowedDomains: string[];
   /**
    * TypeSafe route for `run`'s Jev driver, reached through the sandbox's
@@ -52,7 +55,12 @@ export function resolveBrowserConfig(
   env: NodeJS.ProcessEnv,
 ): BrowserConfig | null {
   const cdpUrl = env.INTROSPECTION_TASK_BROWSER_CDP_URL?.trim();
-  if (!cdpUrl) return null;
+  const provider = env.INTROSPECTION_TASK_BROWSER_PROVIDER?.trim();
+  if (provider && provider !== "browserbase")
+    throw new Error(
+      `Unknown browser provider: ${provider} (INTROSPECTION_TASK_BROWSER_PROVIDER)`,
+    );
+  if (!cdpUrl && !provider) return null;
   const allowedDomains = (env.INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS ?? "")
     .split(",")
     .map(normalizeDomain)
@@ -60,7 +68,11 @@ export function resolveBrowserConfig(
   const jevUrl = env.INTROSPECTION_TASK_BROWSER_JEV_URL?.trim();
   const jevManaged =
     env.INTROSPECTION_TASK_BROWSER_JEV_MANAGED?.trim() === "true";
-  return { cdpUrl, allowedDomains, ...(jevUrl ? { jevUrl, jevManaged } : {}) };
+  return {
+    ...(provider ? { provider: "browserbase" as const } : { cdpUrl }),
+    allowedDomains,
+    ...(jevUrl ? { jevUrl, jevManaged } : {}),
+  };
 }
 
 /** The events of a browser-agent session this module reads. */
@@ -119,11 +131,15 @@ export interface RegisterBrowserToolOptions {
   env?: NodeJS.ProcessEnv;
   /** Injected in tests; the runtime-supplied package otherwise. */
   loadAgent?: () => Promise<BrowserAgentModule>;
+  /** Injected in tests; reaches a hosted browser's API. */
+  fetch?: typeof fetch;
 }
 
 /** Host surface used here, as for `channels`. */
 export interface BrowserToolHost {
   registerTool(...args: never[]): unknown;
+  /** Lets a hosted browser be released when the agent's session ends. */
+  on?(...args: never[]): unknown;
 }
 
 const DESCRIPTIONS: Record<BrowserCommandId, string> = {
@@ -191,7 +207,7 @@ function toolResult(details: unknown) {
 
 /**
  * Registers the `browser` tool. The session connects on first use, so a task
- * whose plane has no browser still starts: the tool is there and fails when
+ * without a browser still starts: the tool is there and fails when
  * called.
  */
 export function registerBrowserTool(
@@ -232,11 +248,49 @@ export function registerBrowserTool(
   let tool:
     | Promise<{ call(input: Record<string, unknown>): Promise<unknown> }>
     | undefined;
+  const browserbase =
+    config?.provider === "browserbase"
+      ? new Browserbase(env, options.fetch)
+      : undefined;
+  let hosted: BrowserbaseSession | undefined;
+  const forget = () => {
+    tool = undefined;
+    hosted = undefined;
+    outside.clear();
+  };
+  const connect = async (agent: BrowserAgentModule) => {
+    const allowed = { allowedDomains: domains ?? [] };
+    if (!browserbase)
+      return agent.BrowserSession.connect(config!.cdpUrl!, allowed);
+    hosted = await browserbase.create(allowed.allowedDomains);
+    try {
+      return await agent.BrowserSession.connect(hosted.connectUrl, allowed);
+    } catch (err) {
+      // eslint-disable-next-line preserve-caught-error -- it may carry the signed address, a credential
+      throw new Error(
+        `Could not connect to Browserbase session ${hosted.id}: ${(err as Error).message.replaceAll(hosted.connectUrl, "its connect URL")}`,
+      );
+    }
+  };
+  const release = async () => {
+    const session = hosted;
+    forget();
+    if (session) await browserbase?.release(session.id);
+  };
+  if (browserbase)
+    pi.on?.(
+      "session_shutdown" as never,
+      (async () => {
+        // A connection that failed was reported to its call, and released there.
+        await tool?.catch(() => undefined);
+        await release();
+      }) as never,
+    );
   const ready = () =>
     (tool ??= (async () => {
       if (!config) {
         throw new Error(
-          "This task has no browser: INTROSPECTION_TASK_BROWSER_CDP_URL is not set.",
+          "This task has no browser: neither INTROSPECTION_TASK_BROWSER_CDP_URL nor INTROSPECTION_TASK_BROWSER_PROVIDER is set.",
         );
       }
       if (domains?.length === 0) {
@@ -245,9 +299,7 @@ export function registerBrowserTool(
         );
       }
       const agent = await loadAgent();
-      const session = await agent.BrowserSession.connect(config.cdpUrl, {
-        allowedDomains: domains ?? [],
-      });
+      const session = await connect(agent);
       if (domains) {
         if (!session.onEvent) {
           throw new Error(
@@ -292,8 +344,16 @@ export function registerBrowserTool(
           }
         },
       });
-    })().catch((err) => {
-      tool = undefined;
+    })().catch(async (err) => {
+      try {
+        await release();
+      } catch (releaseErr) {
+        throw new AggregateError(
+          [err, releaseErr],
+          `${(err as Error).message} (and ${(releaseErr as Error).message})`,
+          { cause: releaseErr },
+        );
+      }
       throw err;
     }));
 
@@ -349,7 +409,17 @@ export function registerBrowserTool(
         throw fenced(held);
       }
       const before = new Set(outside.keys());
-      const result = await browser.call(params);
+      const session = hosted;
+      const result = await browser.call(params).catch(async (err) => {
+        if (session && (await browserbase!.ended(session.id))) {
+          if (hosted === session) forget();
+          throw new Error(
+            "The hosted browser's session ended, and its pages with it; navigate to start a new one.",
+            { cause: err },
+          );
+        }
+        throw err;
+      });
       const left = [...outside.keys()].find((tab) => !before.has(tab));
       if (left !== undefined) throw fenced(left);
       return toolResult(result);

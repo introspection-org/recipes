@@ -26,6 +26,7 @@
       "@introspection-ai/recipes/review": ["../src/review.ts"],
       "@introspection-ai/recipes/session": ["../src/api/session.ts"],
       "@introspection-ai/recipes/memory": ["../src/api/memory.ts"],
+      "@introspection-ai/recipes/browser": ["../src/browser/index.ts"],
       "@introspection-ai/recipes/channels": ["../src/channels/index.ts"],
       "@introspection-ai/recipes/python": ["../src/python.ts"],
       "@introspection-ai/recipes/documents": ["../src/documents/index.ts"],

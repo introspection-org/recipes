@@ -534,6 +534,172 @@ describe("browser tool", () => {
   });
 });
 
+describe("a project's Browserbase browser", () => {
+  const HOSTED = {
+    INTROSPECTION_TASK_BROWSER_PROVIDER: "browserbase",
+    INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS: "app.example.com,*.shop.test",
+    INTROSPECTION_EGRESS_PROXY_NATIVE: "1",
+    INTROSPECTION_TOKEN: "locator-1",
+  };
+  const CONNECT_URL = "wss://connect.usw2.browserbase.com/?signingKey=s3cret";
+
+  function account(overrides: { status?: string; create?: Response } = {}) {
+    const requests: Array<{
+      method: string;
+      path: string;
+      key: string | null;
+      body?: unknown;
+    }> = [];
+    let created = 0;
+    const impl = (async (url: string, init: RequestInit) => {
+      const method = init.method!;
+      const path = new URL(url).pathname;
+      requests.push({
+        method,
+        path,
+        key: new Headers(init.headers).get("x-bb-api-key"),
+        ...(init.body ? { body: JSON.parse(init.body as string) } : {}),
+      });
+      if (method === "GET")
+        return Response.json({ status: overrides.status ?? "RUNNING" });
+      if (path !== "/v1/sessions") return Response.json({});
+      created += 1;
+      return (
+        overrides.create ??
+        Response.json({ id: `bb-${created}`, connectUrl: CONNECT_URL })
+      );
+    }) as unknown as typeof fetch;
+    return { requests, impl };
+  }
+
+  function hostedTool(
+    env: Record<string, string> = HOSTED,
+    bb = account(),
+    agent = agentModule(),
+  ) {
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, {
+      env,
+      loadAgent: async () => agent.module,
+      fetch: bb.impl,
+    });
+    return { pi, bb, agent };
+  }
+
+  it("creates one session on first use and releases it when the agent's session ends", async () => {
+    const { pi, bb, agent } = hostedTool();
+    expect(bb.requests).toEqual([]);
+
+    await exec(pi, { command: "tabs" });
+    await exec(pi, { command: "tabs" });
+
+    expect(agent.connects).toEqual([
+      {
+        endpoint: CONNECT_URL,
+        options: { allowedDomains: ["app.example.com", "*.shop.test"] },
+      },
+    ]);
+    await pi.emitExtensionEvent({ type: "session_shutdown" } as never, {});
+    await pi.emitExtensionEvent({ type: "session_shutdown" } as never, {});
+    expect(bb.requests).toEqual([
+      {
+        method: "POST",
+        path: "/v1/sessions",
+        key: null,
+        body: {
+          browserSettings: { allowedDomains: ["app.example.com", "shop.test"] },
+        },
+      },
+      {
+        method: "POST",
+        path: "/v1/sessions/bb-1",
+        key: null,
+        body: { status: "REQUEST_RELEASE" },
+      },
+    ]);
+  });
+
+  it("sends the session locator where the provider lane swaps it for the key", async () => {
+    const { pi, bb } = hostedTool({
+      ...HOSTED,
+      INTROSPECTION_EGRESS_PROXY_NATIVE: "",
+      INTROSPECTION_EGRESS_URL: "http://egress.test",
+    });
+    await exec(pi, { command: "tabs" });
+    expect(bb.requests[0]!.key).toBe("locator-1");
+  });
+
+  it("reaches Browserbase only through an egress that holds the key", async () => {
+    const { pi, bb } = hostedTool({
+      INTROSPECTION_TASK_BROWSER_PROVIDER: "browserbase",
+    });
+    await expect(exec(pi, { command: "tabs" })).rejects.toThrow(
+      /needs the Introspection cloud egress/,
+    );
+    expect(bb.requests).toEqual([]);
+  });
+
+  it("reports what Browserbase refused", async () => {
+    const { pi } = hostedTool(
+      HOSTED,
+      account({ create: new Response("no such key", { status: 401 }) }),
+    );
+    await expect(exec(pi, { command: "tabs" })).rejects.toThrow(
+      "Browserbase answered 401 when creating a session: no such key",
+    );
+  });
+
+  it("releases a session it cannot connect to, without repeating the signed address", async () => {
+    const agent = agentModule();
+    agent.module.BrowserSession.connect = async (endpoint) => {
+      throw new Error(`socket closed: ${endpoint}`);
+    };
+    const { pi, bb } = hostedTool(HOSTED, account(), agent);
+    const failure = await exec(pi, { command: "tabs" }).then(
+      () => undefined,
+      (err: Error) => err,
+    );
+    expect(failure?.message).toBe(
+      "Could not connect to Browserbase session bb-1: socket closed: its connect URL",
+    );
+    expect(failure?.cause).toBeUndefined();
+    expect(bb.requests.at(-1)).toMatchObject({ path: "/v1/sessions/bb-1" });
+  });
+
+  it.each([
+    ["TIMED_OUT", /session ended/, 2],
+    ["RUNNING", /element is stale/, 1],
+  ])(
+    "after a failed call, starts again only if the session is over (%s)",
+    async (status, message, connections) => {
+      const agent = agentModule();
+      const create = agent.module.createBrowserTool;
+      let fail = true;
+      agent.module.createBrowserTool = (options) => {
+        const real = create(options);
+        return {
+          ...real,
+          async call(input) {
+            if (fail) throw new Error("element is stale");
+            return real.call(input);
+          },
+        };
+      };
+      const { pi } = hostedTool(HOSTED, account({ status }), agent);
+      await expect(exec(pi, { command: "tabs" })).rejects.toThrow(message);
+      fail = false;
+      await exec(pi, { command: "tabs" });
+      expect(agent.connects).toHaveLength(connections);
+    },
+  );
+
+  it("refuses a provider it does not know", () => {
+    expect(() =>
+      resolveBrowserConfig({ INTROSPECTION_TASK_BROWSER_PROVIDER: "other" }),
+    ).toThrow(/Unknown browser provider: other/);
+  });
+});
+
 describe("pi.browser declaration", () => {
   function recipe(browser: unknown): string {
     const dir = mkdtempSync(join(tmpdir(), "recipe-browser-"));

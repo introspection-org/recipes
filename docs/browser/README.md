@@ -2,10 +2,11 @@
 
 A Recipe that works in a web page declares `pi.browser`. The host then
 registers one `browser` tool with a `command` discriminator, shaped like
-[`channels`](../channels/README.md). The browser itself belongs to the platform: a
-headless Chromium beside the task's sandbox, reached over the Chrome DevTools
-Protocol (CDP). The Recipe declares what the agent may do with it, never how to
-reach it.
+[`channels`](../channels/README.md). The browser is the
+platform's headless Chromium beside the task's sandbox, or the project's own
+[Browserbase](#browserbase) when it has configured one. Either is driven over
+the Chrome DevTools Protocol (CDP). The Recipe declares what the agent may do
+with it, never how to reach it, so the same Recipe runs on both.
 
 ```json
 {
@@ -72,6 +73,22 @@ actions, or spends its step budget, `run` stops and returns the trajectory; the
 agent continues from there with `observe` and `act`. `run` is registered only
 when the platform provides a driver route (`INTROSPECTION_TASK_BROWSER_JEV_URL`).
 
+## Browserbase
+
+A project that adds an endpoint for `api.browserbase.com`, with its API key as
+the `X-BB-API-Key` header, has its browser tasks served by Browserbase. The tool
+creates a session on the first command, holds it to the same allowed domains,
+and releases it when the agent's session ends. The sandbox never holds the key:
+the egress attaches it.
+
+If Browserbase ends the session first, at the project's session timeout for
+example, the command that finds out fails and the next one starts a new session
+with no open pages.
+
+Pages load from Browserbase's network, not the task's egress. The tool and
+Browserbase both check where a tab navigates; neither stops a page from calling
+other hosts itself, and page content leaves the platform.
+
 ## Host contract
 
 The host reads the browser from the task environment, beside
@@ -79,7 +96,8 @@ The host reads the browser from the task environment, beside
 
 | Variable                                     | Meaning                                                                                                                                                                               |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `INTROSPECTION_TASK_BROWSER_CDP_URL`         | CDP endpoint of the task's browser, loopback inside the sandbox. Absent: the tool still registers and fails when called.                                                              |
+| `INTROSPECTION_TASK_BROWSER_CDP_URL`         | CDP endpoint of the task's browser, loopback inside the sandbox. Absent, with no provider: the tool still registers and fails when called.                                            |
+| `INTROSPECTION_TASK_BROWSER_PROVIDER`        | `browserbase` when the project's Browserbase account serves the browser, in place of the CDP endpoint.                                                                                |
 | `INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS` | Comma-separated platform allowlist.                                                                                                                                                   |
 | `INTROSPECTION_TASK_BROWSER_JEV_URL`         | Driver route for `run`, reached through the sandbox's provider egress so the model key never enters the sandbox.                                                                      |
 | `INTROSPECTION_TASK_BROWSER_JEV_MANAGED`     | `true` when that route is the platform's managed gateway. The tool stamps `introspection.byok` on the driver's usage spans from it, and anything else reads as the project's own key. |
