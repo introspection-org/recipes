@@ -33,6 +33,26 @@ Open the link that `pi-roam` prints and sign in to a model provider. Then:
    add the agent's name: `/path/to/introspection-operator#build`.
 3. Start a session in the project: select the project, choose a model and send a message.
 
+The Introspection CLI does all of this in one step for the Recipe or the folder you are in: `introspection local --roam`,
+or `introspection operator --roam` for the Operator. It writes the project it wants to `introspection.recipes.json` in
+Roam's config folder (`pi-roam paths`), and the plugin makes it, once:
+
+```json
+{
+  "projects": {
+    "any key": {
+      "folder": "/path/to/work-in",
+      "recipe": "/path/to/recipe#agent",
+      "name": "My agent",
+      "asked": "1"
+    }
+  }
+}
+```
+
+`pi-roam config check --json` answers with the project's page, or why it could not be made. A project you delete stays
+deleted until `asked` changes. Taking an entry out of the file removes nothing.
+
 **In the Mac app** (Apple silicon, macOS 26.2 or later): start `pi-roam` as above, then open the app. It uses the Pi
 that is already running, with its plugins. We have not tried this. There is no Linux app.
 
