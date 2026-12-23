@@ -967,7 +967,7 @@ describe("pi.browser declaration", () => {
     }
   });
 
-  it("records only for a Recipe that opts in, unless the host says no", () => {
+  it("records only for a Recipe that opts in, where the host allows it", () => {
     const loads = (recording: string | undefined, host?: string) => {
       const { extension } = loadRecipeBrowser(
         readPiPackageManifest(recipe(recording ? { recording } : {})).browser,
@@ -981,7 +981,8 @@ describe("pi.browser declaration", () => {
       } as never);
       return hooks.includes("agent_settled");
     };
-    expect(loads("full")).toBe(true);
+    expect(loads("full")).toBe(false);
+    expect(loads("full", "true")).toBe(true);
     expect(loads("masked", "true")).toBe(true);
     expect(loads("full", "false")).toBe(false);
     expect(loads("none")).toBe(false);
@@ -989,10 +990,12 @@ describe("pi.browser declaration", () => {
   });
 
   it("keeps recordings in the working directory unless told where", () => {
-    expect(browserRecordingsDir({}, "/work")).toBe("/work/recordings");
+    const allowed = { INTROSPECTION_TASK_BROWSER_RECORDING: "true" };
+    expect(browserRecordingsDir({}, "/work")).toBeUndefined();
+    expect(browserRecordingsDir(allowed, "/work")).toBe("/work/recordings");
     expect(
       browserRecordingsDir(
-        { INTROSPECTION_RUNTIME_RECORDINGS_DIR: "/elsewhere" },
+        { ...allowed, INTROSPECTION_RUNTIME_RECORDINGS_DIR: "/elsewhere" },
         "/work",
       ),
     ).toBe("/elsewhere");

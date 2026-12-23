@@ -112,8 +112,10 @@ supplies; the Recipe does not depend on it. Hosts register the tool with
 
 ## Recordings
 
-With `pi.browser.recording` set, the tool records the task's own browser to
-disk, with or without a platform: `recordings/` in the session's working
+With `pi.browser.recording` set and `INTROSPECTION_TASK_BROWSER_RECORDING=true`
+in its environment, the tool records the task's own browser to disk, with or
+without a platform. The Recipe asks and whoever runs it agrees: without the
+variable nothing is written. Files go to `recordings/` in the session's working
 directory, or `INTROSPECTION_RUNTIME_RECORDINGS_DIR`. It writes one file each
 time the agent settles with something new to keep, more when a turn's pages are
 large, and the last one when the session ends:
@@ -124,7 +126,6 @@ Each is gzipped JSON lines, `{"tab_id", "event"}`, where `event` is an
 [rrweb](https://github.com/rrweb-io/rrweb) event; read a session's files in
 order and play each tab as its own stream. Each result's
 `details.browser_session` names the folder. That folder ignores itself in git,
-and its files are not encrypted or removed for you. A host that does not want
-recordings sets `INTROSPECTION_TASK_BROWSER_RECORDING=false`. A chunk that
+and its files are not encrypted or removed for you. A chunk that
 cannot be written is lost, and never fails the agent's call. A Browserbase
 session is not recorded.

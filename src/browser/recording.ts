@@ -5,13 +5,14 @@ import type { BrowserAgentRecordingChunk } from "./index.js";
 
 /**
  * Where a session keeps its browser recordings: `recordings/` in its working
- * directory unless the host names another. Undefined when the host says no.
+ * directory unless the host names another. Undefined unless the host allows
+ * recording: the Recipe alone cannot decide to write what pages showed.
  */
 export function browserRecordingsDir(
   env: NodeJS.ProcessEnv,
   cwd: string,
 ): string | undefined {
-  if (env.INTROSPECTION_TASK_BROWSER_RECORDING?.trim() === "false")
+  if (env.INTROSPECTION_TASK_BROWSER_RECORDING?.trim() !== "true")
     return undefined;
   return resolve(
     cwd,
