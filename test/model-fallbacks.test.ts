@@ -105,7 +105,10 @@ describe("ai.decision", () => {
     const pkg = JSON.parse(readFileSync(file, "utf8"));
     pkg.pi = { ...pkg.pi, browser: {} };
     writeFileSync(file, JSON.stringify(pkg));
-    const start = async (model: string) => {
+    const start = async (
+      model: string,
+      mcpDiscovery: "defer" | "require" = "require",
+    ) => {
       writeFileSync(
         join(fixture.recipeDir, "agents", "agent.yaml"),
         [
@@ -134,6 +137,7 @@ describe("ai.decision", () => {
         modelOverride: faux.getModel(),
         extensionFactories: [(pi) => pi.registerProvider(faux.provider)],
         mcpBindings: { servers: [] },
+        mcpDiscovery,
       });
       cleanups.push(() => handle.dispose());
       return handle;
@@ -143,6 +147,8 @@ describe("ai.decision", () => {
     await expect(start("typesafe/jev-latest")).rejects.toThrow(
       /add an API key for typesafe\/jev-latest/,
     );
+    // An image build starts the agent without the project's keys.
+    await start("typesafe/jev-latest", "defer");
     vi.stubEnv("TYPESAFE_API_KEY", "placeholder");
     await expect(start("openai/gpt-6-sol")).rejects.toThrow(
       /not a decision model/,

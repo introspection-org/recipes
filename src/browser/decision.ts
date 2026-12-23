@@ -5,6 +5,7 @@ import type {
 } from "@earendil-works/pi-ai";
 import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
 
+import type { McpDiscoveryRequirement } from "../mcp/tools.js";
 import type { RecipeAgentDecisionConfig } from "../recipe/model.js";
 import type { RecipePackageBrowser } from "../recipe/package.js";
 import type { ResolvedRecipeAgent } from "../recipe/resolve.js";
@@ -85,7 +86,10 @@ export async function resolveDecisionModels(
 export async function assertBrowserDecision(
   registry: DecisionRegistry,
   agent: Pick<ResolvedRecipeAgent, "manifest" | "tools" | "modelConfig">,
+  mcpDiscovery?: McpDiscoveryRequirement,
 ): Promise<void> {
+  // An image build's session runs no turn and may hold no key.
+  if (mcpDiscovery === "defer") return;
   const decision = agent.modelConfig?.decision;
   if (offersBrowserRun(agent.manifest.browser, agent.tools, decision))
     await resolveDecisionModels(registry, decision);

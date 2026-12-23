@@ -1226,7 +1226,11 @@ async function createSessionForAgent(
     if (!selectedModel) {
       throw new RecipeModelError(modelSpec);
     }
-    await assertBrowserDecision(services.modelRuntime, recipe);
+    await assertBrowserDecision(
+      services.modelRuntime,
+      recipe,
+      opts.mcpDiscovery,
+    );
     model = cloneModelForRecipe(selectedModel);
     applyRecipeAgentModelConfigToModel(model, recipe.modelConfig);
     let sessionModel = model;
