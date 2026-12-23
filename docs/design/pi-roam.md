@@ -9,6 +9,9 @@ about Roam's internals come from Pi's source at
 
 ## Summary
 
+**Goal: Roam is a first-party place to run a Recipe, alongside our Pi CLI
+extension.** The code lives in this repository, because it changes with Recipes.
+
 Build one Roam plugin, `@introspection-ai/pi-roam-recipes`, that brings two of
 our Pi CLI features to Roam's browser UI:
 
@@ -509,17 +512,17 @@ loopback address on the user's own machine.
 `--recipe` is the largest gap. In Roam it would be a "Recipe" you add to a
 workspace. Roam's extension points can carry most of a Recipe:
 
-| Part of a Recipe   | Route into Roam                                                                                        | State                                                           |
-| ------------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
-| Skills             | Link their folders into the project's `.agents/skills`; no plugin needed                               | Supported by Roam's code; not run                               |
-| Skills, isolated   | The plugin lists the Recipe's skills in its own prompt section, and Roam's Skills setting is off there | Listing ran; switching Roam's off not tried; loses `@` mentions |
-| Agent prompt       | A prompt section from the plugin                                                                       | Ran                                                             |
-| Phases             | Read from the agent file                                                                               | Ran                                                             |
-| Tools without a UI | Collect the definitions they pass to `registerTool` and wrap each as a Roam tool                       | Ran with one tool                                               |
-| Tools that ask     | Rebuilt as requests, as this document does for questions                                               | Ran for `ask_user_question` and `review_artifacts`              |
-| MCP servers        | Roam's own MCP support                                                                                 | Needs mapping from our configuration                            |
-| Subagents          | Our `agent` tool over Roam's subagents                                                                 | Ran with one subagent                                           |
-| Models             | Roam's own                                                                                             | Needs mapping; not looked at closely                            |
+| Part of a Recipe   | Route into Roam                                                                                                      | State                                                                                |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Skills             | Link their folders into the project's `.agents/skills`; no plugin needed                                             | Supported by Roam's code; not run                                                    |
+| Skills, isolated   | The plugin lists the Recipe's skills in its own prompt section, and a hook takes Roam's own list out of each request | Ran, with a stray skill in the project; `@` still offers Roam's skills to the person |
+| Agent prompt       | A prompt section from the plugin                                                                                     | Ran                                                                                  |
+| Phases             | Read from the agent file                                                                                             | Ran                                                                                  |
+| Tools without a UI | Collect the definitions they pass to `registerTool` and wrap each as a Roam tool                                     | Ran with one tool                                                                    |
+| Tools that ask     | Rebuilt as requests, as this document does for questions                                                             | Ran for `ask_user_question` and `review_artifacts`                                   |
+| MCP servers        | Roam's own MCP support                                                                                               | Needs mapping from our configuration                                                 |
+| Subagents          | Our `agent` tool over Roam's subagents                                                                               | Ran with one subagent                                                                |
+| Models             | Roam's own                                                                                                           | Needs mapping; not looked at closely                                                 |
 
 Roam finds skills only in fixed folders: `.pi/skills` and `.agents/skills` in a
 project, `~/.config/pi/skills` and `~/.agents/skills` for a person. It offers
@@ -547,6 +550,25 @@ the server's. The full kind needs its own design document.
 
 ## Delivery
 
+The trial stays in `experiments/`. The first-party version is a package of its own,
+with nothing to clone or build. Someone who has Roam runs one command and picks a
+Recipe:
+
+```bash
+pi-roam plugin install npm:@introspection-ai/pi-roam-recipes
+```
+
+Roam installs plugins from npm this way, with their dependencies. We have not
+published one. Before that version ships:
+
+- **The Operator's block on destructive git commands runs.** The trial has no
+  extension hooks, so it does not.
+- **The step logic has a public export**, so the plugin stops reaching into `dist`.
+- **CI runs its tests** on Node 26, which Roam needs. The rest of Recipes stays on
+  Node 24.
+- **Bold text works on a fresh install of Roam**, which needs Pi's fix.
+- **A Recipe's own dependencies need no separate install.** The trial asks for one.
+
 Each step ships on its own.
 
 1. **Prove the risky parts** with a throwaway plugin. Done, with a scripted model.
@@ -554,7 +576,7 @@ Each step ships on its own.
    untouched.
 3. **Run two real Recipes with a real model**, and compare with the CLI. The
    Operator has run as far as its first approval.
-4. **Ship the Recipe kind** with questions, reviews, phases, tools, subagents and
+4. **Ship the Recipe kind**, in the package above, with questions, reviews, phases, tools, subagents and
    extension sessions, as a preview.
 5. **Try `update_plan`** on real tasks, in the CLI and Roam.
 6. **Decide on MCP servers and AG-UI** from how the preview is used.
@@ -587,7 +609,4 @@ Each step ships on its own.
 
 ## Open questions
 
-1. Is Roam a product surface we want to support, or an experiment? This decides
-   whether we go past step 3.
-2. Should the plugin be open and published on npm, like the rest of Recipes?
-3. Does anyone need AG-UI access to a Roam session?
+1. Does anyone need AG-UI access to a Roam session?

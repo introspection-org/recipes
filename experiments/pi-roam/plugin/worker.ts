@@ -1,6 +1,6 @@
 import { contribute, defineFacet, method, type Static, withTicks } from "@earendil-works/pi-roam/v1";
 import {
-	admitBySessionAccess, chord, hook, raiseAsAgents, RequestSettled, ToolTask, UsageDoc, withRequestInvocation,
+	admitBySessionAccess, chord, GenerationTask, hook, raiseAsAgents, RequestSettled, ToolTask, UsageDoc, withRequestInvocation,
 } from "@earendil-works/pi-roam/v1/worker";
 import { againAll, againWhen, SessionHarness, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { AskQuestions, Questions, RecipeKind, ReviewArtifacts, RecipeStep, StepValue } from "./contract.ts";
@@ -46,10 +46,11 @@ export default defineFacet((host) => {
 			if (recipe === undefined) {
 				const settle = (it: LoadedRecipe | string) => (loaded.set(folder, it), arrived.set(`${arrived.value}+`));
 				if (folder) void loadRecipe(folder).then(settle, (error: Error) => settle(error.message));
-				return { again: againAll(againWhen([read.folder], (v) => v), againWhen([arrived], (v) => v)) };
+				return { hooks: [ownSkillsOnly], again: againAll(againWhen([read.folder], (v) => v), againWhen([arrived], (v) => v)) };
 			}
 			if (typeof recipe === "string") {
 				return {
+					hooks: [ownSkillsOnly],
 					prompt: [{ key: "recipe", render: () => `The Recipe at ${folder} did not load. Tell the user: ${recipe}` }],
 					again: againWhen([read.folder], (v) => v),
 				};
@@ -69,11 +70,22 @@ export default defineFacet((host) => {
 					...recipe.tools.map(wrapped),
 					agentTool(recipe),
 				] as any[],
-				hooks: [track(recipe)],
+				hooks: [ownSkillsOnly, track(recipe)],
 				again: againAll(againWhen([read.folder], (v) => v), againWhen([arrived], (v) => v)),
 			};
 		});
 	});
+});
+
+/** Leaves Roam's own list of the skills it finds on this computer out of each request: a Recipe sees only its own. */
+const ownSkillsOnly = hook(GenerationTask, {
+	beforeRequest: ({ messages }) => ({
+		messages: messages.map((message) => {
+			if (message.role !== "system" || message.sections?.skills === undefined) return message;
+			const { skills: _, ...sections } = message.sections;
+			return { ...message, sections };
+		}),
+	}),
 });
 
 /** `ask_user_question`: raises once, parks, and answers as its own result. */
@@ -92,8 +104,9 @@ const ask = {
 		const { status, result } = asked;
 		if (status === "declined") return text("User declined to answer. Proceed with your best judgment.");
 		if (status !== "resolved") return text("Nobody answered. Don't assume an answer.");
-		if (result.reply) return text(`The user responded: ${result.reply}`);
-		return text(questions.map((q) => `${q.header}: ${result.answers[q.header]?.join(", ") || "(no answer)"}`).join("\n"));
+		const said = result.reply ? [`The user responded: ${result.reply}`] : [];
+		const picked = questions.filter((q) => !result.reply || result.answers[q.header]?.length);
+		return text([...picked.map((q) => `${q.header}: ${result.answers[q.header]?.join(", ") || "(no answer)"}`), ...said].join("\n"));
 	},
 };
 
@@ -197,7 +210,7 @@ function wrapped(tool: LoadedRecipe["tools"][number]) {
 		direct: true as const,
 		async execute(args: any, api: any, context: any) {
 			const result = await tool.execute(api.callId, args, context.abortSignal, undefined, { hasUI: false });
-			return { output: result.content };
+			return { output: result.content, ...(result.isError ? { isError: true } : {}) };
 		},
 	};
 }

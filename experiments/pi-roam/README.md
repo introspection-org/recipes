@@ -62,7 +62,6 @@ pi-roam plugin remove "$PWD/experiments/pi-roam/plugin"
 - `introspection_open` and `documents`.
 - In `show_artifact`, a past version or a diff. In `review_artifacts`, what changed since the last review.
 - The Recipe's model settings. Roam's own model choice applies.
-- Keeping your other skills out. Roam still lists the ones it finds itself.
 
 ## Tests
 

@@ -8,6 +8,7 @@ export default function (pi: ExtensionAPI) {
     parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } as never,
     async execute(_id: string, params: { text: string }) {
       const words = params.text.split(/\s+/).filter(Boolean).length;
+      if (words === 0) return { content: [{ type: "text", text: "There is no text to count." }], details: { words }, isError: true };
       return { content: [{ type: "text", text: `${words} words` }], details: { words } };
     },
   } as never);
