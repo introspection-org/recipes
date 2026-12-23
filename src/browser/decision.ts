@@ -143,12 +143,14 @@ export function decisionModels(
       );
       if (result.stopReason !== "stop")
         throw new Error(result.errorMessage ?? `request ${result.stopReason}`);
-      const { usage } = result;
+      // Pi 1.1, our oldest supported version, has no `responseId`.
+      const { usage, responseId }: typeof result & { responseId?: string } =
+        result;
       return {
         answers: result.answers,
         usage: {
           responseModel: result.model,
-          ...(result.responseId ? { responseId: result.responseId } : {}),
+          ...(responseId ? { responseId } : {}),
           ...(usage
             ? {
                 inputTokens: usage.input,
