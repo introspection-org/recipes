@@ -13,24 +13,24 @@ import {
   type RecipeSkillResource,
 } from "./package.js";
 
-export function skillName(filePath: string, recipeDir: string): string {
+/** A `SKILL.md`'s YAML frontmatter, or nothing when it has none that parses. */
+export function skillFrontmatter(filePath: string): Record<string, unknown> {
   try {
     const content = readFileSync(filePath, "utf8");
     const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
-    if (match) {
-      const frontmatter = parse(match[1] ?? "");
-      if (
-        frontmatter &&
-        typeof frontmatter === "object" &&
-        typeof frontmatter.name === "string" &&
-        frontmatter.name.trim()
-      ) {
-        return frontmatter.name.trim();
-      }
+    const frontmatter: unknown = match && parse(match[1] ?? "");
+    if (frontmatter && typeof frontmatter === "object") {
+      return frontmatter as Record<string, unknown>;
     }
   } catch {
     // Pi's resource loader reports content and schema diagnostics later.
   }
+  return {};
+}
+
+export function skillName(filePath: string, recipeDir: string): string {
+  const { name } = skillFrontmatter(filePath);
+  if (typeof name === "string" && name.trim()) return name.trim();
   const directory = dirname(filePath);
   return directory === recipeDir ? "skill" : basename(directory);
 }

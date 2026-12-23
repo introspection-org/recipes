@@ -7,7 +7,6 @@
  * may use top-level await. Node caches a Recipe's tools, so an edited one needs
  * `pi-roam restart`.
  */
-import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 import type {
@@ -26,6 +25,7 @@ import {
 } from "../mcp/policy.js";
 import type { RecipeMcpToolSelection } from "../recipe/package.js";
 import { type ResolvedRecipeAgent, resolveRecipe } from "../recipe/resolve.js";
+import { skillFrontmatter, skillName } from "../recipe/skills.js";
 import { footerSkills } from "../skill-progress.js";
 
 export {
@@ -84,12 +84,17 @@ export interface LoadedRecipe {
   steps: ReturnType<typeof footerSkills>;
 }
 
-/** A skill as the model's list shows it. */
-function skillLine(path: string): string {
-  const text = readFileSync(path, "utf8");
-  const field = (name: string) =>
-    text.match(new RegExp(`^${name}: (.*)$`, "m"))?.[1] ?? "";
-  return `- ${field("name")}: ${field("description")} (${path})`;
+/** The skills as the model's list shows them, without those Pi hides from it. */
+function skillLines(paths: readonly string[], folder: string): string[] {
+  return paths.flatMap((path) => {
+    const { description, ...rest } = skillFrontmatter(path);
+    if (rest["disable-model-invocation"] === true) return [];
+    const about =
+      typeof description === "string"
+        ? description.trim().replace(/\s+/g, " ")
+        : "";
+    return [`- ${skillName(path, folder)}: ${about} (${path})`];
+  });
 }
 
 function select(source: string) {
@@ -212,13 +217,13 @@ export async function loadRecipe(source: string): Promise<LoadedRecipe> {
       ({ name }) => !own.has(name) && theirs.has(name),
     ),
     skipped,
-    skills: agent.skillPaths.map(skillLine),
+    skills: skillLines(agent.skillPaths, agent.recipeDir),
     subagents: new Map(
       children.map((child) => [
         child.name,
         {
           instructions: child.systemPromptOverride(""),
-          skills: child.skillPaths.map(skillLine),
+          skills: skillLines(child.skillPaths, child.recipeDir),
           tools: child.tools,
         },
       ]),
