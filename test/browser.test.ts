@@ -38,12 +38,19 @@ const ENV = {
  * Stands in for the runtime-supplied `@introspection-sdk/browser-agent`, whose
  * own suite drives real Chromium. This records what the tool asks of it.
  */
-function agentModule() {
+function agentModule(
+  open: Array<{ tab_id: string; url: string }> = [
+    { tab_id: "tab_1", url: "about:blank" },
+  ],
+) {
   const calls: Record<string, unknown>[] = [];
   const connects: Array<{ endpoint: string; options: unknown }> = [];
   const jev: unknown[] = [];
   const listeners: Array<(event: BrowserSessionEvent) => void> = [];
+  // The first is the active one.
+  const tabs = new Map(open.map((tab) => [tab.tab_id, tab.url]));
   const emit = (event: BrowserSessionEvent) => {
+    if (event.tab_id && event.url) tabs.set(event.tab_id, event.url);
     for (const listener of listeners) listener(event);
   };
   let toolOptions:
@@ -57,6 +64,12 @@ function agentModule() {
             listeners.push(listener);
             return () => undefined;
           },
+          tabList: async () =>
+            [...tabs].map(([tab_id, url], i) => ({
+              tab_id,
+              url,
+              active: i === 0,
+            })),
         };
       },
     },
@@ -560,7 +573,7 @@ describe("browser tool", () => {
     await exec(pi, { command: "navigate", url: "https://app.example.com/" });
     await expect(
       exec(pi, { command: "act", action: "click", element: "el_link_out" }),
-    ).rejects.toThrow(/Tab tab_1 left this Recipe's allowed domains/);
+    ).rejects.toThrow(/Tab tab_1 is outside this Recipe's allowed domains/);
     await expect(exec(pi, { command: "observe" })).rejects.toThrow(
       /navigate it to an allowed URL/,
     );
@@ -579,6 +592,34 @@ describe("browser tool", () => {
       "act",
       "tabs",
       "navigate",
+      "navigate",
+      "observe",
+    ]);
+  });
+
+  it("refuses a tab that was already open outside the Recipe's domains", async () => {
+    const agent = agentModule([
+      { tab_id: "tab_1", url: "https://other.test/private" },
+      { tab_id: "tab_2", url: "https://app.example.com/" },
+    ]);
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, {
+      env: ENV,
+      allowedDomains: ["app.example.com"],
+      loadAgent: async () => agent.module,
+    });
+    await expect(exec(pi, { command: "observe" })).rejects.toThrow(
+      /Tab tab_1 is outside this Recipe's allowed domains/,
+    );
+    await expect(
+      exec(pi, { command: "screenshot", tab_id: "tab_1" }),
+    ).rejects.toThrow(/other\.test\/private/);
+    // Someone's other tabs do not stop work in an allowed one.
+    await exec(pi, { command: "observe", tab_id: "tab_2" });
+    await exec(pi, { command: "navigate", url: "https://app.example.com/b" });
+    await exec(pi, { command: "observe" });
+    expect(agent.calls.map((c) => c.command)).toEqual([
+      "observe",
       "navigate",
       "observe",
     ]);
