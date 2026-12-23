@@ -477,6 +477,34 @@ describe("browser tool", () => {
     ]);
   });
 
+  it("never gives the driver a page outside the allowed domains", async () => {
+    const agent = agentModule();
+    const seen: string[] = [];
+    agent.module.JevDriver = class {
+      async decide({ observation }: { observation: { url: string } }) {
+        seen.push(observation.url);
+        return { op: "click" };
+      }
+    };
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, {
+      env: {
+        ...ENV,
+        INTROSPECTION_TASK_BROWSER_JEV_URL: "http://api.typesafe.ai",
+      },
+      loadAgent: async () => agent.module,
+    });
+    await exec(pi, { command: "tabs" });
+    const [driver] = agent.toolOptions()!.drivers!({ goal: "g" });
+    const decide = (url: string) => driver!.decide({ observation: { url } });
+    expect(await decide("https://app.example.com/a")).toEqual({ op: "click" });
+    expect(await decide("https://other.test/private")).toMatchObject({
+      op: "blocked",
+      reason: expect.stringContaining("outside this Recipe's allowed domains"),
+    });
+    expect(seen).toEqual(["https://app.example.com/a"]);
+  });
+
   it("marks Jev usage as managed only when the platform says the gateway pays for it", async () => {
     const byok = (env: NodeJS.ProcessEnv) => {
       const agent = agentModule();
@@ -731,13 +759,13 @@ describe("pi.browser declaration", () => {
       recipe({
         commands: ["observe", "act"],
         allowedDomains: ["app.example.com"],
-        profile: "required",
+        profile: "optional",
       }),
     );
     expect(manifest.browser).toEqual({
       commands: ["observe", "act"],
       allowedDomains: ["app.example.com"],
-      profile: "required",
+      profile: "optional",
     });
     expect(
       readPiPackageManifest(
@@ -776,6 +804,7 @@ describe("pi.browser declaration", () => {
       [{ allowedDomains: ["*"] }, "without a scheme"],
       [{ allowedDomains: [] }, "at least one host"],
       [{ profile: "sometimes" }, "profile must be one of"],
+      [{ profile: "required" }, "profile must be one of"],
       [{ backend: "sidecar" }, "unknown field(s): backend"],
     ] as const) {
       const report = validatePiPackageManifest(

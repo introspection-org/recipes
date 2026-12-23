@@ -86,6 +86,11 @@ export interface BrowserSessionHandle {
   onEvent?(listener: (event: BrowserSessionEvent) => void): () => void;
 }
 
+/** Picks each step of a `run`. A driver sends the page it is given to a model. */
+interface BrowserDriver {
+  decide(input: { observation: { url: string } }): Promise<unknown>;
+}
+
 /** The slice of `@introspection-sdk/browser-agent` this module uses. */
 export interface BrowserAgentModule {
   BrowserSession: {
@@ -97,7 +102,7 @@ export interface BrowserAgentModule {
   createBrowserTool(options: {
     session: unknown;
     commands?: readonly BrowserCommandId[];
-    drivers?: (input: Record<string, unknown>) => unknown[];
+    drivers?: (input: Record<string, unknown>) => BrowserDriver[];
     validateTarget?: (url: string) => void | Promise<void>;
   }): {
     commands: readonly string[];
@@ -108,7 +113,7 @@ export interface BrowserAgentModule {
     apiKey?: string;
     slots?: Record<string, string>;
     telemetry?: { attributes?: () => Record<string, unknown> };
-  }) => unknown;
+  }) => BrowserDriver;
 }
 
 export async function loadBrowserAgent(): Promise<BrowserAgentModule> {
@@ -245,6 +250,18 @@ export function registerBrowserTool(
   const outside = new Map<string, string>();
   // Those that went outside during the current call, again or for the first time.
   const leaving = new Set<string>();
+  const withinDomains = (driver: BrowserDriver): BrowserDriver => {
+    const { decide } = driver;
+    return Object.assign(driver, {
+      decide: async (input: Parameters<typeof decide>[0]) =>
+        admitted(input.observation.url)
+          ? decide.call(driver, input)
+          : {
+              op: "blocked",
+              reason: `${input.observation.url} is outside this Recipe's allowed domains`,
+            },
+    });
+  };
   const loadAgent = options.loadAgent ?? loadBrowserAgent;
 
   let tool:
@@ -329,17 +346,19 @@ export function registerBrowserTool(
         ...(config.jevUrl
           ? {
               drivers: (input: Record<string, unknown>) => [
-                new agent.JevDriver({
-                  baseUrl: config.jevUrl,
-                  apiKey: env.INTROSPECTION_TOKEN,
-                  slots: input.inputs as Record<string, string> | undefined,
-                  // Unset reads as BYOK, so a plane that predates the flag is never billed.
-                  telemetry: {
-                    attributes: () => ({
-                      "introspection.byok": !config.jevManaged,
-                    }),
-                  },
-                }),
+                withinDomains(
+                  new agent.JevDriver({
+                    baseUrl: config.jevUrl,
+                    apiKey: env.INTROSPECTION_TOKEN,
+                    slots: input.inputs as Record<string, string> | undefined,
+                    // Unset reads as BYOK, so a plane that predates the flag is never billed.
+                    telemetry: {
+                      attributes: () => ({
+                        "introspection.byok": !config.jevManaged,
+                      }),
+                    },
+                  }),
+                ),
               ],
             }
           : {}),
