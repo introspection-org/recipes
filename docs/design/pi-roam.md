@@ -313,6 +313,19 @@ does sign-in, origin checks, security headers and routing. The page talks to it
 over a WebSocket carrying Chord's own protocol. We found no AG-UI support in
 its source.
 
+| Path             | Transport                                                                    | Used for                                        |
+| ---------------- | ---------------------------------------------------------------------------- | ----------------------------------------------- |
+| Page to server   | One WebSocket, binary messages in Chord's own codec, with JSON values inside | Method calls and live state                     |
+| Server to worker | Process IPC, the same Chord messages                                         | The same, for objects a session's worker serves |
+| HTTP routes      | Plain requests and responses                                                 | Uploads, downloads and sign-in                  |
+
+Roam uses no server-sent events. The two models also differ. AG-UI sends a list
+of events for one run. Chord sends the current value of an object, then compact
+operations that change it: replace, set, delete, append text, truncate text,
+splice, reorder. A client that reconnects gets the state again rather than the
+events it missed. An AG-UI source turns those states back into events, which
+`createDurableAgUiAgent` already does for Durable's view.
+
 **So we add routes to Roam's server, rather than mount Roam in ours.** Our AG-UI
 adapter is a request handler, not a server, which suits that. A plugin contributes routes under `/x/<plugin>/`, and each arrives with
 the signed-in person already known. The two ways to combine them:
