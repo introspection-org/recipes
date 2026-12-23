@@ -59,10 +59,14 @@ function agentModule() {
           calls.push(input);
           if (input.command === "navigate") {
             await options.validateTarget?.(input.url as string);
+            const { pathname } = new URL(input.url as string);
             emit({
               type: "page.navigated",
               tab_id: (input.tab_id as string | undefined) ?? "tab_1",
-              url: input.url as string,
+              url:
+                pathname === "/redirect-out"
+                  ? "https://other.test/redirected"
+                  : (input.url as string),
             });
           }
           // A link, form or redirect: the page leaves without navigate.
@@ -415,12 +419,20 @@ describe("browser tool", () => {
       /navigate it to an allowed URL/,
     );
     await exec(pi, { command: "tabs" });
+    // Already outside, and an allowed URL that redirects out again.
+    await expect(
+      exec(pi, {
+        command: "navigate",
+        url: "https://app.example.com/redirect-out",
+      }),
+    ).rejects.toThrow(/other\.test\/redirected/);
     await exec(pi, { command: "navigate", url: "https://app.example.com/b" });
     await exec(pi, { command: "observe" });
     expect(agent.calls.map((c) => c.command)).toEqual([
       "navigate",
       "act",
       "tabs",
+      "navigate",
       "navigate",
       "observe",
     ]);
