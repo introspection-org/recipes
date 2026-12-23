@@ -1,4 +1,10 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -11,10 +17,10 @@ import {
   registerBrowserTool,
   resolveBrowserConfig,
   type BrowserAgentModule,
-  type BrowserRecordingChunk,
   type BrowserSessionEvent,
 } from "../src/browser/index.js";
 import { loadRecipeBrowser } from "../src/browser/module.js";
+import { browserRecordingsDir } from "../src/browser/recording.js";
 import { loadRecipeConnectors } from "../src/connector-tools.js";
 import {
   readPiPackageManifest,
@@ -134,7 +140,7 @@ describe("browser recording", () => {
 
   function recorder(env: NodeJS.ProcessEnv, record?: () => never) {
     const agent = agentModule();
-    const stored: BrowserRecordingChunk[] = [];
+    const dir = join(mkdtempSync(join(tmpdir(), "recordings-")), "recordings");
     const asked: Array<Record<string, unknown>> = [];
     const connect = agent.module.BrowserSession.connect;
     agent.module.BrowserSession.connect = async (...args) => ({
@@ -142,8 +148,8 @@ describe("browser recording", () => {
       async record(options) {
         record?.();
         asked.push(options as never);
-        await options.onChunk(chunk);
         return {
+          flush: () => options.onChunk(chunk),
           // The last chunk is handed over by stop.
           stop: () => options.onChunk({ ...chunk, seq: 1 }),
         };
@@ -159,10 +165,7 @@ describe("browser recording", () => {
       {
         env,
         loadAgent: async () => agent.module,
-        recording: {
-          store: async (piece) => void stored.push(piece),
-          maskText: true,
-        },
+        recording: { dir, maskText: true },
         fetch: async () =>
           Response.json({
             id: "bb_1",
@@ -171,37 +174,73 @@ describe("browser recording", () => {
           }),
       },
     );
-    return { pi, stored, asked, hooks };
+    const files = () =>
+      existsSync(dir)
+        ? (readdirSync(dir, { recursive: true }) as string[]).sort()
+        : [];
+    return { pi, dir, files, asked, hooks };
   }
 
-  it("stores each chunk under the id its results carry, through shutdown", async () => {
-    const { pi, stored, asked, hooks } = recorder(ENV);
+  it("writes a file when the agent settles and at shutdown, under the id its results carry", async () => {
+    const { pi, dir, files, asked, hooks } = recorder(ENV);
     const result = await exec(pi, { command: "observe" });
     const { browser_session: id } = result.details as Record<string, string>;
     expect(id).toMatch(/^[0-9a-f-]{36}$/);
     expect(JSON.stringify(result.content)).not.toContain(id);
     expect(asked[0]).toMatchObject({ maskText: true });
+    expect(files()).toEqual([]);
+    await hooks.get("agent_settled")!();
+    expect(files()).toEqual([".gitignore", id, `${id}/000000-1-2.jsonl.gz`]);
     await hooks.get("session_shutdown")!();
-    expect(stored.map((c) => [c.seq, c.browser_session])).toEqual([
-      [0, id],
-      [1, id],
-    ]);
+    expect(files()).toContain(`${id}/000001-1-2.jsonl.gz`);
+    expect(readFileSync(join(dir, id!, "000000-1-2.jsonl.gz"))).toEqual(
+      Buffer.from(chunk.data),
+    );
+    expect(readFileSync(join(dir, ".gitignore"), "utf8")).toBe("*\n");
+  });
+
+  it("disconnects at shutdown, after the last chunk, so the process can exit", async () => {
+    const agent = agentModule();
+    const order: string[] = [];
+    const connect = agent.module.BrowserSession.connect;
+    agent.module.BrowserSession.connect = async (...args) => ({
+      ...(await connect(...args)),
+      record: async () => ({
+        flush: async () => undefined,
+        stop: async () => void order.push("stop"),
+      }),
+      close: () => void order.push("close"),
+    });
+    const hooks = new Map<string, () => Promise<void>>();
+    const pi = Object.assign(createMockExtensionAPI(), {
+      on: (event: string, hook: () => Promise<void>) =>
+        void hooks.set(event, hook),
+    });
+    registerBrowserTool(pi as never, {
+      env: ENV,
+      loadAgent: async () => agent.module,
+      recording: { dir: "/unused" },
+    });
+    await exec(pi, { command: "observe" });
+    await hooks.get("session_shutdown")!();
+    expect(order).toEqual(["stop", "close"]);
   });
 
   it("does not fail the browser when recording cannot start", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const { pi, stored } = recorder(ENV, () => {
+    const { pi, files, hooks } = recorder(ENV, () => {
       throw new Error("no rrweb");
     });
     const result = await exec(pi, { command: "observe" });
     expect(result.details).not.toHaveProperty("browser_session");
-    expect(stored).toEqual([]);
+    await hooks.get("agent_settled")!();
+    expect(files()).toEqual([]);
     expect(warn).toHaveBeenCalledWith("[browser] recording: no rrweb");
     warn.mockRestore();
   });
 
   it("never records a hosted browser", async () => {
-    const { pi, stored, asked } = recorder({
+    const { pi, files, asked, hooks } = recorder({
       INTROSPECTION_TASK_BROWSER_PROVIDER: "browserbase",
       INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS: "app.example.com",
       INTROSPECTION_EGRESS_PROXY_NATIVE: "1",
@@ -209,7 +248,8 @@ describe("browser recording", () => {
     });
     const result = await exec(pi, { command: "observe" });
     expect(result.details).not.toHaveProperty("browser_session");
-    expect([asked, stored]).toEqual([[], []]);
+    await hooks.get("agent_settled")!();
+    expect([asked, files()]).toEqual([[], []]);
   });
 });
 
@@ -872,26 +912,35 @@ describe("pi.browser declaration", () => {
     }
   });
 
-  it("records only for a Recipe that opts in, into a host that keeps it", () => {
-    const store = async () => undefined;
-    const loads = (recording: string | undefined, host: boolean) => {
+  it("records only for a Recipe that opts in, unless the host says no", () => {
+    const loads = (recording: string | undefined, host?: string) => {
       const { extension } = loadRecipeBrowser(
         readPiPackageManifest(recipe(recording ? { recording } : {})).browser,
         ["browser"],
-        { env: ENV, ...(host ? { storeBrowserRecording: store } : {}) },
+        { env: { ...ENV, INTROSPECTION_TASK_BROWSER_RECORDING: host } },
       );
       const hooks: string[] = [];
       void extension!.factory({
         registerTool: () => undefined,
         on: (event: string) => hooks.push(event),
       } as never);
-      return hooks.includes("session_shutdown");
+      return hooks.includes("agent_settled");
     };
-    expect(loads("full", true)).toBe(true);
-    expect(loads("masked", true)).toBe(true);
-    expect(loads("full", false)).toBe(false);
-    expect(loads("none", true)).toBe(false);
-    expect(loads(undefined, true)).toBe(false);
+    expect(loads("full")).toBe(true);
+    expect(loads("masked", "true")).toBe(true);
+    expect(loads("full", "false")).toBe(false);
+    expect(loads("none")).toBe(false);
+    expect(loads(undefined, "true")).toBe(false);
+  });
+
+  it("keeps recordings in the working directory unless told where", () => {
+    expect(browserRecordingsDir({}, "/work")).toBe("/work/recordings");
+    expect(
+      browserRecordingsDir(
+        { INTROSPECTION_RUNTIME_RECORDINGS_DIR: "/elsewhere" },
+        "/work",
+      ),
+    ).toBe("/elsewhere");
   });
 
   it("loads the browser as a connector when an agent selects it", async () => {

@@ -68,7 +68,6 @@ import {
   type ApiLocalConfig,
   type RecipeSessionApiBindings,
 } from "./api-bindings.js";
-import type { BrowserRecordingStore } from "./browser/index.js";
 import { loadRecipeConnectors } from "./connector-tools.js";
 import {
   activateRecipePython,
@@ -294,11 +293,6 @@ export interface CreateAgentSessionOptions {
    * host that renders artifacts from its own store (see `ArtifactViewerOptions`).
    */
   storeArtifact?: ArtifactStore;
-  /**
-   * Where the `browser` tool keeps a recording of the task's own browser, for
-   * a Recipe that declares `pi.browser.recording`. Absent: nothing is recorded.
-   */
-  storeBrowserRecording?: BrowserRecordingStore;
   /**
    * The host's id for a git repository it serves, so `show_artifact` names a
    * committed, pushed file by repository instead of carrying it.
@@ -1024,9 +1018,6 @@ async function createSessionForAgent(
         python: python.packages,
         exposure,
         clock,
-        ...(opts.storeBrowserRecording
-          ? { storeBrowserRecording: opts.storeBrowserRecording }
-          : {}),
         ...(recipe.wildcardTools
           ? { wildcardTools: recipe.wildcardTools }
           : {}),
