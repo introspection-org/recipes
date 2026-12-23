@@ -1,11 +1,12 @@
-import { contribute, defineFacet, method, type Static, withTicks } from "@earendil-works/pi-roam/v1";
+import { contribute, defineFacet, method, type Static, until, withTicks } from "@earendil-works/pi-roam/v1";
 import {
 	admitBySessionAccess, chord, GenerationTask, hook, raiseAsAgents, RequestSettled, ToolTask, UsageDoc, withRequestInvocation,
 } from "@earendil-works/pi-roam/v1/worker";
-import { againAll, againWhen, SessionHarness, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
+import { againAll, againWhen, SessionHarness, SessionSettings, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { AskQuestions, Questions, RecipeKind, ReviewArtifacts, RecipeStep, StepValue } from "./contract.ts";
 import { recipesPlugin } from "./plugin.ts";
-import { advance, elapsed, type LoadedRecipe, loadRecipe, SKILL_READ_TOOLS, stepState, usageParts, wholeSkillRead } from "@introspection-ai/recipes/roam";
+import { searchTools } from "./search.ts";
+import { advance, elapsed, type LoadedRecipe, loadRecipe, positionOf, SKILL_READ_TOOLS, stepState, usageParts, wholeSkillRead } from "@introspection-ai/recipes/roam";
 import { arr, obj, opt, str } from "@earendil-works/pi-roam/v1";
 import { conversationId, conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
@@ -37,6 +38,18 @@ export default defineFacet((host) => {
 	contribute(host, recipesPlugin.id("recipe"), (self) => {
 		const arrived = self.writable("");
 		const harness = self.registry(SessionHarness);
+		const settings = self.registry(SessionSettings);
+		const now = self.get(Step, {});
+		// A new worker has no step yet, so it takes it from the conversation as soon as the Recipe has loaded.
+		self.on(arrived, async (_, ctx) => {
+			const recipe = [...loaded.values()].at(-1);
+			if (recipe === undefined || typeof recipe === "string") return;
+			const open: any = await until(harness, (value) => value !== undefined, ctx);
+			const { main }: any = await until(settings, (value: any) => value?.known === true, ctx);
+			const conversation = await open.durable.conversation(conversationId(main), ctx);
+			const at = conversation && (await position(conversation, recipe, ctx));
+			if (at?.step) await now.move(stepValue(at, recipe), ctx);
+		});
 		const show = showTool(async (conversation, context) => harness.value?.location(conversationKey(conversation), context));
 		thingHarness(self, RecipeKind, (things) => {
 			const read = things.map(({ ref }) => withTicks(ref, "read")).findLast((ref) => ref !== undefined);
@@ -67,7 +80,8 @@ export default defineFacet((host) => {
 				tools: [
 					ask,
 					...[show, review].filter(({ name }) => recipe.agent.tools.includes(name)),
-					...(!recipe.agent.tools.includes(show.name) && [...recipe.subagents.values()].some(({ tools }) => tools.includes(show.name)) ? [subagentsOnly(show)] : []),
+					...searchTools.filter(({ name }) => recipe.agent.tools.includes(name)),
+					...[show, ...searchTools].filter(({ name }) => !recipe.agent.tools.includes(name) && [...recipe.subagents.values()].some(({ tools }) => tools.includes(name))).map(subagentsOnly),
 					...recipe.tools.map(wrapped),
 					...recipe.subagentTools.map((tool) => subagentsOnly(wrapped(tool))),
 					agentTool(recipe),
@@ -276,17 +290,32 @@ function totalOf(ledger: any) {
 	return { input_tokens: sum((u) => u.input), output_tokens: sum((u) => u.output), cost_usd: sum((u) => u.cost.total) };
 }
 
+/** The step a conversation's earlier skill reads leave it on. */
+async function position(conversation: { entries(...args: any[]): Promise<any> }, recipe: LoadedRecipe, context: any) {
+	const messages: unknown[] = [];
+	let cursor: unknown;
+	do {
+		const page = await conversation.entries({ order: "ascending" }, 200, cursor, context);
+		for (const { model } of page.items) for (const message of model ?? []) messages.push({ type: "message", message });
+		cursor = page.next;
+	} while (cursor !== undefined);
+	return positionOf(messages, recipe.steps);
+}
+
+function stepValue(at: ReturnType<typeof positionOf>, recipe: LoadedRecipe): Static<typeof StepValue> {
+	const { phase, steps } = stepState(at, recipe.steps);
+	return { ...(phase ? { phase } : {}), steps };
+}
+
 /** Moves the step on each whole read of a skill, by the CLI's own rules. */
 function track(recipe: LoadedRecipe) {
-	let at = {};
 	return hook(ToolTask, {
 		afterTool: async (call, result, api, context) => {
 			const read = SKILL_READ_TOOLS.has(call.name) && !result.isError && isMain(await api.agent(context));
 			const skill = !read ? undefined : wholeSkillRead(call.arguments, recipe.steps);
 			if (skill === undefined) return undefined;
-			at = advance(at, skill, recipe.steps);
-			const { phase, steps } = stepState(at, recipe.steps);
-			await chord(async (ctx) => (await ctx.get(Step, {})).move({ ...(phase ? { phase } : {}), steps }, ctx), context);
+			const at = advance(await position(api, recipe, context), skill, recipe.steps);
+			await chord(async (ctx) => (await ctx.get(Step, {})).move(stepValue(at, recipe), ctx), context);
 			return undefined;
 		},
 	});

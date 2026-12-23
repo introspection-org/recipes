@@ -100,6 +100,47 @@ it("moves the phases line when a skill is read, not when it is shown", async () 
 		} finally { await t.close(context); }
 	}
 });
+it("shows the phases line again after a server restart", async () => {
+	let { t, owner, session } = await world([callAnswer("read", { path: `${FOLDER}/skills/build-outline/SKILL.md` }), "Done."]);
+	try {
+		await send(t, owner, session);
+		await entries(t, owner, session);
+		const before = await step(t, owner, session);
+		assert.match(JSON.stringify(before), /current/);
+		t = await t.restart(context);
+		let after = await step(t, owner, session);
+		for (let i = 0; i < 100 && after === null; i++) {
+			await new Promise((r) => setTimeout(r, 100));
+			after = await step(t, owner, session);
+		}
+		assert.deepEqual(after, before);
+	} finally { await t.close(context); }
+});
+it("searches with grep, find and ls, also for a subagent without bash", async () => {
+	const folder = join(await mkdtemp(join(tmpdir(), "recipe-")), "demo");
+	await cp(FOLDER, folder, { recursive: true });
+	await writeFile(`${folder}/agents/reviewer.yaml`, (await readFile(`${folder}/agents/reviewer.yaml`, "utf8")).replace("[read,", "[read, grep, find, ls,"));
+	const { t, owner, session } = await world([
+		callAnswer("agent", { agent: "reviewer", task: "Review the brief." }),
+		callAnswer("grep", { pattern: "^name: (build|check)-(review|claims)$", path: "skills", glob: "*.md" }),
+		callAnswer("grep", { pattern: "no such words here" }),
+		callAnswer("grep", { pattern: "(" , path: "skills" }),
+		callAnswer("find", { pattern: "agents/**/*.yaml" }),
+		callAnswer("ls", { path: "skills" }),
+		"Done.",
+	], folder);
+	try {
+		await send(t, owner, session);
+		const [run] = await entries(t, owner, session);
+		const [, found, none, broken, files, names] = await results(t, owner, session, run.model[0].details.conversation);
+		assert.equal(found, "build-review/SKILL.md:2:name: build-review\ncheck-claims/SKILL.md:2:name: check-claims");
+		assert.equal(none, "No matches found");
+		assert.match(broken!, /\(/);
+		assert.equal(files, "agents/agent.yaml\nagents/reviewer.yaml");
+		assert.match(names!, /^build-brainstorm\/\nbuild-draft\/\n/);
+		assert.match((await results(t, owner, session))[1]!, /only for this Recipe's subagents/);
+	} finally { await t.close(context); }
+});
 it("runs the Recipe's tool after its folder is corrected in the settings", async () => {
 	const { t, owner, session, recipe } = await world([callAnswer("word_count", { text: "three word brief" }), "Done."], "/no/such/recipe");
 	try {

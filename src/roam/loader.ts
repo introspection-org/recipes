@@ -22,6 +22,7 @@ export { usageParts } from "../child/agent-completions.js";
 export {
   advance,
   elapsed,
+  positionOf,
   SKILL_READ_TOOLS,
   stepState,
   wholeSkillRead,
@@ -33,6 +34,9 @@ const BUILT_IN = [
   "bash",
   "edit",
   "write",
+  "grep",
+  "find",
+  "ls",
   "ask_user_question",
   "show_artifact",
   "review_artifacts",

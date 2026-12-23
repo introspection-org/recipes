@@ -54,7 +54,7 @@ everywhere in Roam 1.11.0. Put back the version Roam was built with, then restar
 - Extensions that use anything but `registerTool`, and MCP servers. The agent is told which of its tools are missing.
 - Guards and notes an extension adds through hooks. **The Operator's block on destructive git commands does not run
   here.**
-- `introspection_open` and `documents`.
+- `introspection_open`, `documents` and `today`.
 - Hiding a subagent's tools from the main agent. It sees a tool that only a subagent lists, and is refused if it calls it.
 - In `show_artifact`, a past version or a diff. In `review_artifacts`, what changed since the last review.
 - The Recipe's model settings. Roam's own model choice applies.

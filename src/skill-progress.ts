@@ -445,6 +445,17 @@ export function lastSkillRead(
   return skillReads(entries, skills).at(-1);
 }
 
+/** Where the agent is, from the session's messages. */
+export function positionOf(
+  entries: readonly unknown[],
+  skills: RecipeSkills,
+): Position {
+  return skillReads(entries, skills).reduce<Position>(
+    (at, skill) => advance(at, skill, skills),
+    {},
+  );
+}
+
 /** The agent's skills the session read, in order. */
 function skillReads(
   entries: readonly unknown[],
