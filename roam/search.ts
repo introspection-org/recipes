@@ -36,12 +36,12 @@ function lines(all: readonly string[], limit: number, none: string, cut = false)
 }
 
 /** Whether a file matches a glob as Pi reads one: without a slash, by name at any depth. Names starting with a dot match too. */
-function matches(file: string, glob: string): boolean {
+export function matches(file: string, glob: string): boolean {
 	const pattern = glob.replace(/^(?:\.\/)+/, "");
-	// Node's globs skip dotfiles, so a leading dot is taken off each name on both sides.
-	const plain = (value: string) => value.replace(/(^|\/)\.(?=[^./])/g, "$1");
+	// Node's globs skip dotfiles, so a name's leading dot becomes a character `*` matches, on both sides.
+	const marked = (value: string, before: RegExp) => value.replace(before, "$1\u{E000}");
 	const name = pattern.includes("/") ? file : path.posix.basename(file);
-	return path.posix.matchesGlob(name, pattern) || path.posix.matchesGlob(plain(name), plain(pattern));
+	return path.posix.matchesGlob(marked(name, /(^|\/)\.(?!\.?(?:\/|$))/g), marked(pattern, /(^|[/{,])\.(?!\.?(?:\/|$))/g));
 }
 
 /** The files below `at` that git doesn't ignore, or `at` itself. */

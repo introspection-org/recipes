@@ -1,10 +1,23 @@
 name: agent
 description: Writes a short product brief.
-ai: { model: anthropic/claude-sonnet-5-6 }
-tools: [read, bash, write, ask_user_question, show_artifact, review_artifacts, introspection_open, word_count]
-skills: [build-outline, build-draft]
-phases: [build]
-subagents: [reviewer]
+ai:
+  model: anthropic/claude-sonnet-5-6
+tools:
+  - read
+  - bash
+  - write
+  - ask_user_question
+  - show_artifact
+  - review_artifacts
+  - introspection_open
+  - word_count
+skills:
+  - build-outline
+  - build-draft
+phases:
+  - build
+subagents:
+  - reviewer
 system_instructions:
   mode: append
   content: You write one-page product briefs. Never invent a number.

@@ -10,6 +10,7 @@ import { owner as machineOwner, TEST_MODEL_PROVIDER, testServer } from "@earendi
 import { McpServerKind } from "@earendil-works/pi-roam/v1/mcp";
 import { Things } from "@earendil-works/pi-roam/v1/server";
 import { as as asOwner, callAnswer, entries, fakeCli, FOLDER, openRequest, Q, request, results, send, setFolder, setUp, step, transcript } from "./e2e.ts";
+import { matches } from "../search.ts";
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const world = async (script: string[], folder?: string) => {
 	const t = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER] }, context);
@@ -78,8 +79,8 @@ it("reports a subagent that fails as an error", async () => {
 it("gives a subagent show_artifact when only it lists it", async () => {
 	const folder = join(await mkdtemp(join(tmpdir(), "recipe-")), "demo");
 	await cp(FOLDER, folder, { recursive: true });
-	await writeFile(`${folder}/agents/agent.yaml`, (await readFile(`${folder}/agents/agent.yaml`, "utf8")).replace("show_artifact, ", ""));
-	await writeFile(`${folder}/agents/reviewer.yaml`, (await readFile(`${folder}/agents/reviewer.yaml`, "utf8")).replace("[read,", "[read, show_artifact,"));
+	await writeFile(`${folder}/agents/agent.yaml`, (await readFile(`${folder}/agents/agent.yaml`, "utf8")).replace("  - show_artifact\n", ""));
+	await writeFile(`${folder}/agents/reviewer.yaml`, (await readFile(`${folder}/agents/reviewer.yaml`, "utf8")).replace("  - read\n", "  - read\n  - show_artifact\n"));
 	const { t, owner, session } = await world([
 		callAnswer("agent", { agent: "reviewer", task: "Review the brief." }),
 		callAnswer("show_artifact", { path: "package.json" }),
@@ -146,10 +147,21 @@ it("clears the phases line for another Recipe, and shows it again on return", as
 		await becomes(before);
 	} finally { await t.close(context); }
 });
+it("matches file names as Pi's globs do, dotfiles included", () => {
+	const files = [".env", "env", "a.ts", ".github/ci.yml", "src/.env", "src/b.ts"];
+	const found = (glob: string) => files.filter((file) => matches(file, glob));
+	assert.deepEqual(found(".env"), [".env", "src/.env"]);
+	assert.deepEqual(found("env"), ["env"]);
+	assert.deepEqual(found(".*"), [".env", "src/.env"]);
+	assert.deepEqual(found("{.env,a.ts}"), [".env", "a.ts", "src/.env"]);
+	assert.deepEqual(found("*"), files);
+	assert.deepEqual(found("**/*.yml"), [".github/ci.yml"]);
+	assert.deepEqual(found("./src/**/*.ts"), ["src/b.ts"]);
+});
 it("searches with grep, find and ls, also for a subagent without bash", async () => {
 	const folder = join(await mkdtemp(join(tmpdir(), "recipe-")), "demo");
 	await cp(FOLDER, folder, { recursive: true });
-	await writeFile(`${folder}/agents/reviewer.yaml`, (await readFile(`${folder}/agents/reviewer.yaml`, "utf8")).replace("[read,", "[read, grep, find, ls,"));
+	await writeFile(`${folder}/agents/reviewer.yaml`, (await readFile(`${folder}/agents/reviewer.yaml`, "utf8")).replace("  - read\n", "  - read\n  - grep\n  - find\n  - ls\n"));
 	await writeFile(`${folder}/many.txt`, "a match\n".repeat(200_000));
 	const { t, owner, session } = await world([
 		callAnswer("agent", { agent: "reviewer", task: "Review the brief." }),
@@ -219,7 +231,7 @@ it("connects the Recipe's MCP servers, and gives each agent only the tools it li
 	const strict = (await readFile(join(folder, "agents/reviewer.yaml"), "utf8")).replace("name: reviewer", "name: reviewer-strict");
 	await writeFile(join(folder, "agents/reviewer-strict.yaml"), strict);
 	const main = join(folder, "agents/agent.yaml");
-	await writeFile(main, (await readFile(main, "utf8")).replace("subagents: [reviewer]", "subagents: [reviewer, reviewer-strict]"));
+	await writeFile(main, (await readFile(main, "utf8")).replace("  - reviewer\n", "  - reviewer\n  - reviewer-strict\n"));
 	for (const [name, tool] of [["agent", "echo"], ["reviewer", "add"], ["reviewer-strict", "echo"]]) {
 		const path = join(folder, `agents/${name}.yaml`);
 		await writeFile(path, `${await readFile(path, "utf8")}\nmcp: { mode: codemode, servers: { my-contacts: { include: [${tool}] } } }\n`);
