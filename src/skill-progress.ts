@@ -40,7 +40,7 @@ const PERSON_IN_THE_LOOP = new Set([
 ]);
 
 /** Tools that read a skill; a write or edit of a `SKILL.md` isn't a step. */
-const SKILL_READ_TOOLS = new Set(["read", "bash"]);
+export const SKILL_READ_TOOLS: ReadonlySet<string> = new Set(["read", "bash"]);
 
 /** The footer status the step shows under. */
 const STEP_STATUS_KEY = "recipe-step";

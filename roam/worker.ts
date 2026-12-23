@@ -5,7 +5,7 @@ import {
 import { againAll, againWhen, SessionHarness, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { AskQuestions, Questions, RecipeKind, ReviewArtifacts, RecipeStep, StepValue } from "./contract.ts";
 import { recipesPlugin } from "./plugin.ts";
-import { advance, elapsed, type LoadedRecipe, loadRecipe, stepState, usageParts, wholeSkillRead } from "@introspection-ai/recipes/roam";
+import { advance, elapsed, type LoadedRecipe, loadRecipe, SKILL_READ_TOOLS, stepState, usageParts, wholeSkillRead } from "@introspection-ai/recipes/roam";
 import { arr, obj, opt, str } from "@earendil-works/pi-roam/v1";
 import { conversationId, conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
@@ -57,11 +57,11 @@ export default defineFacet((host) => {
 			}
 			return {
 				prompt: [
-					{ key: "recipe", render: () => recipe.agent.systemPromptOverride("") },
-					{ key: "recipe_skills", render: () => `Read a skill's file before doing its step.\n${recipe.skills.join("\n")}` },
+					{ key: "recipe", render: ({ agent }) => (isMain(agent) ? recipe.agent.systemPromptOverride("") : undefined) },
+					{ key: "recipe_skills", render: ({ agent }) => (isMain(agent) ? skillList(recipe.skills) : undefined) },
 					{
 						key: "recipe_missing",
-						render: () => (recipe.skipped.length ? `Not available in Roam yet; say so if you need one:\n${recipe.skipped.join("\n")}` : undefined),
+						render: ({ agent }) => (isMain(agent) && recipe.skipped.length ? `Not available in Roam yet; say so if you need one:\n${recipe.skipped.join("\n")}` : undefined),
 					},
 				],
 				tools: [
@@ -77,6 +77,11 @@ export default defineFacet((host) => {
 		});
 	});
 });
+
+/** Whether this is the main agent and not a subagent, which Roam never gives a `scope: "main"` tool. A subagent gets its own instructions and skills with its task. */
+const isMain = (agent: { tools: readonly { name: string }[] }) => agent.tools.some(({ name }) => name === "agent");
+
+const skillList = (skills: readonly string[]) => (skills.length ? `Read a skill's file before doing its step.\n${skills.join("\n")}` : undefined);
 
 /** Leaves Roam's own list of the skills it finds on this computer out of each request: a Recipe sees only its own. */
 const ownSkillsOnly = hook(GenerationTask, {
@@ -241,11 +246,11 @@ function agentTool(recipe: LoadedRecipe) {
 		async execute(args: any, api: any, context: any) {
 			const definition = recipe.agent.subagents.get(args.agent);
 			if (definition === undefined) return { ...text(`No agent named ${args.agent}.`), isError: true };
-			const instructions = (definition as any).systemInstructions?.content;
+			const task = [(definition as any).systemInstructions?.content, skillList(recipe.subagentSkills.get(args.agent) ?? []), args.task];
 			const started = await api.memo("started", api.now(), context);
 			const call = await api.executeTool(
 				SPAWN,
-				{ name: `${args.agent}-${api.taskId}`, task: `${instructions ?? ""}\n\n${args.task}`, tools: definition.tools, wait: true },
+				{ name: `${args.agent}-${api.taskId}`, task: task.filter(Boolean).join("\n\n"), tools: definition.tools, wait: true },
 				context,
 				{ wait: false, key: "run" },
 			);
@@ -273,8 +278,9 @@ function totalOf(ledger: any) {
 function track(recipe: LoadedRecipe) {
 	let at = {};
 	return hook(ToolTask, {
-		afterTool: async (call, result, _api, context) => {
-			const skill = result.isError ? undefined : wholeSkillRead(call.arguments, recipe.steps);
+		afterTool: async (call, result, api, context) => {
+			const read = SKILL_READ_TOOLS.has(call.name) && !result.isError && isMain(await api.agent(context));
+			const skill = !read ? undefined : wholeSkillRead(call.arguments, recipe.steps);
 			if (skill === undefined) return undefined;
 			at = advance(at, skill, recipe.steps);
 			const { phase, steps } = stepState(at, recipe.steps);

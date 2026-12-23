@@ -22,6 +22,7 @@ export { usageParts } from "../child/agent-completions.js";
 export {
   advance,
   elapsed,
+  SKILL_READ_TOOLS,
   stepState,
   wholeSkillRead,
 } from "../skill-progress.js";
@@ -45,7 +46,17 @@ export interface LoadedRecipe {
   /** Extensions and tools the plugin cannot run. */
   skipped: string[];
   skills: string[];
+  /** Each subagent's own skills, by its name. */
+  subagentSkills: ReadonlyMap<string, string[]>;
   steps: ReturnType<typeof footerSkills>;
+}
+
+/** A skill as the model's list shows it. */
+function skillLine(path: string): string {
+  const text = readFileSync(path, "utf8");
+  const field = (name: string) =>
+    text.match(new RegExp(`^${name}: (.*)$`, "m"))?.[1] ?? "";
+  return `- ${field("name")}: ${field("description")} (${path})`;
 }
 
 /** `source` is a Recipe's folder, with `#name` after it to pick an agent; else its only one, or `agent`. */
@@ -91,12 +102,6 @@ export async function loadRecipe(source: string): Promise<LoadedRecipe> {
   skipped.push(
     ...[...new Set([...own, ...subagents])].filter((name) => !here.has(name)),
   );
-  const skills = agent.skillPaths.map((path) => {
-    const text = readFileSync(path, "utf8");
-    const field = (name: string) =>
-      text.match(new RegExp(`^${name}: (.*)$`, "m"))?.[1] ?? "";
-    return `- ${field("name")}: ${field("description")} (${path})`;
-  });
   return {
     agent,
     tools: offered.filter(({ name }) => own.has(name)),
@@ -104,7 +109,13 @@ export async function loadRecipe(source: string): Promise<LoadedRecipe> {
       ({ name }) => !own.has(name) && subagents.has(name),
     ),
     skipped,
-    skills,
+    skills: agent.skillPaths.map(skillLine),
+    subagentSkills: new Map(
+      [...agent.subagents.keys()].map((name) => [
+        name,
+        recipe.selectAgent(name).skillPaths.map(skillLine),
+      ]),
+    ),
     steps: footerSkills(agent),
   };
 }

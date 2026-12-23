@@ -3,7 +3,7 @@ import { it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { owner as machineOwner, TEST_MODEL_PROVIDER, testServer } from "@earendil-works/pi-roam/v1/testing";
-import { callAnswer, entries, FOLDER, Q, request, results, send, setFolder, setUp } from "./e2e.ts";
+import { callAnswer, entries, FOLDER, Q, request, results, send, setFolder, setUp, step, transcript } from "./e2e.ts";
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const world = async (script: string[], folder?: string) => {
 	const t = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER] }, context);
@@ -45,12 +45,29 @@ it("gives a subagent a tool only it lists, and keeps that tool from the main age
 	]);
 	try {
 		await send(t, owner, session);
-		const [run] = (await entries(t, owner, session)) as any[];
+		const [run] = await entries(t, owner, session);
 		const [, refused] = await results(t, owner, session);
 		assert.match(refused!, /only for this Recipe's subagents/);
 		const child = await results(t, owner, session, run.model[0].details.conversation);
 		assert.equal(child.at(-1), "12, 3");
+		// It has its own instructions and skills, and not the main agent's.
+		const seen = JSON.stringify(await transcript(t, owner, session, run.model[0].details.conversation));
+		assert.match(seen, /strict reviewer/);
+		assert.match(seen, /check-claims: Match each number/);
+		assert.doesNotMatch(seen, /one-page product briefs|build-draft/);
+		assert.match(JSON.stringify(await transcript(t, owner, session)), /one-page product briefs/);
 	} finally { await t.close(context); }
+});
+it("moves the phases line when a skill is read, not when it is shown", async () => {
+	for (const [tool, moved] of [["show_artifact", false], ["read", true]] as const) {
+		const { t, owner, session } = await world([callAnswer(tool, { path: `${FOLDER}/skills/build-outline/SKILL.md` }), "Done."]);
+		try {
+			await send(t, owner, session);
+			const [result] = await entries(t, owner, session);
+			assert.equal(result.model[0].isError, false);
+			assert.equal(JSON.stringify(await step(t, owner, session)).includes("current"), moved, tool);
+		} finally { await t.close(context); }
+	}
 });
 it("runs the Recipe's tool after its folder is corrected in the settings", async () => {
 	const { t, owner, session, recipe } = await world([callAnswer("word_count", { text: "three word brief" }), "Done."], "/no/such/recipe");

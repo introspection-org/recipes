@@ -4,7 +4,7 @@ import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { makeThing, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { idOf, Request, RequestInbox, sessionOf, ThingsList, until, uuidv7, withTicks, BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
-import { RecipeKind } from "../contract.ts";
+import { RecipeKind, RecipeStep } from "../contract.ts";
 export const FOLDER = new URL("demo-recipe", import.meta.url).pathname;
 export const Q = { questions: [
 	{ question: "How long should the **brief** be? See `docs/brief.md`:\n\n- one page suits a *first read*\n- an appendix suits [legal](https://example.com)", header: "Scope", options: [{ label: "Small", description: "**One page**, saved as `brief.md`" }, { label: "Large", description: "with an appendix" }] },
@@ -36,15 +36,20 @@ export const setFolder = (server: any, owner: any, recipe: any, folder: string) 
 	(withTicks(await ctx.get(RecipeKind.contract, recipe), "edit") as any).setFolder({ folder }, ctx));
 export const send = (server: any, owner: any, session: any, text = "Write the brief.") => as(server, owner, async (ctx: any) =>
 	(withTicks(await mainOf(session, ctx), "send") as any).submit({ parts: [text], whenBusy: "steer", requestId: uuidv7() }, ctx));
-/** The tool results in the session's main conversation, or in `conversation`, once it has answered `Done.` */
-export const entries = (server: any, owner: any, session: any, conversation?: any) => as(server, owner, async (ctx: any) => {
+/** Every entry of the session's main conversation, or of `conversation`, once it has answered `Done.` */
+export const transcript = (server: any, owner: any, session: any, conversation?: any) => as(server, owner, async (ctx: any) => {
 	const at = conversation === undefined ? await mainOf(session, ctx) : await ctx.get(AgentConversation, { session, conversation });
 	const read = withTicks(at, "read") as any;
 	const view: any = await until(read.view, (v: any) => v?.entries.some((e: any) => e.kind === "pi.assistant" && JSON.stringify(e.model).includes("Done.")), ctx);
-	return view.entries.filter((e: any) => e.kind === "pi.tool-result");
+	return view.entries as any[];
 });
+export const entries = async (server: any, owner: any, session: any, conversation?: any) =>
+	(await transcript(server, owner, session, conversation)).filter((e: any) => e.kind === "pi.tool-result");
+/** What the phases line shows now. */
+export const step = (server: any, owner: any, session: any) => as(server, owner, async (ctx: any) =>
+	(await ctx.get(RecipeStep, { session })).step.value);
 export const results = async (server: any, owner: any, session: any, conversation?: any) =>
-	(await entries(server, owner, session, conversation) as any[]).map((e) => e.model[0].content.map((p: any) => p.text).join(""));
+	(await entries(server, owner, session, conversation)).map((e: any) => e.model[0].content.map((p: any) => p.text).join(""));
 export const request = (server: any, owner: any, value?: any) => as(server, owner, async (ctx: any) => {
 	const inbox = await ctx.get(RequestInbox, {});
 	for (let i = 0; i < 300; i++) {
