@@ -263,6 +263,7 @@ function agentTool(recipe: LoadedRecipe) {
 			return {
 				...text(answer?.text ?? answer?.error ?? JSON.stringify(result.diagnostics)),
 				details: { agent: args.agent, conversation, usage: [elapsed(api.now() - started), ...usageParts(totalOf(spent))].join(" · ") },
+				...(result.isError || answer?.error !== undefined ? { isError: true } : {}),
 			};
 		},
 	};

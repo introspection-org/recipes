@@ -62,6 +62,16 @@ it("gives a subagent a tool only it lists, and keeps that tool from the main age
 		assert.match(JSON.stringify(await transcript(t, owner, session)), /one-page product briefs/);
 	} finally { await t.close(context); }
 });
+it("reports a subagent that fails as an error", async () => {
+	// An answer the faux model can't read, so the subagent's request fails (and then the main agent's).
+	const broken = callAnswer("read", {}).slice(0, -1);
+	const { t, owner, session } = await world([callAnswer("agent", { agent: "reviewer", task: "Review the brief." }), broken]);
+	try {
+		await send(t, owner, session);
+		const [run] = (await transcript(t, owner, session, undefined, "pi.tool-result")).filter((e: any) => e.kind === "pi.tool-result");
+		assert.equal(run.model[0].isError, true);
+	} finally { await t.close(context); }
+});
 it("gives a subagent show_artifact when only it lists it", async () => {
 	const folder = join(await mkdtemp(join(tmpdir(), "recipe-")), "demo");
 	await cp(FOLDER, folder, { recursive: true });

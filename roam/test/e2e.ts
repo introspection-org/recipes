@@ -36,11 +36,11 @@ export const setFolder = (server: any, owner: any, recipe: any, folder: string) 
 	(withTicks(await ctx.get(RecipeKind.contract, recipe), "edit") as any).setFolder({ folder }, ctx));
 export const send = (server: any, owner: any, session: any, text = "Write the brief.") => as(server, owner, async (ctx: any) =>
 	(withTicks(await mainOf(session, ctx), "send") as any).submit({ parts: [text], whenBusy: "steer", requestId: uuidv7() }, ctx));
-/** Every entry of the session's main conversation, or of `conversation`, once it has answered `Done.` */
-export const transcript = (server: any, owner: any, session: any, conversation?: any) => as(server, owner, async (ctx: any) => {
+/** Every entry of the session's main conversation, or of `conversation`, once it has answered `Done.`, or holds an entry of kind `once`. */
+export const transcript = (server: any, owner: any, session: any, conversation?: any, once?: string) => as(server, owner, async (ctx: any) => {
 	const at = conversation === undefined ? await mainOf(session, ctx) : await ctx.get(AgentConversation, { session, conversation });
 	const read = withTicks(at, "read") as any;
-	const view: any = await until(read.view, (v: any) => v?.entries.some((e: any) => e.kind === "pi.assistant" && JSON.stringify(e.model).includes("Done.")), ctx);
+	const view: any = await until(read.view, (v: any) => v?.entries.some((e: any) => once !== undefined ? e.kind === once : e.kind === "pi.assistant" && JSON.stringify(e.model).includes("Done.")), ctx);
 	return view.entries as any[];
 });
 export const entries = async (server: any, owner: any, session: any, conversation?: any) =>
