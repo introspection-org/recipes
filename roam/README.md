@@ -8,12 +8,14 @@ instructions, skills, tools and subagents, with its questions, file reviews and 
 
 ## Install
 
-You need Node 26.15.1 or later. With an older Node, npm installs an empty `0.0.1` placeholder that has no `pi-roam`
-command.
+You need Node 26.15.1 or later (`node -v`):
 
 ```bash
-npm install -g @earendil-works/pi-roam
+npm install -g @earendil-works/pi-roam@latest
 ```
+
+If npm warns about a `0.0.1` placeholder, or the shell says `command not found: pi-roam`, that terminal has an older
+Node. Switch to Node 26, for example with `nvm install 26 && nvm use 26`, and install again.
 
 ```bash
 pi-roam
@@ -80,17 +82,28 @@ yourself are not limited this way.
 
 ## Work on the plugin
 
-From a checkout of this repository, with Node 26:
+To run a checkout of this repository in Roam, first install and start `pi-roam` as above. Then, from the checkout, with
+Node 26:
 
 ```bash
-pnpm install && pnpm build:ts && pnpm test:roam
+git clean -Xdf src && pnpm install && pnpm build:ts
 ```
-
-To try a checkout in a running Roam, install the folder in place of the package. `roam/test/demo-recipe` is a small
-Recipe to add, which uses each card once:
 
 ```bash
 pi-roam plugin install "$PWD"
+```
+
+`git clean` removes only generated files, which the build writes again. One left over from another branch stops the build
+with an error such as `Cannot find module './arguments.js'`.
+
+`roam/test/demo-recipe` is a small Recipe that uses each card once. Add a **Recipe** to a project in Roam, set its folder
+to that folder's full path, start a session and ask for a one-page brief. Its last card needs the Introspection CLI
+signed in: `introspection login`.
+
+To run the tests:
+
+```bash
+pnpm test:roam
 ```
 
 After a change, run `pnpm build:ts` if it was in `src/`, then `pi-roam apply`.
