@@ -1,7 +1,0 @@
-{
-  "name": "recipe-loader",
-  "version": "0.0.1",
-  "private": true,
-  "type": "module",
-  "exports": "./index.js"
-}

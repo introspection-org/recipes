@@ -1,0 +1,78 @@
+# Recipes (alpha)
+
+Runs a Recipe in [Pi Roam](https://github.com/earendil-works/pi/tree/main/apps/roam), Pi's browser app: its
+instructions, skills, tools and subagents, with its questions, file reviews and phases in Roam's own page. It is part of
+`@introspection-ai/recipes` and does nothing until you install it in Roam. It is an alpha: anything may change, and
+[some of a Recipe does not run yet](#not-covered-yet). How it works is in
+[the design document](https://github.com/introspection-org/recipes/blob/main/docs/design/pi-roam.md).
+
+## Install
+
+You need Node 26.15.1 or later. With an older Node, npm installs an empty `0.0.1` placeholder that has no `pi-roam`
+command.
+
+```bash
+npm install -g @earendil-works/pi-roam
+```
+
+```bash
+pi-roam
+```
+
+```bash
+pi-roam plugin install npm:@introspection-ai/recipes
+```
+
+Open the link that `pi-roam` prints and sign in to a model provider. Then:
+
+1. Make a project.
+2. Add a **Recipe** to it, and set its folder to a Recipe's full path. Install that Recipe's own dependencies first.
+   For a Recipe with several agents, add the agent's name: `/path/to/introspection-operator#build`.
+3. Start a session in the project.
+
+**In the Mac app** (Apple silicon, macOS 26.2 or later): start `pi-roam` as above, then open the app. It uses the Pi
+that is already running, with its plugins. We have not tried this. There is no Linux app.
+
+After changing a Recipe's tools, run `pi-roam restart`. To remove the plugin:
+
+```bash
+pi-roam plugin remove npm:@introspection-ai/recipes
+```
+
+**Only use a Recipe you trust.** Its tools run inside Roam's own process on your computer.
+
+**If bold text shows as `**text**`**, npm installed `marked-cjk-friendly` 0.1.4, which breaks bold and italics
+everywhere in Roam 1.11.0. Put back the version Roam was built with, then restart Roam:
+
+```bash
+(cd "$(mktemp -d)" && npm pack marked-cjk-friendly@0.1.3 && tar -xzf marked-cjk-friendly-0.1.3.tgz --strip-components=1 -C "$(npm root -g)/@earendil-works/pi-roam/node_modules/marked-cjk-friendly") && pi-roam restart
+```
+
+## Not covered yet
+
+- Steps started by mentioning a skill with `@`.
+- Extensions that use anything but `registerTool`, and MCP servers. The agent is told which of its tools are missing.
+- Guards and notes an extension adds through hooks. **The Operator's block on destructive git commands does not run
+  here.**
+- `introspection_open` and `documents`.
+- In `show_artifact`, a past version or a diff. In `review_artifacts`, what changed since the last review.
+- The Recipe's model settings. Roam's own model choice applies.
+
+## Work on the plugin
+
+From a checkout of this repository, with Node 26:
+
+```bash
+pnpm install && pnpm build:ts && pnpm test:roam
+```
+
+To try a checkout in a running Roam, install the folder in place of the package. `roam/test/demo-recipe` is a small
+Recipe to add:
+
+```bash
+pi-roam plugin install "$PWD"
+```
+
+After a change, run `pnpm build:ts` if it was in `src/`, then `pi-roam apply`.
+
+The page tests are skipped unless `PI_ROAM_BROWSER_TESTS=1` is set. Every test uses a scripted model.

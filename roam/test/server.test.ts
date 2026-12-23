@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { owner as machineOwner, TEST_MODEL_PROVIDER, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { callAnswer, FOLDER, Q, request, results, send, setFolder, setUp } from "./e2e.ts";
-const ROOT = fileURLToPath(new URL("../plugin/", import.meta.url));
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const world = async (script: string[], folder?: string) => {
 	const t = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER] }, context);
 	const owner = await machineOwner(t, context);

@@ -5,12 +5,12 @@ import {
 import { againAll, againWhen, SessionHarness, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { AskQuestions, Questions, RecipeKind, ReviewArtifacts, RecipeStep, StepValue } from "./contract.ts";
 import { recipesPlugin } from "./plugin.ts";
-import { advance, elapsed, type LoadedRecipe, loadRecipe, stepState, usageParts, wholeSkillRead } from "recipe-loader";
+import { advance, elapsed, type LoadedRecipe, loadRecipe, stepState, usageParts, wholeSkillRead } from "@introspection-ai/recipes/roam";
 import { arr, obj, opt, str } from "@earendil-works/pi-roam/v1";
 import { conversationId, conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
 	type ArtifactReview, formatReviews, MAX_REVIEW_ITEMS, reviewInterruptItems, type ReviewInterruptItem, reviewSource,
-} from "@introspection-ai/recipes/review";
+} from "../dist/review.js";
 import { createHash } from "node:crypto";
 
 const Step = recipesPlugin.local("step-now", {
@@ -209,7 +209,7 @@ function wrapped(tool: LoadedRecipe["tools"][number]) {
 		parameters: tool.parameters,
 		direct: true as const,
 		async execute(args: any, api: any, context: any) {
-			const result = await tool.execute(api.callId, args, context.abortSignal, undefined, { hasUI: false });
+			const result = await tool.execute(api.callId, args, context.abortSignal, undefined, { hasUI: false } as never);
 			return { output: result.content, ...(result.isError ? { isError: true } : {}) };
 		},
 	};

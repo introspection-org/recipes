@@ -1,30 +1,31 @@
 # Recipes in Pi Roam
 
-**Status: proposed, with a working trial.** The trial plugin is in
-[`experiments/pi-roam`](../../experiments/pi-roam/README.md). It ran against
-Roam 1.11.0 and Recipes 0.77.0: automated tests with a scripted model, and one
-run of our Operator with a real one. Statements
-about Roam's internals come from Pi's source at
+**Status: alpha, in `@introspection-ai/recipes`.** The plugin is in
+[`roam/`](../../roam/README.md). It ran against Roam 1.11.0 and Recipes 0.77.0:
+automated tests with a scripted model, and runs of our Operator with a real one.
+Statements about Roam's internals come from Pi's source at
 [`507fc3a`](https://github.com/earendil-works/pi/tree/507fc3a60a2d0f65be3bcb642adbd15883319252).
 
 ## Summary
 
 **Goal: Roam is a first-party place to run a Recipe, alongside our Pi CLI
-extension.** The code lives in this repository, because it changes with Recipes.
+extension.** You add a Recipe to a project in Roam's browser app, and its agent runs
+there with:
 
-Build one Roam plugin, `@introspection-ai/pi-roam-recipes`, that brings two of
-our Pi CLI features to Roam's browser UI:
+- its instructions, its own skills and no others, and its tools;
+- its subagents, in Roam's own list, with their time, tokens and cost;
+- `ask_user_question`, as a form that waits for the answer;
+- `review_artifacts`, with a tab per file, and `show_artifact`, in Roam's File pane;
+- the phases line, beside the model.
 
-1. **The phases bar**, as a line beside the model.
-2. **`ask_user_question`**, as a tool that waits for a form to be answered.
+Three parts of a Recipe do not run yet: its extensions' hooks, which include the
+Operator's block on destructive git commands; its MCP servers; and
+`introspection_open` and `documents`.
 
-The plugin and the existing Pi extension share a small core with no UI, Node or
-Pi imports. Recipes itself takes no dependency on Roam or Chord.
-
-The trial went further and ran a small Recipe: its instructions, skills, one
-tool and one subagent. That makes a Recipe you add to a project the better first
-version, because the phases then come from the Recipe and need no setup.
-Serving Roam sessions over AG-UI is possible but separate.
+The plugin ships inside `@introspection-ai/recipes`, marked alpha. It does nothing
+until someone installs it in Roam, and then only in projects with a Recipe. Nothing
+changes in how we host Recipes. Serving Roam sessions over AG-UI is possible but
+separate.
 
 ## What the trial showed
 
@@ -55,8 +56,9 @@ What ran, each in an automated test:
 - The Recipe's instructions and skill list in the prompt.
 - A wrong folder corrected in the Recipe's settings.
 
-The plugin also installed into a normal `pi-roam` server, before previews and
-reviews were added. With a real model, the demo Recipe also wrote a brief and
+`pi-roam plugin install npm:@introspection-ai/recipes` also ran against a normal
+`pi-roam` server and a registry on the same machine that served this package. It took
+31 seconds and needed no restart. That version is not on npm yet. With a real model, the demo Recipe wrote a brief and
 opened its preview, for $0.02.
 
 **Not shown:** a customer Recipe, MCP servers, several people in one session, or
@@ -98,12 +100,12 @@ Deployment of a real build is untested.
 
 ### What it cost
 
-- **Roam's plugin build refuses our published package.** It rejects
+- **Roam's plugin build refuses most of our package.** It rejects
   `import.meta.url` in plugin code, and any import that is not a package's public
-  export. The trial loads our package as a Chord `external`, which plain Node
-  loads with `require()`, so that file can have no top-level `await`. The step
-  logic has no public export, so the trial reaches into `dist`. This makes the
-  shared core below a requirement, not a tidy-up.
+  export. So the plugin loads Recipes through one export, `./roam`, which Roam leaves
+  to plain Node. Node loads it with `require()`, so nothing in it can have top-level
+  `await`. The page can use only files that also run in a browser, such as
+  `review.ts`.
 - **Recipe tools are loaded the same way**, and Node caches them. From Roam's
   documentation, a changed tool needs a server restart.
 - **Roam's header slot is not drawn in its coding app**, only where another app
@@ -117,7 +119,7 @@ Deployment of a real build is untested.
   the form should look the same there. We have not run that app.
 - **A fresh npm install of Roam 1.11.0 shows bold and italics as raw asterisks.**
   Its Markdown package accepts `marked-cjk-friendly` 0.1.4, which breaks them;
-  Roam was built with 0.1.3. The trial pins 0.1.3. This is for Pi to fix.
+  Roam was built with 0.1.3. This is for Pi to fix.
 - **Recipe tools run in Roam's session process**, on the server's computer.
   We have not checked how that fits Roam's permissions.
 
@@ -148,8 +150,6 @@ and page separately. What carries over is the logic, not the wiring.
 
 ## Non-goals
 
-- Running a Recipe's MCP servers in Roam (see
-  [A Recipe kind](#a-recipe-kind)).
 - Rebuilding what Roam already has: its file pane covers `show_artifact`, its
   subagents bar covers our subagent widget, and its `/` templates cover most of
   the first-run suggestion picker.
@@ -194,15 +194,26 @@ flowchart TB
 | `src/ask-user-question.ts` | Move the answer types, `stripOptionNumbering` and the result formatting to a new module. The terminal dialog stays.                 |
 | `src/interaction-text.ts`  | None. It is already pure.                                                                                                           |
 
-Both move behind one new export, `@introspection-ai/recipes/ui-core`, checked by
-a test that bundles it for the browser. `src/review.ts` already works this way.
+This is still to do. Today the plugin uses the existing modules through the `./roam`
+export and `review.ts`, and has its own copy of the question's result text.
+`src/review.ts` already has the shape the others need.
 
 ### Package
 
-The plugin lives in `packages/pi-roam`, with `@earendil-works/pi-roam` as a peer.
-It needs its own package because Roam requires Node 26.15.1 or later, while
-Recipes supports Node 24. Its plugin name is `introspection.recipes`; Roam
-reserves the `pi.` and `earendil.` prefixes.
+The plugin is part of `@introspection-ai/recipes`, so there is one version, and the
+plugin always matches the Recipes code it uses:
+
+| Where            | What                                                                                                  |
+| ---------------- | ----------------------------------------------------------------------------------------------------- |
+| `roam/`          | The plugin, published as source, because Roam builds plugins itself.                                  |
+| `src/roam/`      | The `./roam` export that loads a Recipe.                                                              |
+| `chord` field    | In `package.json`; tells Roam where the plugin is. Pi's CLI ignores it.                               |
+| Optional peer    | `@earendil-works/pi-roam`. Without Roam, nothing more is installed.                                   |
+| `typebox`        | Now a dependency as well as a peer, because Roam installs a plugin without its peers.                 |
+| `pnpm test:roam` | Packs the package, installs it with the flags Roam uses, and tests that. A CI job on Node 26 runs it. |
+
+Recipes still supports Node 24. Only Roam needs Node 26.15.1 or later. The plugin's
+name is `introspection.recipes`; Roam reserves the `pi.` and `earendil.` prefixes.
 
 ## Phases bar
 
@@ -507,6 +518,25 @@ trial. It does not yet show what changed since the last review, as the CLI does.
 card with a link. It needs a design for the return trip, since the CLI uses a
 loopback address on the user's own machine.
 
+### MCP servers
+
+A Recipe's MCP servers do not run in Roam yet. There are three ways to add them:
+
+| Way                                    | What it takes                                                                                                                                | Verdict     |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| Tools from our own MCP runtime         | The plugin connects to the Recipe's servers with our code on `pi-mcp`, and registers each allowed tool. Roam lets the model script them too. | Recommended |
+| Roam's own MCP servers                 | The plugin makes a Roam MCP server for each of ours. Roam owns the sign-in, but its servers have no list of allowed tools or headers.        | Later       |
+| The session's `mcp` command, as in CLI | The plugin puts the command on the shell's path and serves its socket.                                                                       | No          |
+
+The first keeps what a Recipe promises: its agent gets only the servers and tools it
+lists, with our bindings and sign-in. The command is for a shell with no other way to
+reach a tool, and Roam's code mode already lets the model call several tools in one
+script.
+
+None of this needs mcporter. The `mcp` command already connects through `pi-mcp`, and
+uses mcporter only when `PI_RECIPES_MCP_CLIENT=mcporter` asks for it, which a server
+with an OAuth flow or an HTTP/1 fetch needs. Removing mcporter is separate work.
+
 ### A Recipe kind
 
 `--recipe` is the largest gap. In Roam it would be a "Recipe" you add to a
@@ -520,7 +550,7 @@ workspace. Roam's extension points can carry most of a Recipe:
 | Phases             | Read from the agent file                                                                                             | Ran                                                                                  |
 | Tools without a UI | Collect the definitions they pass to `registerTool` and wrap each as a Roam tool                                     | Ran with one tool                                                                    |
 | Tools that ask     | Rebuilt as requests, as this document does for questions                                                             | Ran for `ask_user_question` and `review_artifacts`                                   |
-| MCP servers        | Roam's own MCP support                                                                                               | Needs mapping from our configuration                                                 |
+| MCP servers        | Our own runtime, as described below                                                                                  | Not built                                                                            |
 | Subagents          | Our `agent` tool over Roam's subagents                                                                               | Ran with one subagent                                                                |
 | Models             | Roam's own                                                                                                           | Needs mapping; not looked at closely                                                 |
 
@@ -550,36 +580,31 @@ the server's. The full kind needs its own design document.
 
 ## Delivery
 
-The trial stays in `experiments/`. The first-party version is a package of its own,
-with nothing to clone or build. Someone who has Roam runs one command and picks a
-Recipe:
+Someone who has Roam runs one command and picks a Recipe:
 
 ```bash
-pi-roam plugin install npm:@introspection-ai/pi-roam-recipes
+pi-roam plugin install npm:@introspection-ai/recipes
 ```
 
-Roam installs plugins from npm this way, with their dependencies. We have not
-published one. Before that version ships:
+Before we drop the alpha label:
 
-- **The Operator's block on destructive git commands runs.** The trial has no
-  extension hooks, so it does not.
-- **The step logic has a public export**, so the plugin stops reaching into `dist`.
-- **CI runs its tests** on Node 26, which Roam needs. The rest of Recipes stays on
-  Node 24.
+- **The Operator's block on destructive git commands runs.** The plugin runs no
+  extension hooks yet.
+- **A Recipe's MCP servers run.**
 - **Bold text works on a fresh install of Roam**, which needs Pi's fix.
-- **A Recipe's own dependencies need no separate install.** The trial asks for one.
+- **A Recipe's own dependencies need no separate install.** Today they do.
+- **The page tests run in CI.** They pass, but only when run by hand.
 
 Each step ships on its own.
 
-1. **Prove the risky parts** with a throwaway plugin. Done, with a scripted model.
-2. **Split the shared core.** No behavior change; the current tests must pass
+1. **Prove the risky parts** with a throwaway plugin. Done.
+2. **Ship it as an alpha** inside Recipes. This is that step.
+3. **Run extension hooks**, so guards such as the Operator's work.
+4. **Run MCP servers.**
+5. **Split the shared core.** No behavior change; the current tests must pass
    untouched.
-3. **Run two real Recipes with a real model**, and compare with the CLI. The
-   Operator has run as far as its first approval.
-4. **Ship the Recipe kind**, in the package above, with questions, reviews, phases, tools, subagents and
-   extension sessions, as a preview.
-5. **Try `update_plan`** on real tasks, in the CLI and Roam.
-6. **Decide on MCP servers and AG-UI** from how the preview is used.
+6. **Try `update_plan`** on real tasks, in the CLI and Roam.
+7. **Decide on AG-UI** from how the alpha is used.
 
 ### What is still to prove
 
@@ -602,7 +627,8 @@ Each step ships on its own.
 ## Risks
 
 - **Roam calls itself experimental.** Its plugin API may change. The plugin stays
-  thin, pins the Roam versions it was tested with, and releases separately.
+  thin and states the Roam versions it accepts. A break in Roam needs a Recipes
+  release to fix.
 - **Two question tools may confuse the model.** We compare which one it picks
   before release. If it picks badly, a workspace can switch Roam's `ask` off.
 - **The space under the message box is shared.** Other plugins add to it too.

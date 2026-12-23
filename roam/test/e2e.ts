@@ -4,8 +4,8 @@ import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { makeThing, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { idOf, Request, RequestInbox, sessionOf, ThingsList, until, uuidv7, withTicks, BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
-import { RecipeKind } from "../plugin/contract.ts";
-export const FOLDER = new URL("../demo-recipe", import.meta.url).pathname;
+import { RecipeKind } from "../contract.ts";
+export const FOLDER = new URL("demo-recipe", import.meta.url).pathname;
 export const Q = { questions: [
 	{ question: "How long should the **brief** be? See `docs/brief.md`:\n\n- one page suits a *first read*\n- an appendix suits [legal](https://example.com)", header: "Scope", options: [{ label: "Small", description: "**One page**, saved as `brief.md`" }, { label: "Large", description: "with an appendix" }] },
 	{ question: "Who will read it?", header: "Readers", multiSelect: true, options: [{ label: "Sales" }, { label: "Support" }, { label: "Legal" }] },
@@ -24,8 +24,8 @@ export async function setUp(server: any, owner: any, script: string[], folder: s
 		return { path: [pi, project, made.workspace], session: sessionOf(made.workspace), recipe: { workspace: project, thing: recipe.thing } };
 	}, context);
 }
-export const as = async (server: any, who: any, fn: any) => (await server.client(who, context)).root(fn, context);
-export async function mainOf(session: any, ctx: any) {
+const as = async (server: any, who: any, fn: any) => (await server.client(who, context)).root(fn, context);
+async function mainOf(session: any, ctx: any) {
 	const list = await ctx.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
 	const [row] = (await until(list.list, (l: any) => l.rows.length > 0, ctx) as any).rows;
 	const agent = await ctx.get(AgentKind.contract, { workspace: session, thing: idOf(AgentKind, row) } as any) as any;

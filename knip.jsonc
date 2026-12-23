@@ -5,8 +5,8 @@
   // pi-durable deploy workflow runs wrangler from that example's own install.
   "ignoreBinaries": ["uv", "soffice", "wrangler"],
   "ignoreIssues": {
-    // A trial with its own install, outside the workspace.
-    "experiments/**": ["unlisted"],
+    // Roam provides the page's packages (React, its design kit).
+    "roam/**": ["unlisted"],
     // A companion exports its module by name and as the default export the
     // host's loader imports.
     "packages/*/*/src/index.ts": ["duplicates"],
@@ -29,12 +29,17 @@
         // Run by path as a Node script, and loaded by it as resolution hooks.
         "src/judges/cli.ts!",
         "src/judges/resolve-hooks.ts!",
+        // Pi Roam finds the plugin's files by name (package.json#chord).
+        "roam/*.{ts,tsx}!",
+        "roam/test/*.test.ts",
+        "roam/test/demo-recipe/extensions/*.ts",
         "test/**/*.test.ts",
         // Imported by path from the provider package a fixture writes.
         "test/helpers/in-memory-google.ts",
       ],
       "project": [
         "src/**/*.ts!",
+        "roam/**/*.{ts,tsx}!",
         "scripts/*.mjs!",
         "packages/mcp-client/npm/*.mjs!",
         "test/**/*.ts",

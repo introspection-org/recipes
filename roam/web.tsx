@@ -6,7 +6,7 @@ import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { AddIcon, DescriptionIcon, Components, componentOf, SmartToyIcon, ErrorLine, requestForm, type RequestFormProps, thingPage, type ThingSettingsProps, useAction, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { FilePane } from "@earendil-works/pi-roam/v1/web/files";
 import { type ComposerButtonProps, ComposerFooterView, type ComposerFooterViewProps, composerPart, type ItemCall, toolCard, useOpenConversation, useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
-import { type ArtifactReview, tabName } from "@introspection-ai/recipes/review";
+import { type ArtifactReview, tabName } from "../dist/review.js";
 import { createPortal } from "react-dom";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AskQuestions, plain, RecipeKind, RecipeStep, ReviewArtifacts, type StepValue } from "./contract.ts";

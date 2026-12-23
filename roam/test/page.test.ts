@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { openPage, owner as machineOwner, TEST_MODEL_PROVIDER, SHOTS, BROWSER_SKIP } from "@earendil-works/pi-roam/v1/testing";
 import { callAnswer, FOLDER, Q, request, results, send, setUp } from "./e2e.ts";
-const ROOT = fileURLToPath(new URL("../plugin/", import.meta.url));
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const SHOT = SHOTS;
 it("shows phases and the question form, and continues on the answer", { skip: BROWSER_SKIP }, async () => {
 	let server: any, owner: any, made: any;
@@ -77,7 +77,7 @@ it("previews a file in Roam's File pane, then reviews files in tabs", { skip: BR
 			owner = await machineOwner(s, context);
 			made = await setUp(s, owner, [
 				callAnswer("show_artifact", { path: ".test-out/brief.md" }),
-				callAnswer("show_artifact", { path: "../plugin/package.json" }),
+				callAnswer("show_artifact", { path: "../e2e.ts" }),
 				callAnswer("review_artifacts", { title: "The **launch** files", items: [{ path: ".test-out/brief.md", label: "The brief" }, { path: ".test-out/C1-vague.md", label: "C1: a vague reader" }] }),
 				"Done.",
 			]);

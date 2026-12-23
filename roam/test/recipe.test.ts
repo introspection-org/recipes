@@ -8,11 +8,11 @@ import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { makeThing, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { ids, owner as machineOwner, TEST_MODEL_PROVIDER, testHarness, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
-import { RecipeKind } from "../plugin/contract.ts";
+import { RecipeKind } from "../contract.ts";
 
-const ROOT = fileURLToPath(new URL("../plugin/", import.meta.url));
-const PLUGINS = fileURLToPath(new URL("../node_modules/@earendil-works/pi-roam/plugins/", import.meta.url));
-const FOLDER = new URL("../demo-recipe", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const PLUGINS = join(process.cwd(), "node_modules/@earendil-works/pi-roam/plugins");
+const FOLDER = new URL("demo-recipe", import.meta.url).pathname;
 let t: any, h: any, owner: any;
 const addRecipe = (workspace: any) => t.host.root(async (ctx: any) =>
 	(await makeThing(await ctx.get(Things, {}), RecipeKind, { workspace, name: "Brief", input: { folder: FOLDER }, by: { kind: "person", person: owner.person } }, ctx)).thing, context);
