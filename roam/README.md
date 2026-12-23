@@ -27,10 +27,11 @@ pi-roam plugin install npm:@introspection-ai/recipes
 
 Open the link that `pi-roam` prints and sign in to a model provider. Then:
 
-1. Make a project.
-2. Add a **Recipe** to it, and set its folder to a Recipe's full path. Install that Recipe's own dependencies first.
-   For a Recipe with several agents, add the agent's name: `/path/to/introspection-operator#build`.
-3. Start a session in the project.
+1. Make a project: **•••** beside **New** in the sidebar, then **New project…**.
+2. Add a Recipe to it: **•••** on the project's row, **New…**, then **Recipe**, near the end of the list. Enter the
+   Recipe's full path and choose **Save**. Install that Recipe's own dependencies first. For a Recipe with several agents,
+   add the agent's name: `/path/to/introspection-operator#build`.
+3. Start a session in the project: select the project, choose a model and send a message.
 
 **In the Mac app** (Apple silicon, macOS 26.2 or later): start `pi-roam` as above, then open the app. It uses the Pi
 that is already running, with its plugins. We have not tried this. There is no Linux app.
@@ -96,8 +97,8 @@ pi-roam plugin install "$PWD"
 `git clean` removes only generated files, which the build writes again. One left over from another branch stops the build
 with an error such as `Cannot find module './arguments.js'`.
 
-`roam/test/demo-recipe` is a small Recipe that uses each card once. Add a **Recipe** to a project in Roam, set its folder
-to that folder's full path, start a session and ask for a one-page brief. Its last card needs the Introspection CLI
+`roam/test/demo-recipe` is a small Recipe that uses each card once. Add it to a project as above, start
+a session and ask for a one-page brief. Its last card needs the Introspection CLI
 signed in: `introspection login`.
 
 To run the tests:
