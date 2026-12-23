@@ -67,6 +67,7 @@ export default defineFacet((host) => {
 				tools: [
 					ask,
 					...[show, review].filter(({ name }) => recipe.agent.tools.includes(name)),
+					...(!recipe.agent.tools.includes(show.name) && [...recipe.subagents.values()].some(({ tools }) => tools.includes(show.name)) ? [subagentsOnly(show)] : []),
 					...recipe.tools.map(wrapped),
 					...recipe.subagentTools.map((tool) => subagentsOnly(wrapped(tool))),
 					agentTool(recipe),
@@ -222,7 +223,7 @@ function wrapped(tool: LoadedRecipe["tools"][number]) {
 }
 
 /** `tool`, refused to the main agent. Roam can keep a tool from subagents but not the reverse, so the main agent still sees it listed. */
-function subagentsOnly(tool: ReturnType<typeof wrapped>) {
+function subagentsOnly(tool: { name: string; description: string; execute(args: any, api: any, context: any): Promise<any> }) {
 	return {
 		...tool,
 		description: `Only for this Recipe's subagents; a call from the main agent is refused. ${tool.description}`,
@@ -238,15 +239,15 @@ function subagentsOnly(tool: ReturnType<typeof wrapped>) {
 function agentTool(recipe: LoadedRecipe) {
 	return {
 		name: "agent",
-		description: `Run one of this Recipe's agents: ${[...recipe.agent.subagents.keys()].join(", ")}.`,
+		description: `Run one of this Recipe's agents: ${[...recipe.subagents.keys()].join(", ")}.`,
 		parameters: obj({ agent: str(), task: str() }),
 		direct: true as const,
 		scope: "main" as const,
 		replay: "safe" as const,
 		async execute(args: any, api: any, context: any) {
-			const definition = recipe.agent.subagents.get(args.agent);
+			const definition = recipe.subagents.get(args.agent);
 			if (definition === undefined) return { ...text(`No agent named ${args.agent}.`), isError: true };
-			const task = [(definition as any).systemInstructions?.content, skillList(recipe.subagentSkills.get(args.agent) ?? []), args.task];
+			const task = [definition.instructions, skillList(definition.skills), args.task];
 			const started = await api.memo("started", api.now(), context);
 			const call = await api.executeTool(
 				SPAWN,

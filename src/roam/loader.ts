@@ -46,8 +46,11 @@ export interface LoadedRecipe {
   /** Extensions and tools the plugin cannot run. */
   skipped: string[];
   skills: string[];
-  /** Each subagent's own skills, by its name. */
-  subagentSkills: ReadonlyMap<string, string[]>;
+  /** Each subagent by name: its whole instructions, `SYSTEM.md` included, its skills and its tools. */
+  subagents: ReadonlyMap<
+    string,
+    { instructions?: string; skills: string[]; tools: readonly string[] }
+  >;
   steps: ReturnType<typeof footerSkills>;
 }
 
@@ -94,26 +97,31 @@ export async function loadRecipe(source: string): Promise<LoadedRecipe> {
     }
   }
   const own = new Set(agent.tools);
-  const subagents = new Set(
-    [...agent.subagents.values()].flatMap((subagent) => subagent.tools ?? []),
+  const children = [...agent.subagents.keys()].map((child) =>
+    recipe.selectAgent(child),
   );
+  const theirs = new Set(children.flatMap((child) => child.tools));
   const offered = tools.filter(({ name }) => !BUILT_IN.includes(name));
   const here = new Set([...BUILT_IN, ...offered.map(({ name }) => name)]);
   skipped.push(
-    ...[...new Set([...own, ...subagents])].filter((name) => !here.has(name)),
+    ...[...new Set([...own, ...theirs])].filter((name) => !here.has(name)),
   );
   return {
     agent,
     tools: offered.filter(({ name }) => own.has(name)),
     subagentTools: offered.filter(
-      ({ name }) => !own.has(name) && subagents.has(name),
+      ({ name }) => !own.has(name) && theirs.has(name),
     ),
     skipped,
     skills: agent.skillPaths.map(skillLine),
-    subagentSkills: new Map(
-      [...agent.subagents.keys()].map((name) => [
-        name,
-        recipe.selectAgent(name).skillPaths.map(skillLine),
+    subagents: new Map(
+      children.map((child) => [
+        child.name,
+        {
+          instructions: child.systemPromptOverride(""),
+          skills: child.skillPaths.map(skillLine),
+          tools: child.tools,
+        },
       ]),
     ),
     steps: footerSkills(agent),

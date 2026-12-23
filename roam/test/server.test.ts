@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { cp, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
@@ -53,9 +56,27 @@ it("gives a subagent a tool only it lists, and keeps that tool from the main age
 		// It has its own instructions and skills, and not the main agent's.
 		const seen = JSON.stringify(await transcript(t, owner, session, run.model[0].details.conversation));
 		assert.match(seen, /strict reviewer/);
+		assert.match(seen, /Write in plain English/);
 		assert.match(seen, /check-claims: Match each number/);
 		assert.doesNotMatch(seen, /one-page product briefs|build-draft/);
 		assert.match(JSON.stringify(await transcript(t, owner, session)), /one-page product briefs/);
+	} finally { await t.close(context); }
+});
+it("gives a subagent show_artifact when only it lists it", async () => {
+	const folder = join(await mkdtemp(join(tmpdir(), "recipe-")), "demo");
+	await cp(FOLDER, folder, { recursive: true });
+	await writeFile(`${folder}/agents/agent.yaml`, (await readFile(`${folder}/agents/agent.yaml`, "utf8")).replace("show_artifact, ", ""));
+	await writeFile(`${folder}/agents/reviewer.yaml`, (await readFile(`${folder}/agents/reviewer.yaml`, "utf8")).replace("[read,", "[read, show_artifact,"));
+	const { t, owner, session } = await world([
+		callAnswer("agent", { agent: "reviewer", task: "Review the brief." }),
+		callAnswer("show_artifact", { path: "package.json" }),
+		"Done.",
+	], folder);
+	try {
+		await send(t, owner, session);
+		const [run] = await entries(t, owner, session);
+		assert.match((await results(t, owner, session))[1]!, /only for this Recipe's subagents/);
+		assert.match((await results(t, owner, session, run.model[0].details.conversation)).at(-1)!, /Opened package.json/);
 	} finally { await t.close(context); }
 });
 it("moves the phases line when a skill is read, not when it is shown", async () => {
