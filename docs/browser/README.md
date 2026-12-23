@@ -115,7 +115,8 @@ supplies; the Recipe does not depend on it. Hosts register the tool with
 With `pi.browser.recording` set and `INTROSPECTION_TASK_BROWSER_RECORDING=true`
 in its environment, the tool records the task's own browser to disk, with or
 without a platform. The Recipe asks and whoever runs it agrees: without the
-variable nothing is written. Files go to `recordings/` in the session's working
+variable nothing is written. It records every tab of the browser it connects
+to, so do not point it at a Chrome with your own tabs open. Files go to `recordings/` in the session's working
 directory, or `INTROSPECTION_RUNTIME_RECORDINGS_DIR`. It writes one file each
 time the agent settles with something new to keep, more when a turn's pages are
 large, and the last one when the session ends:
