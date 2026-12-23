@@ -220,6 +220,40 @@ the answer arrives later as a message, so the agent keeps working.
 Both stay available. Our tool's description says to use it when the work cannot
 continue without the answer.
 
+### One call, one result
+
+**The answer is always the result of the call that asked.** What differs between
+hosts is only how the wait is held, and the model never sees that:
+
+| Host                                     | How it waits                                           | How the answer returns        |
+| ---------------------------------------- | ------------------------------------------------------ | ----------------------------- |
+| Our CLI                                  | The process holds the call open                        | The call's result             |
+| Our pause/resume hosts                   | The run pauses on a placeholder result                 | The host rewrites that result |
+| Claude Code, and its SDK callback        | The process holds the call open                        | The call's result             |
+| Claude Code with `-p` and a `defer` hook | The process exits; `--resume` continues the call later | The call's result             |
+| Roam, proposed                           | The call parks; no process is held                     | The call's result             |
+
+So the wait is asynchronous for the host and blocking for the model. This is the
+same model as Claude Code's
+[deferred tool calls](https://code.claude.com/docs/en/hooks.md), and the
+tool's input already mirrors `AskUserQuestion`. A skill written for one works in
+the others.
+
+We do not add a mode where the agent keeps working and the answer arrives later
+as a message. Claude's documentation describes no such mode for its question
+tool, and it would make the same tool mean two things. In Roam, an agent that
+wants that uses Roam's `ask`.
+
+Two details follow Claude more closely than our CLI does today:
+
+- **A typed reply is an answer.** Claude's SDK lets a person dismiss the card and
+  type a general reply, which the model reads as "The user responded: …". In
+  Roam this matters more, because a chat message sent during a parked call waits
+  until the call ends. The form therefore has its own reply box.
+- **An optional time limit.** Claude Code can submit what is selected after a set
+  time and tell the model the person may be away. We leave this out of the first
+  version; parking already supports a deadline.
+
 ### Flow
 
 ```mermaid
@@ -259,15 +293,14 @@ The text the model reads comes from the shared core.
 | Answered                           | One line per question: `<header>: <answer>`                                 |
 | Some questions skipped             | `<header>: (no answer)`, then the instruction to use its judgment for those |
 | Declined                           | "User declined to answer. Proceed with your best judgment."                 |
-| "Reply in chat" pressed            | The existing dismissal text, and the run ends                               |
+| Typed a reply instead              | "The user responded: …", and the run continues                              |
 | Expired, or closed by someone else | New text: nobody answered; don't assume an answer                           |
 | Stop pressed                       | Nothing. The run ends.                                                      |
 
-"Reply in chat" matches Esc in the terminal. It is an answer value of its own,
-because Roam's decline does not tell the two apart. A tool result can ask to end
-the run, but Durable obeys only if every call in the round asks. The model may
-have made other calls beside the question, so we end the run from an
-`afterTools` hook, as Roam's own `reply` tool does.
+The typed reply replaces the CLI's Esc, which ends the turn and waits for a chat
+message. Here the person has already typed it, so the run can go on. It is an
+answer value of its own, because a decline carries no text back to the call. We
+should bring the same reply box to the CLI, so both read alike.
 
 Expiry gets new text because the existing "unavailable" text says nothing was
 shown, which would be untrue. Requests last seven days by default in Roam, and
@@ -354,12 +387,12 @@ Questions come before phases because they are useful with no setup.
 
 ### What to prove first
 
-| Claim                                                            | Evidence so far                                                                                                              | If it is wrong                                                |
-| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| A tool can raise a request from `execute` and park on its answer | Roam's approval example does this from a hook before a tool. Durable documents parking inside a tool. No example joins them. | Ask from a `beforeTool` hook on our own tool                  |
-| "Reply in chat" can end the run                                  | Durable supports it; Roam's `reply` tool does it                                                                             | Return the dismissal text and rely on the model to stop       |
-| Mentions and skill reads give the same step as the CLI           | Both are recorded in the conversation                                                                                        | Follow reads only, and document the gap                       |
-| An event stream can go through a Chord route                     | The code reads a body of unknown size piece by piece                                                                         | Use a separate port, or ask upstream for a streaming response |
+| Claim                                                             | Evidence so far                                                                                                              | If it is wrong                                                |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| A tool can raise a request from `execute` and park on its answer  | Roam's approval example does this from a hook before a tool. Durable documents parking inside a tool. No example joins them. | Ask from a `beforeTool` hook on our own tool                  |
+| A chat message sent while a question is open waits for the answer | Durable places steering messages after the current tool round                                                                | Decide what the page says when that happens                   |
+| Mentions and skill reads give the same step as the CLI            | Both are recorded in the conversation                                                                                        | Follow reads only, and document the gap                       |
+| An event stream can go through a Chord route                      | The code reads a body of unknown size piece by piece                                                                         | Use a separate port, or ask upstream for a streaming response |
 
 ### Tests
 
@@ -367,7 +400,7 @@ Questions come before phases because they are useful with no setup.
 - **Parity:** one set of recorded conversations gives the same steps and result
   text in the CLI and the plugin.
 - **Plugin:** Roam's test server with its scripted model. Cover answer, skip,
-  decline, reply in chat, expiry, Stop, and a server restart while a question is
+  decline, typed reply, expiry, Stop, and a server restart while a question is
   open.
 
 ## Risks
