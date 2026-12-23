@@ -1893,8 +1893,8 @@ const BROWSER_COMMANDS: [&str; 8] = [
     "screenshot",
     "run",
 ];
-const BROWSER_PROFILE_MODES: [&str; 3] = ["none", "optional", "required"];
-const BROWSER_RECORDING_MODES: [&str; 3] = ["none", "full", "masked"];
+const BROWSER_PROFILE_MODES: &[&str] = &["none", "optional"];
+const BROWSER_RECORDING_MODES: &[&str] = &["none", "full", "masked"];
 
 /// A `pi.browser.allowedDomains` entry as the tool matches it: trimmed,
 /// lowercase, without a trailing dot (`src/browser/domains.ts`).
@@ -7824,6 +7824,7 @@ mod tests {
             (json!({ "allowedDomains": ["*"] }), false),
             (json!({ "allowedDomains": [] }), false),
             (json!({ "profile": "sometimes" }), false),
+            (json!({ "profile": "required" }), false),
             (json!({ "recording": "full" }), true),
             (json!({ "recording": "masked" }), true),
             (json!({ "recording": "video" }), false),

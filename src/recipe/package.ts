@@ -137,8 +137,8 @@ export interface RecipePackageBrowser {
   commands?: string[];
   /** Hosts the browser may load, normalized; `*.example.com` admits subdomains only. */
   allowedDomains?: string[];
-  /** Whether a task must, may, or must not name a browser profile. */
-  profile?: "none" | "optional" | "required";
+  /** Whether a task may name a browser profile; no host stores one yet. */
+  profile?: "none" | "optional";
   /** Whether the host may record what the pages show; `masked` hides their text. */
   recording?: "none" | "full" | "masked";
 }
@@ -153,7 +153,7 @@ const BROWSER_COMMAND_NAMES = [
   "screenshot",
   "run",
 ];
-const BROWSER_PROFILE_MODES = ["none", "optional", "required"];
+const BROWSER_PROFILE_MODES = ["none", "optional"];
 const BROWSER_RECORDING_MODES = ["none", "full", "masked"];
 
 export function recipeChannelPackageName(provider: string): string {

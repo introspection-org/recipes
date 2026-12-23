@@ -31,7 +31,7 @@ export async function writeRecordingChunk(
   const folder = join(dir, browserSession);
   await mkdir(folder, { recursive: true, mode: 0o700 });
   // The folder can be in someone's repository, and holds what pages showed.
-  await writeFile(join(dir, ".gitignore"), "*\n");
+  await writeFile(join(folder, ".gitignore"), "*\n");
   const seq = String(chunk.seq).padStart(6, "0");
   const path = join(
     folder,

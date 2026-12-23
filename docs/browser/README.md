@@ -26,7 +26,7 @@ An agent selects it with `tools: [browser]`. The host fails when an agent names
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `commands`       | Allowlist of commands for every agent in the Recipe. Omitted: every supported command. An empty list registers no tool.                                                                                                                                                                                                                         |
 | `allowedDomains` | Hosts the browser may reach, matched case-insensitively. The platform admits them on the task's egress; the tool works only within the hosts both this list and the platform's allow. `*.example.com` admits subdomains only; list `example.com` too for the apex. Omitted: only the platform's default egress hosts. An empty list is invalid. |
-| `profile`        | `none`, `optional` or `required`: whether a task must name a stored browser profile (signed-in cookies). Defaults to `none`.                                                                                                                                                                                                                    |
+| `profile`        | `none` (the default) or `optional`: whether a task may name a stored browser profile (signed-in cookies). Reserved: no profile can be stored yet, so both start signed out, and `required` is refused.                                                                                                                                          |
 | `recording`      | `none`, `full` or `masked`: whether to record what the pages show, [to disk](#recordings); `masked` hides their text. Form fields are always masked. Defaults to `none`.                                                                                                                                                                        |
 
 The session is configured with the hosts both lists allow, and `navigate`
@@ -123,7 +123,7 @@ large, and the last one when the session ends:
 Each is gzipped JSON lines, `{"tab_id", "event"}`, where `event` is an
 [rrweb](https://github.com/rrweb-io/rrweb) event; read a session's files in
 order and play each tab as its own stream. Each result's
-`details.browser_session` names the folder. The folder ignores itself in git,
+`details.browser_session` names the folder. That folder ignores itself in git,
 and its files are not encrypted or removed for you. A host that does not want
 recordings sets `INTROSPECTION_TASK_BROWSER_RECORDING=false`. A chunk that
 cannot be written is lost, and never fails the agent's call. A Browserbase
