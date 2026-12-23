@@ -27,6 +27,7 @@ An agent selects it with `tools: [browser]`. The host fails when an agent names
 | `commands`       | Allowlist of commands for every agent in the Recipe. Omitted: every supported command. An empty list registers no tool.                                                                                                                                                                                                                         |
 | `allowedDomains` | Hosts the browser may reach, matched case-insensitively. The platform admits them on the task's egress; the tool works only within the hosts both this list and the platform's allow. `*.example.com` admits subdomains only; list `example.com` too for the apex. Omitted: only the platform's default egress hosts. An empty list is invalid. |
 | `profile`        | `none`, `optional` or `required`: whether a task must name a stored browser profile (signed-in cookies). Defaults to `none`.                                                                                                                                                                                                                    |
+| `recording`      | `none`, `full` or `masked`: whether the host may record what the pages show; `masked` hides their text. Form fields are always masked. Defaults to `none`.                                                                                                                                                                                      |
 
 The session is configured with the hosts both lists allow, and `navigate`
 refuses any other. A link, form, redirect or `run` that lands outside them is
@@ -108,3 +109,9 @@ supplies; the Recipe does not depend on it. Hosts register the tool with
 `@introspection-ai/recipes/browser`. Outside a Recipe, the same commands are
 `introspection browser observe|act|navigate|scroll|tabs|screenshot` in the
 `introspection` CLI.
+
+A host that keeps recordings passes `storeBrowserRecording` to
+`createAgentSession`. With `pi.browser.recording` set, the tool records the
+task's own browser and hands it gzipped chunks as they fill; each result's
+`details.browser_session` names the recording. A chunk that cannot be stored is
+lost, and never fails the agent's call. A Browserbase session is not recorded.

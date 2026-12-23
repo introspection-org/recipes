@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Check } from "typebox/value";
 
@@ -84,7 +86,32 @@ export type BrowserSessionEvent =
 /** The slice of a browser-agent `BrowserSession` this module uses. */
 export interface BrowserSessionHandle {
   onEvent?(listener: (event: BrowserSessionEvent) => void): () => void;
+  record?(options: {
+    onChunk: (chunk: BrowserAgentRecordingChunk) => Promise<void>;
+    onError?: (error: Error) => void;
+    maskText?: boolean;
+  }): Promise<{ stop(): Promise<void> }>;
 }
+
+/** What browser-agent hands over: gzipped JSON lines of rrweb events. */
+export interface BrowserAgentRecordingChunk {
+  seq: number;
+  started_at: number;
+  ended_at: number;
+  events: number;
+  data: Uint8Array;
+}
+
+/** One stored piece of what a task's browser showed. */
+export interface BrowserRecordingChunk extends BrowserAgentRecordingChunk {
+  /** Names the browser; the tool's result details carry the same id. */
+  browser_session: string;
+}
+
+/** Keeps a chunk. A rejection loses it, which never fails the agent's call. */
+export type BrowserRecordingStore = (
+  chunk: BrowserRecordingChunk,
+) => Promise<void>;
 
 /** The slice of `@introspection-sdk/browser-agent` this module uses. */
 export interface BrowserAgentModule {
@@ -129,6 +156,11 @@ export interface RegisterBrowserToolOptions {
   /** Recipe-declared hosts, intersected with the platform's. */
   allowedDomains?: readonly string[];
   env?: NodeJS.ProcessEnv;
+  /**
+   * Records the task's own browser into `store`. A hosted browser is never
+   * recorded: its provider keeps its own recording.
+   */
+  recording?: { store: BrowserRecordingStore; maskText?: boolean };
   /** Injected in tests; the runtime-supplied package otherwise. */
   loadAgent?: () => Promise<BrowserAgentModule>;
   /** Injected in tests; reaches a hosted browser's API. */
@@ -272,17 +304,40 @@ export function registerBrowserTool(
       );
     }
   };
+  let recorded: { id: string; stop(): Promise<void> } | undefined;
+  const recordingFailed = (err: unknown) =>
+    console.warn(
+      `[browser] recording: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  const record = async (session: BrowserSessionHandle) => {
+    if (!options.recording || browserbase) return;
+    const { store, maskText } = options.recording;
+    const id = randomUUID();
+    try {
+      if (!session.record)
+        throw new Error("the runtime's browser-agent cannot record");
+      const { stop } = await session.record({
+        onChunk: (chunk) => store({ ...chunk, browser_session: id }),
+        onError: recordingFailed,
+        ...(maskText ? { maskText } : {}),
+      });
+      recorded = { id, stop };
+    } catch (err) {
+      recordingFailed(err);
+    }
+  };
   const release = async () => {
     const session = hosted;
     forget();
     if (session) await browserbase?.release(session.id);
   };
-  if (browserbase)
+  if (browserbase || options.recording)
     pi.on?.(
       "session_shutdown" as never,
       (async () => {
         // A connection that failed was reported to its call, and released there.
         await tool?.catch(() => undefined);
+        await recorded?.stop().catch(recordingFailed);
         await release();
       }) as never,
     );
@@ -318,6 +373,7 @@ export function registerBrowserTool(
           }
         });
       }
+      await record(session);
       return agent.createBrowserTool({
         session,
         commands: selected,
@@ -422,7 +478,17 @@ export function registerBrowserTool(
       });
       const left = [...outside.keys()].find((tab) => !before.has(tab));
       if (left !== undefined) throw fenced(left);
-      return toolResult(result);
+      const shown = toolResult(result);
+      // For the host's player, which finds the recording by it; not for the model.
+      return recorded
+        ? {
+            ...shown,
+            details: {
+              ...(shown.details as object),
+              browser_session: recorded.id,
+            },
+          }
+        : shown;
     },
   } as never);
 }

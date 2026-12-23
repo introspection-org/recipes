@@ -1,7 +1,11 @@
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 
 import type { RecipePackageBrowser } from "../recipe/package.js";
-import { BROWSER_TOOL_NAME, createBrowserExtension } from "./index.js";
+import {
+  BROWSER_TOOL_NAME,
+  type BrowserRecordingStore,
+  createBrowserExtension,
+} from "./index.js";
 
 export interface LoadedRecipeBrowser {
   extension?: { owner: string; factory: ExtensionFactory };
@@ -15,7 +19,10 @@ export interface LoadedRecipeBrowser {
 export function loadRecipeBrowser(
   declaration: RecipePackageBrowser | undefined,
   agentTools: readonly string[],
-  options: { env?: NodeJS.ProcessEnv } = {},
+  options: {
+    env?: NodeJS.ProcessEnv;
+    storeBrowserRecording?: BrowserRecordingStore;
+  } = {},
 ): LoadedRecipeBrowser {
   if (
     !declaration ||
@@ -24,6 +31,7 @@ export function loadRecipeBrowser(
   ) {
     return { toolNames: [] };
   }
+  const recording = declaration.recording ?? "none";
   return {
     extension: {
       owner: "<browser>",
@@ -34,6 +42,14 @@ export function loadRecipeBrowser(
           : {}),
         ...(declaration.allowedDomains !== undefined
           ? { allowedDomains: declaration.allowedDomains }
+          : {}),
+        ...(options.storeBrowserRecording && recording !== "none"
+          ? {
+              recording: {
+                store: options.storeBrowserRecording,
+                maskText: recording === "masked",
+              },
+            }
           : {}),
         ...(options.env ? { env: options.env } : {}),
       }),

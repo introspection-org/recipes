@@ -13,6 +13,7 @@ import { loadRecipeSignature } from "./signature/module.js";
 import { loadRecipeProductivity } from "./productivity/module.js";
 import { loadRecipePackageModule } from "./recipe/companions.js";
 import { deferTools } from "./tool-search.js";
+import type { BrowserRecordingStore } from "./browser/index.js";
 import { loadRecipeBrowser } from "./browser/module.js";
 import {
   recipeChannelPackageName,
@@ -47,6 +48,8 @@ export interface RecipeConnectorExtensionOptions {
   wildcardTools?: readonly string[];
   /** The session's clock. Default: the host's. */
   clock?: RecipeClock;
+  /** Keeps what the `browser` tool's pages show, for a Recipe that opts in. */
+  storeBrowserRecording?: BrowserRecordingStore;
 }
 
 interface RecipeConnectorToolLoadout {
@@ -266,6 +269,9 @@ export async function loadRecipeConnectors(
         });
   const browser = loadRecipeBrowser(manifest.browser, agentTools, {
     ...(options.env ? { env: options.env } : {}),
+    ...(options.storeBrowserRecording
+      ? { storeBrowserRecording: options.storeBrowserRecording }
+      : {}),
   });
   stripApiBoundHeaders(
     Object.values(search).map(
