@@ -84,6 +84,7 @@ export type BrowserSessionEvent =
 /** The slice of a browser-agent `BrowserSession` this module uses. */
 export interface BrowserSessionHandle {
   onEvent?(listener: (event: BrowserSessionEvent) => void): () => void;
+  tabList?(): Promise<Array<{ tab_id: string; url: string; active: boolean }>>;
 }
 
 /** Picks each step of a `run`. A driver sends the page it is given to a model. */
@@ -245,11 +246,10 @@ export function registerBrowserTool(
     url === "" ||
     url === "about:blank" ||
     hostAllowed(url, domains);
-  // Tabs a click, form or redirect took outside `domains`: browser-agent
-  // checks only `navigate`, so the tool refuses to read past one.
-  const outside = new Map<string, string>();
-  // Those that went outside during the current call, again or for the first time.
-  const leaving = new Set<string>();
+  // Tabs a click, form or redirect took outside `domains` during the current
+  // call, and where to: browser-agent checks only `navigate`.
+  const leaving = new Map<string, string>();
+  let tabList: BrowserSessionHandle["tabList"];
   const withinDomains = (driver: BrowserDriver): BrowserDriver => {
     const { decide } = driver;
     return Object.assign(driver, {
@@ -275,7 +275,8 @@ export function registerBrowserTool(
   const forget = () => {
     tool = undefined;
     hosted = undefined;
-    outside.clear();
+    tabList = undefined;
+    leaving.clear();
   };
   const connect = async (agent: BrowserAgentModule) => {
     const allowed = { allowedDomains: domains ?? [] };
@@ -320,23 +321,21 @@ export function registerBrowserTool(
       const agent = await loadAgent();
       const session = await connect(agent);
       if (domains) {
-        if (!session.onEvent) {
+        if (!session.onEvent || !session.tabList) {
           throw new Error(
-            "The runtime's browser-agent reports no navigations, so this Recipe's allowedDomains cannot be enforced.",
+            "The runtime's browser-agent reports no navigations or open tabs, so this Recipe's allowedDomains cannot be enforced.",
           );
         }
+        tabList = () => session.tabList!();
         session.onEvent((event) => {
           if (event.tab_id === undefined) return;
-          if (event.type === "tab.closed") outside.delete(event.tab_id);
+          if (event.type === "tab.closed") leaving.delete(event.tab_id);
           else if (
             (event.type === "page.navigated" || event.type === "tab.created") &&
             typeof event.url === "string"
           ) {
-            if (admitted(event.url)) outside.delete(event.tab_id);
-            else {
-              outside.set(event.tab_id, event.url);
-              leaving.add(event.tab_id);
-            }
+            if (admitted(event.url)) leaving.delete(event.tab_id);
+            else leaving.set(event.tab_id, event.url);
           }
         });
       }
@@ -420,17 +419,15 @@ export function registerBrowserTool(
         );
       }
       const browser = await ready();
-      const fenced = (tab: string) =>
+      const fenced = (tab: string, url: string) =>
         new Error(
-          `Tab ${tab} left this Recipe's allowed domains for ${outside.get(tab)}; navigate it to an allowed URL before using it.`,
+          `Tab ${tab} is outside this Recipe's allowed domains, at ${url}; navigate it to an allowed URL before using it.`,
         );
-      const [held] = outside.keys();
-      if (
-        held !== undefined &&
-        input.command !== "navigate" &&
-        input.command !== "tabs"
-      ) {
-        throw fenced(held);
+      if (input.command !== "navigate" && input.command !== "tabs") {
+        const tab = (await tabList?.())?.find((t) =>
+          input.tab_id === undefined ? t.active : t.tab_id === input.tab_id,
+        );
+        if (tab && !admitted(tab.url)) throw fenced(tab.tab_id, tab.url);
       }
       leaving.clear();
       const session = hosted;
@@ -444,8 +441,8 @@ export function registerBrowserTool(
         }
         throw err;
       });
-      const left = [...leaving].find((tab) => outside.has(tab));
-      if (left !== undefined) throw fenced(left);
+      const [left] = leaving;
+      if (left) throw fenced(...left);
       return toolResult(result);
     },
   } as never);

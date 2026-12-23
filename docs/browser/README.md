@@ -30,9 +30,9 @@ An agent selects it with `tools: [browser]`. The host fails when an agent names
 
 The session is configured with the hosts both lists allow, and `navigate`
 refuses any other. A link, form, redirect or `run` that lands outside them is
-not followed further: the call that got there fails, and every command but
-`navigate` and `tabs` refuses until that tab is navigated back to an allowed
-host. The request has still been made by then; the platform's egress is what
+not followed further: the call that got there fails, and every command on that
+tab but `navigate` and `tabs` refuses until it is navigated back to an allowed
+host. The same holds for a tab that was already open elsewhere. The request has still been made by then; the platform's egress is what
 stops it reaching a host the platform does not allow.
 
 Unknown or unsupported commands fail at registration, and invalid arguments are
