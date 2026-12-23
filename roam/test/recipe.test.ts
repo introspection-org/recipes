@@ -31,7 +31,7 @@ const done = fauxAssistantMessage([fauxText("Done.")]);
 it("gives the Recipe's prompt, skills and wrapped tool", async () => {
 	h.respond([call("word_count", { text: "one two three" }), done]);
 	assert.equal((await h.ask("Count", context)).status, "done");
-	assert.deepEqual([...h.sections().values()].join("\n").match(/Never invent a number|build-draft: The draft step/g), ["Never invent a number", "build-draft: The draft step"]);
+	assert.deepEqual([...h.sections().values()].join("\n").match(/Never invent a number|build-draft: Write the brief/g), ["Never invent a number", "build-draft: Write the brief"]);
 	assert.equal(h.results()[0].text, "3 words");
 });
 

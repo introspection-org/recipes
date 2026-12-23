@@ -28,6 +28,11 @@ import type { RecipeMcpToolSelection } from "../recipe/package.js";
 import { type ResolvedRecipeAgent, resolveRecipe } from "../recipe/resolve.js";
 import { footerSkills } from "../skill-progress.js";
 
+export {
+  createIntrospectionOpenTool,
+  introspectionOpenCliArgs,
+} from "../introspection-open.js";
+export { introspectionOpenIsPage } from "../open.js";
 export { usageParts } from "../child/agent-completions.js";
 export {
   advance,
@@ -50,6 +55,7 @@ const BUILT_IN = [
   "ask_user_question",
   "show_artifact",
   "review_artifacts",
+  "introspection_open",
 ];
 
 export interface RecipeMcp {

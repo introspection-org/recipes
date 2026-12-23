@@ -4,5 +4,5 @@ export const messages = recipesPlugin.messages({
 	en: { kindTitle: "Recipe", tickRead: "Use", tickEdit: "Edit", folder: "Recipe folder (full path; add #name to pick an agent)", save: "Save", skip: "Skip", requestTitle: "Question", send: "Send", reply: "Or type your own reply",
 		reviewTitle: "Review", approve: "Approve", change: "Request changes", comment: "Comment (optional)", whatChange: "What should change?",
 		needsComment: "Say what should change.", submit: "Submit review", tooLong: "This file is too long to show whole, so it can't be approved here.",
-		showedFile: "Showed a file", showingFile: "Showing a file", open: "Open", ranAgent: "Ran an agent", runningAgent: "Running an agent" },
+		showedFile: "Showed a file", showingFile: "Showing a file", open: "Open", openTitle: "Introspection", done: "Done", notNow: "Not now", returns: "This closes by itself when you choose Return to agent on that page.", findIt: "Do this in the Introspection dashboard, then come back here.", sharedPage: "Shared a page", sharingPage: "Making a link", ranAgent: "Ran an agent", runningAgent: "Running an agent" },
 });

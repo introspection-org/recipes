@@ -1,4 +1,7 @@
 // Shared: a session in a project whose Recipe thing points at the demo Recipe, on a real server and worker.
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ids, testModelProvider, callAnswer } from "@earendil-works/pi-roam/v1/testing";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { makeThing, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
@@ -59,3 +62,33 @@ export const request = (server: any, owner: any, value?: any) => as(server, owne
 	}
 	throw new Error("no request");
 });
+/** The next open request but `after`, with its input. */
+export const openRequest = (server: any, owner: any, after?: string) => as(server, owner, async (ctx: any) => {
+	const inbox = await ctx.get(RequestInbox, {});
+	for (let i = 0; i < 300; i++) {
+		const row = (await inbox.actionablePage({ limit: 10 }, ctx)).rows.find((it: any) => it.request !== after);
+		if (row) return (await (await ctx.get(Request, { request: row.request })).read({}, ctx)) as any;
+		await new Promise((r) => setTimeout(r, 50));
+	}
+	throw new Error("no request");
+});
+/** Stands in for the Introspection CLI: prints its link, and with `--wait` ends when the link is opened. */
+export async function fakeCli() {
+	const folder = await mkdtemp(join(tmpdir(), "cli-"));
+	const path = join(folder, "introspection.mjs");
+	await writeFile(path, `#!${process.execPath}
+import { createServer } from "node:http";
+const args = process.argv.slice(2);
+if (args.includes("broken")) { console.error("Error: You are not logged in"); process.exit(1); }
+if (!args.includes("--wait")) { console.log("http://127.0.0.1:1/open?" + args[1] + "=" + args[2]); process.exit(0); }
+const server = createServer((_, response) => { response.end("ok"); server.close(); setTimeout(() => process.exit(0), 50); });
+server.listen(0, "127.0.0.1", () => console.error("Opening http://127.0.0.1:" + server.address().port + "/open"));
+`, { mode: 0o755 });
+	const before = process.env.INTROSPECTION_CLI;
+	process.env.INTROSPECTION_CLI = path;
+	return { remove: async () => {
+		if (before === undefined) delete process.env.INTROSPECTION_CLI;
+		else process.env.INTROSPECTION_CLI = before;
+		await rm(folder, { recursive: true, force: true });
+	} };
+}

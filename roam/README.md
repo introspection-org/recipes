@@ -48,6 +48,13 @@ everywhere in Roam 1.11.0. Put back the version Roam was built with, then restar
 (cd "$(mktemp -d)" && npm pack marked-cjk-friendly@0.1.3 && tar -xzf marked-cjk-friendly-0.1.3.tgz --strip-components=1 -C "$(npm root -g)/@earendil-works/pi-roam/node_modules/marked-cjk-friendly") && pi-roam restart
 ```
 
+## Introspection pages
+
+`introspection_open` shows a card with a button that opens the page. With `wait`, the card closes and the agent goes on
+when you choose **Return to agent** on the page, or **Done** on the card. The link comes from the Introspection CLI, so
+the computer running Roam needs it installed and signed in (`introspection login`). **Return to agent** works only in a
+browser on that computer; elsewhere, use **Done**.
+
 ## MCP servers
 
 The plugin adds each MCP server the Recipe declares to Roam, beside the Recipe, with the address from its manifest or
@@ -66,7 +73,7 @@ yourself are not limited this way.
 - Extensions that use anything but `registerTool`. The agent is told which of its tools are missing.
 - Guards and notes an extension adds through hooks. **The Operator's block on destructive git commands does not run
   here.**
-- `introspection_open`, `documents` and `today`.
+- `documents` and `today`.
 - Hiding a subagent's tools from the main agent. It sees a tool that only a subagent lists, and is refused if it calls it.
 - In `show_artifact`, a past version or a diff. In `review_artifacts`, what changed since the last review.
 - The Recipe's model settings. Roam's own model choice applies.
@@ -80,7 +87,7 @@ pnpm install && pnpm build:ts && pnpm test:roam
 ```
 
 To try a checkout in a running Roam, install the folder in place of the package. `roam/test/demo-recipe` is a small
-Recipe to add:
+Recipe to add, which uses each card once:
 
 ```bash
 pi-roam plugin install "$PWD"

@@ -9,7 +9,7 @@ import { BACKGROUND_CONTEXT as context, ThingsList, until } from "@earendil-work
 import { owner as machineOwner, TEST_MODEL_PROVIDER, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { McpServerKind } from "@earendil-works/pi-roam/v1/mcp";
 import { Things } from "@earendil-works/pi-roam/v1/server";
-import { as as asOwner, callAnswer, entries, FOLDER, Q, request, results, send, setFolder, setUp, step, transcript } from "./e2e.ts";
+import { as as asOwner, callAnswer, entries, fakeCli, FOLDER, openRequest, Q, request, results, send, setFolder, setUp, step, transcript } from "./e2e.ts";
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const world = async (script: string[], folder?: string) => {
 	const t = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER] }, context);
@@ -125,7 +125,7 @@ it("searches with grep, find and ls, also for a subagent without bash", async ()
 	await writeFile(`${folder}/agents/reviewer.yaml`, (await readFile(`${folder}/agents/reviewer.yaml`, "utf8")).replace("[read,", "[read, grep, find, ls,"));
 	const { t, owner, session } = await world([
 		callAnswer("agent", { agent: "reviewer", task: "Review the brief." }),
-		callAnswer("grep", { pattern: "^name: (build|check)-(review|claims)$", path: "skills", glob: "*.md" }),
+		callAnswer("grep", { pattern: "^name: (build|check)-(draft|claims)$", path: "skills", glob: "*.md" }),
 		callAnswer("grep", { pattern: "no such words here" }),
 		callAnswer("grep", { pattern: "(" , path: "skills" }),
 		callAnswer("find", { pattern: "agents/**/*.yaml" }),
@@ -136,11 +136,11 @@ it("searches with grep, find and ls, also for a subagent without bash", async ()
 		await send(t, owner, session);
 		const [run] = await entries(t, owner, session);
 		const [, found, none, broken, files, names] = await results(t, owner, session, run.model[0].details.conversation);
-		assert.equal(found, "build-review/SKILL.md:2:name: build-review\ncheck-claims/SKILL.md:2:name: check-claims");
+		assert.equal(found, "build-draft/SKILL.md:2:name: build-draft\ncheck-claims/SKILL.md:2:name: check-claims");
 		assert.equal(none, "No matches found");
 		assert.match(broken!, /\(/);
 		assert.equal(files, "agents/agent.yaml\nagents/reviewer.yaml");
-		assert.match(names!, /^build-brainstorm\/\nbuild-draft\/\n/);
+		assert.match(names!, /^build-draft\/\nbuild-outline\/\n/);
 		assert.match((await results(t, owner, session))[1]!, /only for this Recipe's subagents/);
 	} finally { await t.close(context); }
 });
@@ -209,4 +209,29 @@ it("connects the Recipe's MCP servers, and gives each agent only the tools it li
 		await t.host.root(async (ctx: any) => (await ctx.get(Things, {})).remove({ thing: recipe.thing }, ctx), context);
 		await mcpServersIn(t, owner, path[1], 0);
 	} finally { await t.close(context); server.close(); }
+});
+it("opens an Introspection page: a link to carry on with, or a wait the page or the person ends", async () => {
+	const cli = await fakeCli();
+	const github = { target: { kind: "integration", provider: "github" }, reason: "So I can open pull requests.", wait: true };
+	const { t, owner, session } = await world([
+		callAnswer("introspection_open", { target: { kind: "task", task: "t-1" }, reason: "The run." }),
+		callAnswer("introspection_open", github),
+		callAnswer("introspection_open", { ...github, target: { kind: "sso", provider: "google" } }),
+		callAnswer("introspection_open", { ...github, target: { kind: "integration", provider: "broken" } }),
+		"Done.",
+	]);
+	try {
+		send(t, owner, session).catch(() => {});
+		const first = await openRequest(t, owner);
+		await fetch(first.input.url);
+		const second = await openRequest(t, owner, first.request);
+		assert.equal(second.input.url, undefined, "the CLI has no page for this one");
+		await request(t, owner, {});
+		const [link, back, done, failed] = await results(t, owner, session);
+		assert.match(link!, /link/);
+		assert.equal((await entries(t, owner, session))[0].model[0].details.url, "http://127.0.0.1:1/open?--task=t-1");
+		assert.equal(back, "Answer: connected");
+		assert.equal(done, "Answer: connected");
+		assert.match(failed!, /not logged in/);
+	} finally { await t.close(context); await cli.remove(); }
 });

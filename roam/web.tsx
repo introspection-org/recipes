@@ -1,5 +1,5 @@
 import { imageLinks, Markdown, type MarkdownComponents, type MarkdownParagraphProps } from "@earendil-works/elanor-markdown/react";
-import { Button, Checkbox, Field, FileCard, Form, Input, Notice, Radio, ScrollArea, SelectionControlAndLabel, Stack, Strong, Tabs, Text, TextArea } from "@earendil-works/elanor-react";
+import { Button, ButtonLink, Checkbox, Field, FileCard, Form, Input, Notice, Radio, ScrollArea, SelectionControlAndLabel, Stack, Strong, Tabs, Text, TextArea } from "@earendil-works/elanor-react";
 import { defineFacet, type SessionId, type Static, Translations } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
@@ -9,7 +9,7 @@ import { type ComposerButtonProps, ComposerFooterView, type ComposerFooterViewPr
 import { type ArtifactReview, tabName } from "../dist/review.js";
 import { createPortal } from "react-dom";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { AskQuestions, RecipeKind, RecipeStep, ReviewArtifacts, type StepValue } from "./contract.ts";
+import { AskQuestions, OpenPage, RecipeKind, RecipeStep, ReviewArtifacts, type StepValue } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { recipesPlugin } from "./plugin.ts";
 
@@ -28,6 +28,13 @@ export default defineFacet((_host, self) => {
 			const shown = shownFile(details);
 			if (shown) side?.open(FilePane, shown.spot, { focus: false });
 		},
+	});
+	requestForm(self, OpenPage, OpenForm);
+	toolCard(self, "introspection_open", {
+		describe: () => ({ kind: "tool", verb: messages.message("sharedPage") }),
+		running: () => ({ kind: "tool", verb: messages.message("sharingPage") }),
+		standalone: true,
+		item: SharedPage,
 	});
 	toolCard(self, "agent", {
 		describe: () => ({ kind: "agent", verb: messages.message("ranAgent") }),
@@ -137,6 +144,40 @@ function RanAgent({ call }: { readonly call: ItemCall }) {
 			<FileCard.Description data-agent-usage="">{run.usage}</FileCard.Description>
 			{show && conversation ? <FileCard.Actions><Button data-open-agent hierarchy="tertiary" onClick={() => show(conversation)}>{t("open")}</Button></FileCard.Actions> : null}
 		</FileCard.Root>
+	);
+}
+
+/** A link to an Introspection page, which opens in the person's own browser. */
+const PageLink = ({ url, children, quiet }: { readonly url: string; readonly children: ReactNode; readonly quiet?: boolean }) => (
+	<ButtonLink hierarchy={quiet ? "tertiary" : "primary"} href={url} rel="noreferrer" target="_blank">{children}</ButtonLink>
+);
+
+/** The page an agent shared without waiting. */
+function SharedPage({ call }: { readonly call: ItemCall }) {
+	const { t } = useMessages(messages);
+	const page = call.details as { action?: string; reason?: string; url?: string } | undefined;
+	if (!page?.url) return null;
+	return (
+		<FileCard.Root>
+			<FileCard.Title>{page.action}</FileCard.Title>
+			<FileCard.Description>{page.reason}</FileCard.Description>
+			<FileCard.Actions><PageLink quiet url={page.url}>{t("open")}</PageLink></FileCard.Actions>
+		</FileCard.Root>
+	);
+}
+
+function OpenForm({ input, canAnswer, pending, answer, decline }: RequestFormProps<Static<typeof OpenPage.input>, Static<typeof OpenPage.answer>>) {
+	const { t } = useMessages(messages);
+	if (!canAnswer) return null;
+	return (
+		<Stack align="stretch" data-open-form="" gap="medium">
+			<Text>{t(input.url ? "returns" : "findIt")}</Text>
+			<Stack direction="row" gap="small">
+				{input.url ? <PageLink url={input.url}>{input.action}</PageLink> : null}
+				<Button hierarchy={input.url ? "secondary" : "primary"} pending={pending} onClick={() => void answer({})}>{t("done")}</Button>
+				<Button disabled={pending} hierarchy="tertiary" onClick={() => void decline()}>{t("notNow")}</Button>
+			</Stack>
+		</Stack>
 	);
 }
 

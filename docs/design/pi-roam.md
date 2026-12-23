@@ -16,11 +16,11 @@ there with:
 - its subagents, in Roam's own list, with their time, tokens and cost;
 - `ask_user_question`, as a form that waits for the answer;
 - `review_artifacts`, with a tab per file, and `show_artifact`, in Roam's File pane;
+- `introspection_open`, as a card with a link that waits for the person;
 - the phases line, beside the model.
 
-Three parts of a Recipe do not run yet: its extensions' hooks, which include the
-Operator's block on destructive git commands; and
-`introspection_open` and `documents`.
+Two parts of a Recipe do not run yet: its extensions' hooks, which include the
+Operator's block on destructive git commands; and `documents`.
 
 The plugin ships inside `@introspection-ai/recipes`, marked alpha. It does nothing
 until someone installs it in Roam, and then only in projects with a Recipe. Nothing
@@ -514,9 +514,10 @@ through `onRecipeStep`.
 
 `review_artifacts` is the same pattern with a different form, and runs in the
 trial. It does not yet show what changed since the last review, as the CLI does.
-`show_artifact` there shows the file as it is now, without `ref` or `diff`. `introspection_open` becomes a request
-card with a link. It needs a design for the return trip, since the CLI uses a
-loopback address on the user's own machine.
+`show_artifact` there shows the file as it is now, without `ref` or `diff`. `introspection_open` is a request
+card with a link. Roam runs the Introspection CLI, as Pi's terminal does, for the link and
+to hear **Return to agent**, which then closes the card. That return needs the browser on
+the computer running Roam, so the card has a **Done** button too.
 
 ### MCP servers
 

@@ -1,13 +1,14 @@
 import { contribute, defineFacet, method, type Static, until, withTicks } from "@earendil-works/pi-roam/v1";
 import {
-	admitBySessionAccess, chord, createMcpToolName, GenerationTask, hook, mcpNamespace, raiseAsAgents, RequestSettled, ToolTask, UsageDoc, withRequestInvocation,
+	admitBySessionAccess, chord, createMcpToolName, GenerationTask, hook, mcpNamespace, raiseAsAgents, RequestSettled, ToolTask, UsageDoc, withRequestInvocation, WorkerRuntime,
 } from "@earendil-works/pi-roam/v1/worker";
 import { againAll, againWhen, SessionHarness, SessionSettings, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { AskQuestions, Questions, RecipeKind, ReviewArtifacts, RecipeStep, StepValue } from "./contract.ts";
+import { openTool } from "./open.ts";
 import { recipesPlugin } from "./plugin.ts";
 import { searchTools } from "./search.ts";
 import { advance, elapsed, type LoadedRecipe, loadRecipe, mcpAllows, positionOf, SKILL_READ_TOOLS, stepState, usageParts, wholeSkillRead } from "@introspection-ai/recipes/roam";
-import { arr, obj, opt, str } from "@earendil-works/pi-roam/v1";
+import { arr, obj, opt, type RequestId, SessionRequestWrites, str } from "@earendil-works/pi-roam/v1";
 import { conversationId, conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
 	type ArtifactReview, formatReviews, MAX_REVIEW_ITEMS, reviewInterruptItems, type ReviewInterruptItem, reviewSource,
@@ -50,6 +51,14 @@ export default defineFacet((host) => {
 			const at = conversation && (await position(conversation, recipe, ctx));
 			if (at?.step) await now.move(stepValue(at, recipe), ctx);
 		});
+		const worker = self.registry(WorkerRuntime);
+		const over = self.writable<readonly RequestId[]>([]);
+		self.on(over, async ({ value: requests }, ctx) => {
+			const writes = await ctx.get(SessionRequestWrites, { session: worker.value.session });
+			// One answered meanwhile has nothing left to withdraw.
+			for (const request of requests) await writes.withdraw({ request }, ctx).catch(() => {});
+		});
+		const open = openTool(answerTo, (request) => over.set([request]));
 		const show = showTool(async (conversation, context) => harness.value?.location(conversationKey(conversation), context));
 		thingHarness(self, RecipeKind, (things) => {
 			const read = things.map(({ ref }) => withTicks(ref, "read")).findLast((ref) => ref !== undefined);
@@ -80,7 +89,7 @@ export default defineFacet((host) => {
 				],
 				tools: [
 					ask,
-					...[show, review].filter(({ name }) => recipe.agent.tools.includes(name)),
+					...[show, review, open].filter(({ name }) => recipe.agent.tools.includes(name)),
 					...searchTools.filter(({ name }) => recipe.agent.tools.includes(name)),
 					...[show, ...searchTools].filter(({ name }) => !recipe.agent.tools.includes(name) && [...recipe.subagents.values()].some(({ tools }) => tools.includes(name))).map(subagentsOnly),
 					...recipe.tools.map(wrapped),
@@ -165,6 +174,7 @@ const ask = {
 
 /** Raises `type` once for this call and parks on it; once woken, answers how it settled. */
 async function answerTo(type: any, input: any, why: string, api: any, context: any): Promise<{ parked: any } | { status: string; result: any }> {
+	// Another pass of the call finds what it raised.
 	const asked = await api.memo("asked", context);
 	const settled = asked && (await api.readSignal(RequestSettled, asked, context));
 	if (settled?.kind === "value") return settled.value;
