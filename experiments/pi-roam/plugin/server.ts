@@ -1,12 +1,12 @@
 import { defineFacet, str } from "@earendil-works/pi-roam/v1";
 import { serveRequestTypes, thingServer } from "@earendil-works/pi-roam/v1/server";
-import { AskQuestions, RecipeKind } from "./contract.ts";
+import { AskQuestions, RecipeKind, ReviewArtifacts } from "./contract.ts";
 import { recipesPlugin } from "./plugin.ts";
 
 const Folder = recipesPlugin.thingValue(RecipeKind, "folder", { version: 1, schema: str(), empty: "" });
 
 export default defineFacet((host, self) => {
-	serveRequestTypes(self, [AskQuestions]);
+	serveRequestTypes(self, [AskQuestions, ReviewArtifacts]);
 	thingServer(host, RecipeKind, {
 		values: [Folder],
 		implement: ({ thing, self }) => {

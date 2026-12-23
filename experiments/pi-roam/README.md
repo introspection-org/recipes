@@ -56,7 +56,8 @@ pi-roam plugin remove "$PWD/experiments/pi-roam/plugin"
 - Extensions that use anything but `registerTool`, and MCP servers. The agent is told which of its tools are missing.
 - Guards and notes an extension adds through hooks. **The Operator's block on destructive git commands does not run
   here.**
-- `review_artifacts`, `show_artifact`, `introspection_open` and `documents`.
+- `introspection_open` and `documents`.
+- In `show_artifact`, a past version or a diff. In `review_artifacts`, what changed since the last review.
 - The Recipe's model settings. Roam's own model choice applies.
 - Keeping your other skills out. Roam still lists the ones it finds itself.
 

@@ -2,11 +2,16 @@ import { contribute, defineFacet, method, type Static, withTicks } from "@earend
 import {
 	admitBySessionAccess, chord, hook, raiseAsAgents, RequestSettled, ToolTask, withRequestInvocation,
 } from "@earendil-works/pi-roam/v1/worker";
-import { againAll, againWhen, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
-import { AskQuestions, Questions, RecipeKind, RecipeStep, StepValue } from "./contract.ts";
+import { againAll, againWhen, SessionHarness, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
+import { AskQuestions, Questions, RecipeKind, ReviewArtifacts, RecipeStep, StepValue } from "./contract.ts";
 import { recipesPlugin } from "./plugin.ts";
 import { advance, type LoadedRecipe, loadRecipe, stepState, wholeSkillRead } from "recipe-loader";
-import { obj, str } from "@earendil-works/pi-roam/v1";
+import { arr, obj, opt, str } from "@earendil-works/pi-roam/v1";
+import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import {
+	type ArtifactReview, formatReviews, MAX_REVIEW_ITEMS, reviewInterruptItems, type ReviewInterruptItem, reviewSource,
+} from "@introspection-ai/recipes/review";
+import { createHash } from "node:crypto";
 
 const Step = recipesPlugin.local("step-now", {
 	version: 1,
@@ -31,6 +36,8 @@ export default defineFacet((host) => {
 	const loaded = new Map<string, LoadedRecipe | string>();
 	contribute(host, recipesPlugin.id("recipe"), (self) => {
 		const arrived = self.writable("");
+		const harness = self.registry(SessionHarness);
+		const show = showTool(async (conversation, context) => harness.value?.location(conversationKey(conversation), context));
 		thingHarness(self, RecipeKind, (things) => {
 			const read = things.map(({ ref }) => withTicks(ref, "read")).findLast((ref) => ref !== undefined);
 			if (read === undefined) return {};
@@ -56,7 +63,12 @@ export default defineFacet((host) => {
 						render: () => (recipe.skipped.length ? `Not available in Roam yet; say so if you need one:\n${recipe.skipped.join("\n")}` : undefined),
 					},
 				],
-				tools: [ask, ...recipe.tools.map(wrapped), agentTool(recipe)] as any[],
+				tools: [
+					ask,
+					...[show, review].filter(({ name }) => recipe.agent.tools.includes(name)),
+					...recipe.tools.map(wrapped),
+					agentTool(recipe),
+				] as any[],
 				hooks: [track(recipe)],
 				again: againAll(againWhen([read.folder], (v) => v), againWhen([arrived], (v) => v)),
 			};
@@ -75,24 +87,102 @@ const ask = {
 	executionMode: "sequential" as const,
 	async execute(args: { questions: Static<typeof Questions> }, api: any, context: any) {
 		const { questions } = args;
-		const asked = await api.memo("asked", context);
-		const settled = asked && (await api.readSignal(RequestSettled, asked, context));
-		if (settled?.kind === "value") {
-			const { status, result } = settled.value;
-			if (status === "declined") return text("User declined to answer. Proceed with your best judgment.");
-			if (status !== "resolved") return text("Nobody answered. Don't assume an answer.");
-			if (result.reply) return text(`The user responded: ${result.reply}`);
-			return text(
-				questions.map((q) => `${q.header}: ${result.answers[q.header]?.join(", ") || "(no answer)"}`).join("\n"),
-			);
-		}
-		const { request } = await raiseAsAgents(
-			AskQuestions, { input: { questions }, why: "The agent needs a decision." }, withRequestInvocation(api, context),
-		);
-		await api.memo("asked", request, context);
-		return { kind: "sleep" as const, signals: [RequestSettled.key(request)] };
+		const asked = await answerTo(AskQuestions, { questions }, "The agent needs a decision.", api, context);
+		if ("parked" in asked) return asked.parked;
+		const { status, result } = asked;
+		if (status === "declined") return text("User declined to answer. Proceed with your best judgment.");
+		if (status !== "resolved") return text("Nobody answered. Don't assume an answer.");
+		if (result.reply) return text(`The user responded: ${result.reply}`);
+		return text(questions.map((q) => `${q.header}: ${result.answers[q.header]?.join(", ") || "(no answer)"}`).join("\n"));
 	},
 };
+
+/** Raises `type` once for this call and parks on it; once woken, answers how it settled. */
+async function answerTo(type: any, input: any, why: string, api: any, context: any): Promise<{ parked: any } | { status: string; result: any }> {
+	const asked = await api.memo("asked", context);
+	const settled = asked && (await api.readSignal(RequestSettled, asked, context));
+	if (settled?.kind === "value") return settled.value;
+	const { request } = await raiseAsAgents(type, { input, why }, withRequestInvocation(api, context));
+	await api.memo("asked", request, context);
+	return { parked: { kind: "sleep" as const, signals: [RequestSettled.key(request)] } };
+}
+
+/** A file under the conversation's folder on the machine it works on, through the call's own access; throws otherwise. */
+async function fileHere(path: string, api: any, context: any): Promise<{ path: string; relative: string; bytes: () => Promise<Uint8Array> }> {
+	const { env } = api;
+	if (env === undefined) throw new Error("This conversation has no folder to read files from.");
+	const ok = (result: any) => {
+		if (!result.ok) throw new Error(`${path}: ${result.error.message}`);
+		return result.value;
+	};
+	const root = ok(await env.canonicalPath(env.cwd, context));
+	const real = ok(await env.canonicalPath(ok(await env.absolutePath(path, context)), context));
+	if (!real.startsWith(`${root}/`)) throw new Error(`${path} is outside the working directory.`);
+	return { path: real, relative: real.slice(root.length + 1), bytes: async () => ok(await env.readBinaryFile(real, context)) };
+}
+
+/** `show_artifact`: names the file for its card, which opens Roam's own File pane at it. */
+const showTool = (locationOf: (conversation: any, context: any) => Promise<any>) => ({
+	name: "show_artifact",
+	description: "Show the user a file you wrote (a brief, a report, code) beside the conversation. Markdown is rendered.",
+	parameters: obj({ path: str() }),
+	direct: true as const,
+	replay: "safe" as const,
+	async execute({ path }: { path: string }, api: any, context: any) {
+		const file = await fileHere(path, api, context);
+		const location = await locationOf(api.conversationId, context);
+		return {
+			...text(`Opened ${file.relative} beside the conversation, for whoever is looking at it now. Anyone else can open it from its card.`),
+			details: { machine: location.machine, path: file.path, name: file.relative },
+		};
+	},
+});
+
+/** `review_artifacts`: our review core over a Roam request, so the answer reads as it does in the CLI. */
+const review = {
+	name: "review_artifacts",
+	description:
+		"Ask the user to review markdown files you wrote, one decision per file: approve, or request changes. Record an approval only for a file the result says was approved. Change a file with changes requested, then review it again.",
+	parameters: obj({
+		title: str(),
+		items: arr(obj({ path: str(), label: opt(str()), section: opt(str()) }), { min: 1, max: MAX_REVIEW_ITEMS }),
+	}),
+	direct: true as const,
+	scope: "main" as const,
+	replay: "safe" as const,
+	executionMode: "sequential" as const,
+	async execute(args: any, api: any, context: any) {
+		// Read once: a later pass, after the answer, must describe the files the person saw.
+		const items: ReviewInterruptItem[] = (await api.memo("items", context)) ?? (await api.memo("items", await reviewItems(args.items, api, context), context));
+		const asked = await answerTo(ReviewArtifacts, { title: args.title, items }, "The agent needs these files reviewed.", api, context);
+		if ("parked" in asked) return asked.parked;
+		if (asked.status === "declined") return text("User dismissed the review. No file is approved.");
+		if (asked.status !== "resolved") return text("Nobody reviewed the files. No file is approved.");
+		const reviews = items.map(({ path, truncated }, index): ArtifactReview => {
+			const given: ArtifactReview | undefined = asked.result.reviews[index];
+			if (given?.path !== path || (truncated && given.decision === "approved")) return { path, decision: "not_reviewed", opened: given?.opened ?? false };
+			return given;
+		});
+		return { ...text(formatReviews(reviews)), details: { reviews, files: items.map(({ path, sha256 }) => ({ path, sha256 })) } };
+	},
+};
+
+async function reviewItems(asked: any[], api: any, context: any): Promise<ReviewInterruptItem[]> {
+	const documents = await Promise.all(
+		asked.map(async ({ path, label, section }) => {
+			if (!/\.(md|markdown)$/i.test(path)) throw new Error(`${path} is not a markdown file.`);
+			const file = await fileHere(path, api, context);
+			const bytes = await file.bytes();
+			return {
+				path: file.relative,
+				label: label?.trim() || file.relative,
+				content: reviewSource(new TextDecoder().decode(bytes), section),
+				sha256: createHash("sha256").update(bytes).digest("hex"),
+			};
+		}),
+	);
+	return reviewInterruptItems(documents, asked.map(({ section }) => section), new Map());
+}
 
 /** A Pi tool with no UI, unchanged behind Roam's tool shape. */
 function wrapped(tool: LoadedRecipe["tools"][number]) {
@@ -130,7 +220,7 @@ function agentTool(recipe: LoadedRecipe) {
 			if (api.wake === undefined) return { kind: "wait" as const, on: [call.taskId], policy: "all" as const };
 			const result = await call.result(context);
 			const answer = result.structuredOutput;
-			return text(answer?.text ?? answer?.error ?? JSON.stringify(result.diagnostics));
+			return { ...text(answer?.text ?? answer?.error ?? JSON.stringify(result.diagnostics)), details: { agent: args.agent, conversation: result.details?.conversation } };
 		},
 	};
 }

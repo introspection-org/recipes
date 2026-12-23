@@ -12,7 +12,7 @@ about Roam's internals come from Pi's source at
 Build one Roam plugin, `@introspection-ai/pi-roam-recipes`, that brings two of
 our Pi CLI features to Roam's browser UI:
 
-1. **The phases bar**, as a line under the message box.
+1. **The phases bar**, as a line beside the model.
 2. **`ask_user_question`**, as a tool that waits for a form to be answered.
 
 The plugin and the existing Pi extension share a small core with no UI, Node or
@@ -27,9 +27,9 @@ Serving Roam sessions over AG-UI is possible but separate.
 
 | Question                            | Answer                                                                                                                         |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Is it light?                        | Yes for this much: about 350 lines. A supported version also needs the shared core and the gaps below.                         |
+| Is it light?                        | Yes for this much: about 800 lines. A supported version also needs the shared core and the gaps below.                         |
 | Does it change how we host Recipes? | No. The Recipe, its tool and our hosts are untouched. Roam is one more place to run a Recipe, with its own server and runtime. |
-| Is the experience like the CLI's?   | Close. The question form and phases line match. The clock and `@` mentions of skills are missing.                              |
+| Is the experience like the CLI's?   | Close. Questions, reviews, file previews and the phases line work. The clock and `@` mentions of skills are missing.           |
 
 What ran, each in an automated test:
 
@@ -40,11 +40,20 @@ What ran, each in an automated test:
 - An unmodified Recipe tool.
 - A Recipe subagent as its own conversation, with its answer returned to the
   call.
-- The phases line, moving as skills were read.
+- That subagent's run, opened from a card in Roam's own subagent tab.
+- `show_artifact`, opening the file in Roam's own File pane with its Markdown
+  rendered. It refuses a file outside the session's folder.
+- `review_artifacts`: a tab per file with its Markdown, approve or request changes
+  on each, and one submit. The agent gets the same text as in the CLI, because our
+  `review.ts` writes it.
+- The phases line, moving as skills were read. With five steps it stays on one
+  row, with the current step in view.
 - The Recipe's instructions and skill list in the prompt.
 - A wrong folder corrected in the Recipe's settings.
 
-The plugin also installed into a normal `pi-roam` server.
+The plugin also installed into a normal `pi-roam` server, before previews and
+reviews were added. With a real model, the demo Recipe also wrote a brief and
+opened its preview, for $0.02.
 
 **Not shown:** a customer Recipe, MCP servers, several people in one session, or
 a session that works on another machine.
@@ -62,12 +71,12 @@ message to the approval of its cases. It cost $0.13. Its files were not changed.
 
 The run also found gaps the small Recipe could not:
 
-| Gap                                                                                     | Effect in the run                                                                                                 |
-| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `review_artifacts`, `show_artifact`, `introspection_open` and `documents` are missing   | It said so, and asked for approval in chat. The Operator records approvals from a review, so this step is weaker. |
-| Extensions that ask Recipes for their session get none, and do nothing without an error | No workspace note, and no guard against destructive git commands. We supplied the note as an `AGENTS.md`.         |
-| The CLI has its own model sign-in                                                       | `pi --list-models` did not list the provider Roam was using, so one offered model came from another provider.     |
-| Roam had no way to pick an agent                                                        | Fixed in the trial: `#build` after the folder.                                                                    |
+| Gap                                                                                                           | Effect in the run                                                                                             |
+| ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `introspection_open` and `documents` are missing. So were `review_artifacts` and `show_artifact`, since added | It asked for approval in chat, not in a review. We have not run the Operator again with the two new tools.    |
+| Extensions that ask Recipes for their session get none, and do nothing without an error                       | No workspace note, and no guard against destructive git commands. We supplied the note as an `AGENTS.md`.     |
+| The CLI has its own model sign-in                                                                             | `pi --list-models` did not list the provider Roam was using, so one offered model came from another provider. |
+| Roam had no way to pick an agent                                                                              | Fixed in the trial: `#build` after the folder.                                                                |
 
 We stopped at the approval, so drafting, subagents and deployment of a real build
 are untested.
@@ -83,10 +92,11 @@ are untested.
 - **Recipe tools are loaded the same way**, and Node caches them. From Roam's
   documentation, a changed tool needs a server restart.
 - **Roam's header slot is not drawn in its coding app**, only where another app
-  embeds a session. The phases line uses the slot under the message box, which is
-  where the CLI's footer sits.
+  embeds a session. The phases line sits right of the model instead. Roam's footer
+  slot is left of the model, so the plugin replaces the footer view and draws the
+  line in the space left over. Only one plugin can replace that view.
 - **The form uses only Roam's design kit** (`elanor-react`, `elanor-markdown`),
-  with no styles of its own. Roam's Mac app shows the same page in a web view, so
+  with only a few inline styles for size and position. Roam's Mac app shows the same page in a web view, so
   the form should look the same there. We have not run that app.
 - **A fresh npm install of Roam 1.11.0 shows bold and italics as raw asterisks.**
   Its Markdown package accepts `marked-cjk-friendly` 0.1.4, which breaks them;
@@ -213,9 +223,16 @@ pauses. A crash loses at most the stretch in progress.
 
 ### Display
 
-The line under the message box shows `build ✓ brainstorm ▸ draft ○ review · 12:04`. When space
-is short it keeps the phase, the current step and the clock, and opens the full
-list when pressed.
+The line right of the model shows `build ✓ brainstorm ▸ draft ◦ review · 12:04`.
+A phase can have five or more steps, so on every host:
+
+- It stays on one row and never makes the message box taller.
+- When space is short it scrolls sideways, and `▸` with the current step stays in
+  view.
+
+Our managed app needs the same line, built from its own components. The step
+rules stay in the shared core, so only the drawing differs. The trial covers Roam
+only, and has no clock yet.
 
 We leave the agent count and usage to Roam's own subagent display.
 
@@ -468,9 +485,9 @@ through `onRecipeStep`.
 
 ### Reviews and `introspection_open`
 
-`review_artifacts` is the same pattern with a different form: one request with
-the list of artifacts and a decision for each. Roam has comments on documents
-but no approve or request-changes step. `introspection_open` becomes a request
+`review_artifacts` is the same pattern with a different form, and runs in the
+trial. It does not yet show what changed since the last review, as the CLI does.
+`show_artifact` there shows the file as it is now, without `ref` or `diff`. `introspection_open` becomes a request
 card with a link. It needs a design for the return trip, since the CLI uses a
 loopback address on the user's own machine.
 
@@ -486,7 +503,7 @@ workspace. Roam's extension points can carry most of a Recipe:
 | Agent prompt       | A prompt section from the plugin                                                                       | Ran                                                             |
 | Phases             | Read from the agent file                                                                               | Ran                                                             |
 | Tools without a UI | Collect the definitions they pass to `registerTool` and wrap each as a Roam tool                       | Ran with one tool                                               |
-| Tools that ask     | Rebuilt as requests, as this document does for questions                                               | Designed for `ask_user_question` only                           |
+| Tools that ask     | Rebuilt as requests, as this document does for questions                                               | Ran for `ask_user_question` and `review_artifacts`              |
 | MCP servers        | Roam's own MCP support                                                                                 | Needs mapping from our configuration                            |
 | Subagents          | Our `agent` tool over Roam's subagents                                                                 | Ran with one subagent                                           |
 | Models             | Roam's own                                                                                             | Needs mapping; not looked at closely                            |

@@ -57,6 +57,8 @@ export async function loadRecipe(source) {
     "edit",
     "write",
     "ask_user_question",
+    "show_artifact",
+    "review_artifacts",
     ...listed.map(({ name }) => name),
   ]);
   skipped.push(...agent.tools.filter((name) => !here.has(name)));

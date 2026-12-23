@@ -1,8 +1,8 @@
 name: agent
 description: Writes a short product brief.
 ai: { model: anthropic/claude-sonnet-5-6 }
-tools: [read, bash, ask_user_question, word_count]
-skills: [build-brainstorm, build-draft, build-review]
+tools: [read, bash, ask_user_question, show_artifact, review_artifacts, word_count]
+skills: [build-brainstorm, build-outline, build-draft, build-review, build-publish]
 phases: [build]
 subagents: [reviewer]
 system_instructions:
