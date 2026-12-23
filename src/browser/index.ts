@@ -275,6 +275,8 @@ export function registerBrowserTool(
   // Tabs a click, form or redirect took outside `domains`: browser-agent
   // checks only `navigate`, so the tool refuses to read past one.
   const outside = new Map<string, string>();
+  // Those that went outside during the current call, again or for the first time.
+  const leaving = new Set<string>();
   const loadAgent = options.loadAgent ?? loadBrowserAgent;
 
   let tool:
@@ -384,7 +386,10 @@ export function registerBrowserTool(
             typeof event.url === "string"
           ) {
             if (admitted(event.url)) outside.delete(event.tab_id);
-            else outside.set(event.tab_id, event.url);
+            else {
+              outside.set(event.tab_id, event.url);
+              leaving.add(event.tab_id);
+            }
           }
         });
       }
@@ -479,7 +484,7 @@ export function registerBrowserTool(
       ) {
         throw fenced(held);
       }
-      const before = new Set(outside.keys());
+      leaving.clear();
       const session = hosted;
       const result = await browser.call(params).catch(async (err) => {
         if (session && (await browserbase!.ended(session.id))) {
@@ -491,7 +496,7 @@ export function registerBrowserTool(
         }
         throw err;
       });
-      const left = [...outside.keys()].find((tab) => !before.has(tab));
+      const left = [...leaving].find((tab) => outside.has(tab));
       if (left !== undefined) throw fenced(left);
       const shown = toolResult(result);
       // For the host's player, which finds the recording by it; not for the model.
