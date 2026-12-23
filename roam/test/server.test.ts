@@ -123,11 +123,13 @@ it("searches with grep, find and ls, also for a subagent without bash", async ()
 	const folder = join(await mkdtemp(join(tmpdir(), "recipe-")), "demo");
 	await cp(FOLDER, folder, { recursive: true });
 	await writeFile(`${folder}/agents/reviewer.yaml`, (await readFile(`${folder}/agents/reviewer.yaml`, "utf8")).replace("[read,", "[read, grep, find, ls,"));
+	await writeFile(`${folder}/many.txt`, "a match\n".repeat(200_000));
 	const { t, owner, session } = await world([
 		callAnswer("agent", { agent: "reviewer", task: "Review the brief." }),
 		callAnswer("grep", { pattern: "^name: (build|check)-(draft|claims)$", path: "skills", glob: "*.md" }),
 		callAnswer("grep", { pattern: "no such words here" }),
 		callAnswer("grep", { pattern: "(" , path: "skills" }),
+		callAnswer("grep", { pattern: "a match", path: `${folder}/many.txt`, limit: 1 }),
 		callAnswer("find", { pattern: "agents/**/*.yaml" }),
 		callAnswer("ls", { path: "skills" }),
 		"Done.",
@@ -135,10 +137,11 @@ it("searches with grep, find and ls, also for a subagent without bash", async ()
 	try {
 		await send(t, owner, session);
 		const [run] = await entries(t, owner, session);
-		const [, found, none, broken, files, names] = await results(t, owner, session, run.model[0].details.conversation);
+		const [, found, none, broken, many, files, names] = await results(t, owner, session, run.model[0].details.conversation);
 		assert.equal(found, "build-draft/SKILL.md:2:name: build-draft\ncheck-claims/SKILL.md:2:name: check-claims");
 		assert.equal(none, "No matches found");
 		assert.match(broken!, /\(/);
+		assert.equal(many!.match(/a match/g)?.length, 1);
 		assert.equal(files, "agents/agent.yaml\nagents/reviewer.yaml");
 		assert.match(names!, /^build-draft\/\nbuild-outline\/\n/);
 		assert.match((await results(t, owner, session))[1]!, /only for this Recipe's subagents/);
@@ -185,22 +188,30 @@ it("connects the Recipe's MCP servers, and gives each agent only the tools it li
 	await writeFile(join(folder, "package.json"), JSON.stringify(pack));
 	await mkdir(join(folder, ".pi"));
 	await writeFile(join(folder, ".pi/mcp.local.json"), JSON.stringify({ servers: [{ id: "my-contacts", transport: "streamable_http", url: server.url }] }));
-	for (const [name, tool] of [["agent", "echo"], ["reviewer", "add"]]) {
+	// Its name starts with the other subagent's, whose tools it must not get.
+	const strict = (await readFile(join(folder, "agents/reviewer.yaml"), "utf8")).replace("name: reviewer", "name: reviewer-strict");
+	await writeFile(join(folder, "agents/reviewer-strict.yaml"), strict);
+	const main = join(folder, "agents/agent.yaml");
+	await writeFile(main, (await readFile(main, "utf8")).replace("subagents: [reviewer]", "subagents: [reviewer, reviewer-strict]"));
+	for (const [name, tool] of [["agent", "echo"], ["reviewer", "add"], ["reviewer-strict", "echo"]]) {
 		const path = join(folder, `agents/${name}.yaml`);
 		await writeFile(path, `${await readFile(path, "utf8")}\nmcp: { mode: codemode, servers: { my-contacts: { include: [${tool}] } } }\n`);
 	}
 	const attempt = (tool: string) => `await tools.mcp__my_contacts__${tool}({ message: "hi" }).then((it) => it.content?.[0].text ?? it, (error) => String(error))`;
 	const both = callAnswer("codemode", { code: `return [${attempt("echo")}, ${attempt("add")}];` });
-	const { t, owner, session, path, recipe } = await world([both, callAnswer("agent", { agent: "reviewer", task: "Go." }), both, "Done.", "Done."], folder);
+	const { t, owner, session, path, recipe } = await world([both, callAnswer("agent", { agent: "reviewer", task: "Go." }), callAnswer("agent", { agent: "reviewer-strict", task: "Go." }), "Done."], folder);
 	try {
 		await send(t, owner, session);
 		const [main] = await results(t, owner, session);
 		assert.match(main!, /echo: hi/);
 		assert.match(main!, /does not give the agent agent the tool mcp__my_contacts__add/);
-		const run = (await entries(t, owner, session)).find((e: any) => e.model?.[0]?.details?.agent === "reviewer");
-		const child = (await results(t, owner, session, run.model[0].details.conversation)).join("\n");
-		assert.match(child, /add: hi/);
-		assert.match(child, /does not give the agent reviewer the tool mcp__my_contacts__echo/);
+		const all = await entries(t, owner, session);
+		for (const [agent, given, refused] of [["reviewer", "add", "echo"], ["reviewer-strict", "echo", "add"]] as const) {
+			const run = all.find((e: any) => e.model?.[0]?.details?.agent === agent);
+			const child = (await results(t, owner, session, run.model[0].details.conversation)).join("\n");
+			assert.match(child, new RegExp(`${given}: hi`));
+			assert.match(child, new RegExp(`does not give the agent ${agent} the tool mcp__my_contacts__${refused}`));
+		}
 		assert.deepEqual(await mcpServersIn(t, owner, path[1], 1), ["my-contacts"], "beside the Recipe, not in the session");
 		await setFolder(t, owner, recipe, FOLDER);
 		await mcpServersIn(t, owner, path[1], 0);

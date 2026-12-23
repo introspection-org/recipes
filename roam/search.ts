@@ -64,7 +64,8 @@ const grep = {
 		const wanted = args.glob === undefined ? files : files.filter((file) => matches(file, args.glob));
 		const around: number = args.context ?? 0;
 		const limit = (args.limit ?? 100) * (1 + 2 * around);
-		const flags = ["-n", "-H", ...(args.ignoreCase ? ["-i"] : []), ...(args.literal ? ["-F"] : []), ...(around ? ["-C", String(around)] : [])];
+		// One match past the limit in a file is enough to say there are more.
+		const flags = ["-n", "-H", "-m", String((args.limit ?? 100) + 1), ...(args.ignoreCase ? ["-i"] : []), ...(args.literal ? ["-F"] : []), ...(around ? ["-C", String(around)] : [])];
 		const programs = [
 			["rg", "--no-config", "--no-heading", "--color=never", "--sort=path", ...flags],
 			// Every macOS and Linux has this one. `-I` skips binary files, as ripgrep does.
@@ -72,16 +73,25 @@ const grep = {
 		];
 		const found: string[] = [];
 		for (let at = 0; at < wanted.length && found.length <= limit; at += FILES_PER_COMMAND) {
-			let out = "";
+			let rest = "";
 			let errors = "";
+			const before = found.length;
+			const take = (chunk: string) => {
+				const whole = (rest + chunk).split("\n");
+				rest = whole.pop()!;
+				for (const line of whole) {
+					if (found.length > limit) return;
+					if (line) found.push(line.replace(/^\.\//, ""));
+				}
+			};
 			const run = (program: string[]) =>
 				api.env.exec(
 					[...program, "-e", args.pattern, "--", ...wanted.slice(at, at + FILES_PER_COMMAND).map((file) => `./${file}`)],
 					{
 						cwd: dir,
 						onOutput: (chunk: string, _context: unknown, { stream }: any) => {
-							if (stream === "stderr") errors += chunk;
-							else out += chunk;
+							if (stream === "stderr") errors = (errors + chunk).slice(0, 4096);
+							else take(chunk);
 						},
 					},
 					context,
@@ -91,9 +101,9 @@ const grep = {
 				programs.shift();
 				result = await run(programs[0]!);
 			}
+			take("\n");
 			// 1 is no match; 2 with output is a file it couldn't read.
-			if ((ok(result) as any).exitCode > 1 && !out) throw new Error(errors.trim() || "The search failed.");
-			found.push(...out.split("\n").filter(Boolean).map((line) => line.replace(/^\.\//, "")));
+			if ((ok(result) as any).exitCode > 1 && found.length === before) throw new Error(errors.trim() || "The search failed.");
 		}
 		return lines(found, limit, "No matches found", cut);
 	},

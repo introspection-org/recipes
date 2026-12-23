@@ -131,7 +131,8 @@ function ownMcpToolsOnly(recipe: LoadedRecipe, current: () => any) {
 			// A subagent is named for its agent, by `agentTool`.
 			const key = conversationKey(api.conversationId);
 			const name = key === current()?.main ? undefined : current()?.conversations?.get(key)?.name;
-			const agent = [...recipe.subagents.keys()].find((it) => name?.startsWith(`${it}-`)) ?? recipe.agent.name;
+			const named = name?.slice(0, name.lastIndexOf("-"));
+			const agent = named !== undefined && recipe.subagents.has(named) ? named : recipe.agent.name;
 			const allowed = recipe.mcp.agents.get(agent)?.find(({ id }) => id === server);
 			if (allowed && mcpAllows(allowed, call.name, (tool) => createMcpToolName(partOf(server)!, tool))) return undefined;
 			return { block: `This Recipe does not give the agent ${agent} the tool ${call.name}.` };
