@@ -326,6 +326,13 @@ splice, reorder. A client that reconnects gets the state again rather than the
 events it missed. An AG-UI source turns those states back into events, which
 `createDurableAgUiAgent` already does for Durable's view.
 
+**Our extensions reach Chord through the Roam plugin, not beside it.** A Roam
+plugin's live objects, requests and settings already travel over Chord. An
+outside process could open the same WebSocket, but Roam has no way for it to
+supply a tool, and every contract must match the running version. Teaching the Pi
+CLI to speak Chord would give it no client to talk to. So the shared core stays
+free of any protocol, with one thin adapter for each: Pi's UI, Roam, and AG-UI.
+
 **So we add routes to Roam's server, rather than mount Roam in ours.** Our AG-UI
 adapter is a request handler, not a server, which suits that. A plugin contributes routes under `/x/<plugin>/`, and each arrives with
 the signed-in person already known. The two ways to combine them:
@@ -371,10 +378,35 @@ loopback address on the user's own machine.
 ### A Recipe kind
 
 `--recipe` is the largest gap. In Roam it would be a "Recipe" you add to a
-workspace, supplying the agent's prompt, skills, tools, phases and subagents.
-Roam's kinds can supply prompt sections, tools and hooks, but have no field for
-skills. The isolation rule also applies: a Recipe's agent must see only its own
-skills, never those Roam found elsewhere. This needs its own design document.
+workspace. Roam's extension points can carry most of a Recipe:
+
+| Part of a Recipe     | Route into Roam                                                                                        | State                                        |
+| -------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------- |
+| Skills               | Link their folders into the project's `.agents/skills`; no plugin needed                               | Supported by Roam's code; not run            |
+| Skills, isolated     | The plugin lists the Recipe's skills in its own prompt section, and Roam's Skills setting is off there | Possible; loses `@` mentions of those skills |
+| Agent prompt         | A prompt section from the plugin                                                                       | Possible                                     |
+| Phases               | The Phases setting, filled in from the agent file                                                      | Possible                                     |
+| Tools without a UI   | Collect the definitions they pass to `registerTool` and wrap each as a Roam tool                       | Plausible; needs a trial with one tool       |
+| Tools that ask       | Rebuilt as requests, as this document does for questions                                               | Designed for `ask_user_question` only        |
+| MCP servers          | Roam's own MCP support                                                                                 | Needs mapping from our configuration         |
+| Subagents and models | Roam's own                                                                                             | Needs mapping; not looked at closely         |
+
+Roam finds skills only in fixed folders: `.pi/skills` and `.agents/skills` in a
+project, `~/.config/pi/skills` and `~/.agents/skills` for a person. It offers
+plugins no way to add a folder and does not read skills from Pi packages. It
+does follow links:
+
+```bash
+mkdir -p .agents/skills
+ln -s /path/to/recipe/skills/build-draft .agents/skills/build-draft
+```
+
+Linked skills sit beside every other skill Roam finds, so this breaks the
+Recipe isolation rule. It is good for trying a Recipe's skills, not for shipping
+one. A skill that relies on one of our tools also needs that tool.
+
+The Recipe's files must be on the machine the session works on, which may not be
+the server's. The full kind needs its own design document.
 
 ### Ideas to bring back to the CLI and our platform
 
