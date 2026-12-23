@@ -1,13 +1,13 @@
 import { contribute, defineFacet, method, type Static, withTicks } from "@earendil-works/pi-roam/v1";
 import {
-	admitBySessionAccess, chord, hook, raiseAsAgents, RequestSettled, ToolTask, withRequestInvocation,
+	admitBySessionAccess, chord, hook, raiseAsAgents, RequestSettled, ToolTask, UsageDoc, withRequestInvocation,
 } from "@earendil-works/pi-roam/v1/worker";
 import { againAll, againWhen, SessionHarness, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { AskQuestions, Questions, RecipeKind, ReviewArtifacts, RecipeStep, StepValue } from "./contract.ts";
 import { recipesPlugin } from "./plugin.ts";
-import { advance, type LoadedRecipe, loadRecipe, stepState, wholeSkillRead } from "recipe-loader";
+import { advance, elapsed, type LoadedRecipe, loadRecipe, stepState, usageParts, wholeSkillRead } from "recipe-loader";
 import { arr, obj, opt, str } from "@earendil-works/pi-roam/v1";
-import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { conversationId, conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
 	type ArtifactReview, formatReviews, MAX_REVIEW_ITEMS, reviewInterruptItems, type ReviewInterruptItem, reviewSource,
 } from "@introspection-ai/recipes/review";
@@ -131,9 +131,13 @@ const showTool = (locationOf: (conversation: any, context: any) => Promise<any>)
 	async execute({ path }: { path: string }, api: any, context: any) {
 		const file = await fileHere(path, api, context);
 		const location = await locationOf(api.conversationId, context);
+		const details = { machine: location.machine, path: file.path, name: file.relative };
+		// A page opens the file only for a call it saw running, and this one would end before the page draws it.
+		await api.details(details, context);
+		await new Promise((done) => setTimeout(done, 500));
 		return {
 			...text(`Opened ${file.relative} beside the conversation, for whoever is looking at it now. Anyone else can open it from its card.`),
-			details: { machine: location.machine, path: file.path, name: file.relative },
+			details,
 		};
 	},
 });
@@ -198,7 +202,7 @@ function wrapped(tool: LoadedRecipe["tools"][number]) {
 	};
 }
 
-/** Our `agent` tool over Roam's subagents: one Durable conversation per run, parked meanwhile. */
+/** Our `agent` tool over Roam's subagents: one Durable conversation per run, parked meanwhile. `wait`, not `once`, which would take it off Roam's list. */
 function agentTool(recipe: LoadedRecipe) {
 	return {
 		name: "agent",
@@ -211,18 +215,31 @@ function agentTool(recipe: LoadedRecipe) {
 			const definition = recipe.agent.subagents.get(args.agent);
 			if (definition === undefined) return { ...text(`No agent named ${args.agent}.`), isError: true };
 			const instructions = (definition as any).systemInstructions?.content;
+			const started = await api.memo("started", api.now(), context);
 			const call = await api.executeTool(
 				SPAWN,
-				{ name: `${args.agent}-${api.taskId}`, task: `${instructions ?? ""}\n\n${args.task}`, tools: definition.tools, once: true },
+				{ name: `${args.agent}-${api.taskId}`, task: `${instructions ?? ""}\n\n${args.task}`, tools: definition.tools, wait: true },
 				context,
 				{ wait: false, key: "run" },
 			);
 			if (api.wake === undefined) return { kind: "wait" as const, on: [call.taskId], policy: "all" as const };
 			const result = await call.result(context);
 			const answer = result.structuredOutput;
-			return { ...text(answer?.text ?? answer?.error ?? JSON.stringify(result.diagnostics)), details: { agent: args.agent, conversation: result.details?.conversation } };
+			const conversation = result.details?.conversation;
+			const spent = conversation && (await api.snapshot(UsageDoc, conversationId(conversation), context));
+			return {
+				...text(answer?.text ?? answer?.error ?? JSON.stringify(result.diagnostics)),
+				details: { agent: args.agent, conversation, usage: [elapsed(api.now() - started), ...usageParts(totalOf(spent))].join(" · ") },
+			};
 		},
 	};
+}
+
+/** Roam's ledger for a conversation, as the CLI's usage line reads it. */
+function totalOf(ledger: any) {
+	const spent: any[] = ledger ? [...Object.values(ledger.models), ...Object.values(ledger.tools)] : [];
+	const sum = (pick: (usage: any) => number) => spent.reduce((total, usage) => total + pick(usage), 0);
+	return { input_tokens: sum((u) => u.input), output_tokens: sum((u) => u.output), cost_usd: sum((u) => u.cost.total) };
 }
 
 /** Moves the step on each whole read of a skill, by the CLI's own rules. */

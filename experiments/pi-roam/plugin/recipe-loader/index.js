@@ -5,16 +5,17 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 
-// Roam loads this file with `require()`, so no top-level await. `skill-progress` has no public export yet, so it
-// is reached beside the main entry.
+// Roam loads this file with `require()`, so no top-level await. `skill-progress` and `agent-completions` have no
+// public export yet, so they are reached beside the main entry.
 const require = createRequire(import.meta.url);
 const dist = (file) =>
   require(
     new URL(file, import.meta.resolve("@introspection-ai/recipes")).pathname,
   );
 const { resolveRecipe } = dist("recipe/resolve.js");
-export const { advance, footerSkills, stepState, wholeSkillRead } =
+export const { advance, elapsed, footerSkills, stepState, wholeSkillRead } =
   dist("skill-progress.js");
+export const { usageParts } = dist("child/agent-completions.js");
 
 /** `source` is a Recipe's folder, with `#name` after it to pick an agent; else its only one, or `agent`. */
 export async function loadRecipe(source) {

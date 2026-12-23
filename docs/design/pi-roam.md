@@ -29,7 +29,7 @@ Serving Roam sessions over AG-UI is possible but separate.
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | Is it light?                        | Yes for this much: about 800 lines. A supported version also needs the shared core and the gaps below.                         |
 | Does it change how we host Recipes? | No. The Recipe, its tool and our hosts are untouched. Roam is one more place to run a Recipe, with its own server and runtime. |
-| Is the experience like the CLI's?   | Close. Questions, reviews, file previews and the phases line work. The clock and `@` mentions of skills are missing.           |
+| Is the experience like the CLI's?   | Close. Questions, reviews, file previews and the phases line work. `@` mentions of skills are not followed.                    |
 
 What ran, each in an automated test:
 
@@ -40,7 +40,8 @@ What ran, each in an automated test:
 - An unmodified Recipe tool.
 - A Recipe subagent as its own conversation, with its answer returned to the
   call.
-- That subagent's run, opened from a card in Roam's own subagent tab.
+- Two subagents in Roam's own list, each opened in Roam's own subagent tab, with
+  time, tokens and cost on its card.
 - `show_artifact`, opening the file in Roam's own File pane with its Markdown
   rendered. It refuses a file outside the session's folder.
 - `review_artifacts`: a tab per file with its Markdown, approve or request changes
@@ -60,26 +61,37 @@ a session that works on another machine.
 
 ### Our Operator, with a real model
 
-We ran the Operator's `build` agent in Roam on `gpt-6.1-sol`, from the first
-message to the approval of its cases. It cost $0.13. Its files were not changed.
+We ran the Operator's `build` agent in Roam on `gpt-6.1-sol` twice, the second time
+with reviews in place. Its files were not changed. The second run went from the
+first message to the review step:
 
-- It asked how to start, and later which model the new agent should use, both in
-  our question form. It asks about the model only when the owner raises it, which
-  is the Operator's own rule.
-- It created the new agent's repository and wrote the brief and three cases.
-- The phases line showed its build steps.
+- It asked how to start, which model the new agent should use, and three more
+  choices, all in our question form.
+- It wrote the brief and three cases and put them in our review form. We approved
+  three files and asked for a change to one. It recorded the approvals, made the
+  change, and asked again about that file only.
+- It drafted the agent, then ran three smoke testers and a reviewer side by side
+  through our `agent` tool.
+- The phases line moved with it, to `▸ review`.
 
-The run also found gaps the small Recipe could not:
+It ended by previewing its own write-up in Roam's File pane. Roam showed a cost of
+$0.40.
 
-| Gap                                                                                                           | Effect in the run                                                                                             |
-| ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `introspection_open` and `documents` are missing. So were `review_artifacts` and `show_artifact`, since added | It asked for approval in chat, not in a review. We have not run the Operator again with the two new tools.    |
-| Extensions that ask Recipes for their session get none, and do nothing without an error                       | No workspace note, and no guard against destructive git commands. We supplied the note as an `AGENTS.md`.     |
-| The CLI has its own model sign-in                                                                             | `pi --list-models` did not list the provider Roam was using, so one offered model came from another provider. |
-| Roam had no way to pick an agent                                                                              | Fixed in the trial: `#build` after the folder.                                                                |
+The three smoke tests got no reply, so the new agent's behavior is unproven. Each
+runs the agent with our CLI in a process of its own. That CLI has its own model
+sign-in and none for OpenAI here, so it tried a Bedrock model instead, and the run
+was cancelled.
 
-We stopped at the approval, so drafting, subagents and deployment of a real build
-are untested.
+The runs also found gaps the small Recipe could not:
+
+| Gap                                                                                     | Effect in the run                                                                                             |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `introspection_open` and `documents` are missing                                        | The build stayed local, so neither was needed.                                                                |
+| Extensions that ask Recipes for their session get none, and do nothing without an error | No workspace note, and no guard against destructive git commands. We supplied the note as an `AGENTS.md`.     |
+| The CLI has its own model sign-in                                                       | `pi --list-models` did not list the provider Roam was using, so one offered model came from another provider. |
+| Roam had no way to pick an agent                                                        | Fixed in the trial: `#build` after the folder.                                                                |
+
+Deployment of a real build is untested.
 
 ### What it cost
 
@@ -95,6 +107,8 @@ are untested.
   embeds a session. The phases line sits right of the model instead. Roam's footer
   slot is left of the model, so the plugin replaces the footer view and draws the
   line in the space left over. Only one plugin can replace that view.
+- **Roam opens a file by itself only if the page saw the call running.** Ours ends
+  in milliseconds and was sometimes missed, so it waits half a second.
 - **The form uses only Roam's design kit** (`elanor-react`, `elanor-markdown`),
   with only a few inline styles for size and position. Roam's Mac app shows the same page in a web view, so
   the form should look the same there. We have not run that app.
@@ -122,8 +136,8 @@ and page separately. What carries over is the logic, not the wiring.
 
 ## Goals
 
-- Someone using our skills in Roam sees the same phase, steps and clock as in
-  the terminal.
+- Someone using our skills in Roam sees the same phase and steps as in the
+  terminal.
 - An agent can ask one to four questions with described options, multi-select
   and free text. The answer reads the same to the model as it does in the CLI.
 - A question survives a server restart and holds no process while it waits.
@@ -143,7 +157,7 @@ and page separately. What carries over is the logic, not the wiring.
 ```mermaid
 flowchart TB
   subgraph core["Shared core, in Recipes: no UI, Node or Pi imports"]
-    steps["Steps: phases, position, clock"]
+    steps["Steps: phases, position"]
     questions["Questions: schema, result text"]
   end
 
@@ -209,21 +223,17 @@ skill the agent takes up. Roam has two ways to do that, and both must count:
 A script in code mode can also read a file. Those calls run the same tool hooks
 as direct ones, so the tracker sees them.
 
-### State and clock
+### State
 
-The worker publishes one live object per session, in the `RecipeStep` shape that
-`onRecipeStep` already reports: phase, steps with their state, helper, `paused`
-and `worked_ms`. The page counts the seconds itself while `paused` is false, so
-nothing is sent every second.
+The worker publishes one live object per session: the phase and its steps with
+their state. The position is rebuilt from the conversation after a worker restart.
 
-The clock pauses when no run is active, and while a call to one of our waiting
-tools is parked. The position is rebuilt from the conversation after a worker
-restart. **Worked time cannot be**, so the worker stores it whenever the clock
-pauses. A crash loses at most the stretch in progress.
+The line shows no clock, unlike the CLI's. Roam shows how long a run takes in the
+conversation itself.
 
 ### Display
 
-The line right of the model shows `build ✓ brainstorm ▸ draft ◦ review · 12:04`.
+The line right of the model shows `build ✓ brainstorm ▸ draft ◦ review`.
 A phase can have five or more steps, so on every host:
 
 - It stays on one row and never makes the message box taller.
@@ -232,9 +242,12 @@ A phase can have five or more steps, so on every host:
 
 Our managed app needs the same line, built from its own components. The step
 rules stay in the shared core, so only the drawing differs. The trial covers Roam
-only, and has no clock yet.
+only.
 
-We leave the agent count and usage to Roam's own subagent display.
+Running and finished subagents show in Roam's own list above the message box. Its
+rows have a name, model, state and time but no tokens, and a plugin can only change
+them by replacing the whole list. So each run's card in the conversation carries the
+CLI's line instead: `02:14 · ↑9.2k ↓745 · $0.012`. It appears when the run ends.
 
 ### Plans and progress
 
@@ -256,7 +269,7 @@ the skill author. A plan is this task's work, written by the agent. So we keep
 them apart in the data and together on screen:
 
 ```text
-build ✓ brainstorm ▸ draft ○ review · 3 of 7 · 12:04
+build ✓ brainstorm ▸ draft ◦ review · 3 of 7
 ```
 
 The data is one optional field on `RecipeStep`, which existing hosts can ignore:
@@ -396,8 +409,8 @@ So we keep our `agent` tool, and give each run its own Durable conversation:
 | Roam                 | Our tool starts one of Roam's subagents and parks on it |
 | Durable without Roam | Our tool creates the child conversation and parks on it |
 
-The trial did the Roam row. Going through Roam's subagents should also give us
-its subagent bar and side panes, which we did not check. Roam's spawn takes no
+The trial did the Roam row. Going through Roam's subagents also gives us
+its subagent list and tabs. Roam's spawn takes no
 separate system prompt, so the trial puts the Recipe agent's instructions at the
 start of the task. Creating the conversation ourselves would avoid that, at the
 cost of Roam's display.

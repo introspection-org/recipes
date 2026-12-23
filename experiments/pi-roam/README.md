@@ -42,6 +42,9 @@ Open the link that `pi-roam` prints and sign in to a model provider. Then:
    Recipe with several agents, add the agent's name: `/path/to/introspection-operator#build`.
 3. Start a session in the project and ask it to write a brief.
 
+**In the Mac app** (Apple silicon, macOS 26.2 or later): start `pi-roam` as above, then open the app. It uses the Pi
+that is already running, with its plugins. We have not tried this. There is no Linux app.
+
 After changing a Recipe's tools, run `pi-roam restart`. To remove the plugin:
 
 ```bash
@@ -52,7 +55,7 @@ pi-roam plugin remove "$PWD/experiments/pi-roam/plugin"
 
 ## Not covered
 
-- The phase clock, and steps started by mentioning a skill with `@`.
+- Steps started by mentioning a skill with `@`.
 - Extensions that use anything but `registerTool`, and MCP servers. The agent is told which of its tools are missing.
 - Guards and notes an extension adds through hooks. **The Operator's block on destructive git commands does not run
   here.**

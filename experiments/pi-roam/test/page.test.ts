@@ -89,6 +89,9 @@ it("previews a file in Roam's File pane, then reviews files in tabs", { skip: BR
 	try {
 		await page.open(`/w/${made.path.join("/")}?app=pi.coding.app`);
 		await page.browser.wait(`document.querySelector("[data-coding-session]") !== null`);
+		// Roam opens a file only for a call that ends while the transcript shows.
+		await page.browser.wait(`document.body.textContent.includes("Start of conversation")`);
+		await pause(1000);
 		send(server, owner, made.session).catch(() => {});
 		await page.browser.wait(`document.querySelector("[data-review-tab]") !== null`);
 		await page.browser.wait(`document.querySelector("[data-files-markdown] table") !== null`);
@@ -117,7 +120,7 @@ it("previews a file in Roam's File pane, then reviews files in tabs", { skip: BR
 		rmSync(out, { recursive: true, force: true });
 	}
 });
-it("shows a Recipe subagent's run", { skip: BROWSER_SKIP }, async () => {
+it("shows a Recipe subagent's run, and lists it", { skip: BROWSER_SKIP }, async () => {
 	let server: any, owner: any, made: any;
 	const page: any = await openPage({
 		plugins: [ROOT, TEST_MODEL_PROVIDER],
@@ -125,7 +128,7 @@ it("shows a Recipe subagent's run", { skip: BROWSER_SKIP }, async () => {
 		as: async (s: any) => {
 			server = s;
 			owner = await machineOwner(s, context);
-			made = await setUp(s, owner, [callAnswer("agent", { agent: "reviewer", task: "Review the brief." }), "Done."]);
+			made = await setUp(s, owner, [callAnswer("agent", { agent: "reviewer", task: "Review the brief." }), callAnswer("agent", { agent: "reviewer", task: "Review the appendix." }), "Done."]);
 			return { ...owner, name: "Anna" };
 		},
 	} as any, context);
@@ -135,6 +138,12 @@ it("shows a Recipe subagent's run", { skip: BROWSER_SKIP }, async () => {
 		await send(server, owner, made.session);
 		await results(server, owner, made.session);
 		await new Promise((r) => setTimeout(r, 1000));
+		assert.match(await page.browser.evaluate(`document.querySelector("[data-agent-usage]").textContent`), /^\d\d:\d\d · .*↓\S+ · \$/);
+		await page.browser.evaluate(`document.querySelector("[data-subagents-bar] button").click()`);
+		await page.browser.wait(`document.querySelectorAll("[data-subagents-list]").length === 1`);
+		await new Promise((r) => setTimeout(r, 800));
+		await page.browser.screenshot(`${SHOT}/subagents-list.png`);
+		assert.equal((await page.browser.evaluate(`document.querySelector("[data-subagents-list]").textContent`)).match(/reviewer-\d+/g)?.length, 2);
 		await page.browser.evaluate(`document.querySelector("[data-open-agent]").click()`);
 		await page.browser.wait(`/strict reviewer/.test(document.body.textContent)`);
 		await new Promise((r) => setTimeout(r, 800));

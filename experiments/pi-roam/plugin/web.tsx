@@ -127,13 +127,14 @@ function FooterWithPhases({ BuiltIn, pickers, ...rest }: ComposerFooterViewProps
 function RanAgent({ call }: { readonly call: ItemCall }) {
 	const { t } = useMessages(messages);
 	const show = useOpenConversation();
-	const run = call.details as { agent?: string; conversation?: ConversationKey } | undefined;
+	const run = call.details as { agent?: string; conversation?: ConversationKey; usage?: string } | undefined;
 	if (!run?.agent) return null;
 	const { conversation } = run;
 	return (
 		<FileCard.Root>
 			<FileCard.Icon><SmartToyIcon /></FileCard.Icon>
 			<FileCard.Title>{run.agent}</FileCard.Title>
+			<FileCard.Description data-agent-usage="">{run.usage}</FileCard.Description>
 			{show && conversation ? <FileCard.Actions><Button data-open-agent hierarchy="tertiary" onClick={() => show(conversation)}>{t("open")}</Button></FileCard.Actions> : null}
 		</FileCard.Root>
 	);
