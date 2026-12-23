@@ -19,7 +19,7 @@ there with:
 - the phases line, beside the model.
 
 Three parts of a Recipe do not run yet: its extensions' hooks, which include the
-Operator's block on destructive git commands; its MCP servers; and
+Operator's block on destructive git commands; and
 `introspection_open` and `documents`.
 
 The plugin ships inside `@introspection-ai/recipes`, marked alpha. It does nothing
@@ -520,18 +520,18 @@ loopback address on the user's own machine.
 
 ### MCP servers
 
-A Recipe's MCP servers do not run in Roam yet. There are three ways to add them:
+The plugin makes a Roam MCP server for each one the Recipe declares, beside the Recipe. Roam
+connects and signs in; the plugin refuses a tool the calling agent does not list. It was run
+against `https://example-server.modelcontextprotocol.io/mcp`, sign-in included.
 
-| Way                                    | What it takes                                                                                                                                | Verdict     |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
-| Tools from our own MCP runtime         | The plugin connects to the Recipe's servers with our code on `pi-mcp`, and registers each allowed tool. Roam lets the model script them too. | Recommended |
-| Roam's own MCP servers                 | The plugin makes a Roam MCP server for each of ours. Roam owns the sign-in, but its servers have no list of allowed tools or headers.        | Later       |
-| The session's `mcp` command, as in CLI | The plugin puts the command on the shell's path and serves its socket.                                                                       | No          |
+| Way                                    | What it takes                                                                                                                                                 | Verdict |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| Roam's own MCP servers                 | The plugin's server code makes them and removes them with the Recipe. Roam owns the sign-in. A hook adds the list of allowed tools, which Roam does not have. | Built   |
+| Tools from our own MCP runtime         | The plugin connects with our code on `pi-mcp` and registers each tool. We would build the sign-in ourselves.                                                  | No      |
+| The session's `mcp` command, as in CLI | The plugin puts the command on the shell's path and serves its socket.                                                                                        | No      |
 
-The first keeps what a Recipe promises: its agent gets only the servers and tools it
-lists, with our bindings and sign-in. The command is for a shell with no other way to
-reach a tool, and Roam's code mode already lets the model call several tools in one
-script.
+Roam's servers take an address and nothing else, so one that needs headers or its own OAuth
+client is left out and the agent is told. The refused tools stay visible to the model.
 
 None of this needs mcporter. The `mcp` command already connects through `pi-mcp`, and
 uses mcporter only when `PI_RECIPES_MCP_CLIENT=mcporter` asks for it, which a server
@@ -550,7 +550,7 @@ workspace. Roam's extension points can carry most of a Recipe:
 | Phases             | Read from the agent file                                                                                             | Ran                                                                                  |
 | Tools without a UI | Collect the definitions they pass to `registerTool` and wrap each as a Roam tool                                     | Ran with one tool                                                                    |
 | Tools that ask     | Rebuilt as requests, as this document does for questions                                                             | Ran for `ask_user_question` and `review_artifacts`                                   |
-| MCP servers        | Our own runtime, as described below                                                                                  | Not built                                                                            |
+| MCP servers        | Roam's own servers, as described above                                                                               | Ran, with a sign-in                                                                  |
 | Subagents          | Our `agent` tool over Roam's subagents                                                                               | Ran with one subagent                                                                |
 | Models             | Roam's own                                                                                                           | Needs mapping; not looked at closely                                                 |
 
@@ -590,7 +590,6 @@ Before we drop the alpha label:
 
 - **The Operator's block on destructive git commands runs.** The plugin runs no
   extension hooks yet.
-- **A Recipe's MCP servers run.**
 - **Bold text works on a fresh install of Roam**, which needs Pi's fix.
 - **A Recipe's own dependencies need no separate install.** Today they do.
 - **The page tests run in CI.** They pass, but only when run by hand.
@@ -600,7 +599,7 @@ Each step ships on its own.
 1. **Prove the risky parts** with a throwaway plugin. Done.
 2. **Ship it as an alpha** inside Recipes. This is that step.
 3. **Run extension hooks**, so guards such as the Operator's work.
-4. **Run MCP servers.**
+4. **Run MCP servers.** Done, except those that need headers.
 5. **Split the shared core.** No behavior change; the current tests must pass
    untouched.
 6. **Try `update_plan`** on real tasks, in the CLI and Roam.

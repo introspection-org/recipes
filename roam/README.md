@@ -48,10 +48,22 @@ everywhere in Roam 1.11.0. Put back the version Roam was built with, then restar
 (cd "$(mktemp -d)" && npm pack marked-cjk-friendly@0.1.3 && tar -xzf marked-cjk-friendly-0.1.3.tgz --strip-components=1 -C "$(npm root -g)/@earendil-works/pi-roam/node_modules/marked-cjk-friendly") && pi-roam restart
 ```
 
+## MCP servers
+
+The plugin adds each MCP server the Recipe declares to Roam, beside the Recipe, with the address from its manifest or
+its `.pi/mcp.local.json`. Roam connects to it. If a server needs a sign-in, open it in Roam's Settings and sign in; the
+agent can also ask you to. Each agent can call only the tools it lists, through Roam's code mode. Servers you add in Roam
+yourself are not limited this way.
+
+- A server that needs headers or its own OAuth client is not added, as Roam takes neither. Nor is one with `behind`.
+- There is no `mcp` command. The agent is told so, in case the Recipe's skills use it.
+- The agent sees the names of a server's other tools, and is refused if it calls one.
+- After changing the Recipe's servers, save its folder again or run `pi-roam restart`.
+
 ## Not covered yet
 
 - Steps started by mentioning a skill with `@`.
-- Extensions that use anything but `registerTool`, and MCP servers. The agent is told which of its tools are missing.
+- Extensions that use anything but `registerTool`. The agent is told which of its tools are missing.
 - Guards and notes an extension adds through hooks. **The Operator's block on destructive git commands does not run
   here.**
 - `introspection_open`, `documents` and `today`.

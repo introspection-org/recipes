@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, ThingsList, until } from "@earendil-works/pi-roam/v1";
 import { owner as machineOwner, TEST_MODEL_PROVIDER, testServer } from "@earendil-works/pi-roam/v1/testing";
-import { callAnswer, entries, FOLDER, Q, request, results, send, setFolder, setUp, step, transcript } from "./e2e.ts";
+import { McpServerKind } from "@earendil-works/pi-roam/v1/mcp";
+import { Things } from "@earendil-works/pi-roam/v1/server";
+import { as as asOwner, callAnswer, entries, FOLDER, Q, request, results, send, setFolder, setUp, step, transcript } from "./e2e.ts";
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const world = async (script: string[], folder?: string) => {
 	const t = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER] }, context);
@@ -148,4 +151,62 @@ it("runs the Recipe's tool after its folder is corrected in the settings", async
 		await send(t, owner, session);
 		assert.deepEqual(await results(t, owner, session), ["3 words"]);
 	} finally { await t.close(context); }
+});
+/** An MCP server over HTTP with the tools `echo` and `add`. */
+async function mcpServer() {
+	const tool = (name: string) => ({ name, description: name, inputSchema: { type: "object", properties: { message: { type: "string" } } } });
+	const server = createServer(async (incoming, response) => {
+		if (incoming.method !== "POST") return void response.writeHead(405).end();
+		let body = "";
+		for await (const chunk of incoming) body += chunk;
+		const { id, method, params } = JSON.parse(body);
+		if (id === undefined) return void response.writeHead(202).end();
+		const result =
+			method === "initialize" ? { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "fake", version: "1" } }
+			: method === "tools/list" ? { tools: [tool("echo"), tool("add")] }
+			: method === "tools/call" ? { content: [{ type: "text", text: `${params.name}: ${params.arguments.message}` }] }
+			: {};
+		response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	return { url: `http://127.0.0.1:${(server.address() as any).port}/mcp`, close: () => (server.closeAllConnections(), server.close()) };
+}
+const mcpServersIn = (t: any, who: any, workspace: any, count: number) =>
+	asOwner(t, who, async (ctx: any) => {
+		const list: any = await ctx.get(ThingsList, { workspace, kind: McpServerKind.name, from: "" });
+		return ((await until(list.list, (it: any) => it.rows.length === count, ctx)) as any).rows.map((row: any) => row.name);
+	});
+it("connects the Recipe's MCP servers, and gives each agent only the tools it lists", async () => {
+	const server = await mcpServer();
+	const folder = await mkdtemp(join(tmpdir(), "recipe-"));
+	await cp(FOLDER, folder, { recursive: true });
+	const pack = JSON.parse(await readFile(join(folder, "package.json"), "utf8"));
+	pack.pi.mcp = { servers: [{ id: "my-contacts", tools: { include: ["*"] } }] };
+	await writeFile(join(folder, "package.json"), JSON.stringify(pack));
+	await mkdir(join(folder, ".pi"));
+	await writeFile(join(folder, ".pi/mcp.local.json"), JSON.stringify({ servers: [{ id: "my-contacts", transport: "streamable_http", url: server.url }] }));
+	for (const [name, tool] of [["agent", "echo"], ["reviewer", "add"]]) {
+		const path = join(folder, `agents/${name}.yaml`);
+		await writeFile(path, `${await readFile(path, "utf8")}\nmcp: { mode: codemode, servers: { my-contacts: { include: [${tool}] } } }\n`);
+	}
+	const attempt = (tool: string) => `await tools.mcp__my_contacts__${tool}({ message: "hi" }).then((it) => it.content?.[0].text ?? it, (error) => String(error))`;
+	const both = callAnswer("codemode", { code: `return [${attempt("echo")}, ${attempt("add")}];` });
+	const { t, owner, session, path, recipe } = await world([both, callAnswer("agent", { agent: "reviewer", task: "Go." }), both, "Done.", "Done."], folder);
+	try {
+		await send(t, owner, session);
+		const [main] = await results(t, owner, session);
+		assert.match(main!, /echo: hi/);
+		assert.match(main!, /does not give the agent agent the tool mcp__my_contacts__add/);
+		const run = (await entries(t, owner, session)).find((e: any) => e.model?.[0]?.details?.agent === "reviewer");
+		const child = (await results(t, owner, session, run.model[0].details.conversation)).join("\n");
+		assert.match(child, /add: hi/);
+		assert.match(child, /does not give the agent reviewer the tool mcp__my_contacts__echo/);
+		assert.deepEqual(await mcpServersIn(t, owner, path[1], 1), ["my-contacts"], "beside the Recipe, not in the session");
+		await setFolder(t, owner, recipe, FOLDER);
+		await mcpServersIn(t, owner, path[1], 0);
+		await setFolder(t, owner, recipe, folder);
+		await mcpServersIn(t, owner, path[1], 1);
+		await t.host.root(async (ctx: any) => (await ctx.get(Things, {})).remove({ thing: recipe.thing }, ctx), context);
+		await mcpServersIn(t, owner, path[1], 0);
+	} finally { await t.close(context); server.close(); }
 });

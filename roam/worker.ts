@@ -1,12 +1,12 @@
 import { contribute, defineFacet, method, type Static, until, withTicks } from "@earendil-works/pi-roam/v1";
 import {
-	admitBySessionAccess, chord, GenerationTask, hook, raiseAsAgents, RequestSettled, ToolTask, UsageDoc, withRequestInvocation,
+	admitBySessionAccess, chord, createMcpToolName, GenerationTask, hook, mcpNamespace, raiseAsAgents, RequestSettled, ToolTask, UsageDoc, withRequestInvocation,
 } from "@earendil-works/pi-roam/v1/worker";
 import { againAll, againWhen, SessionHarness, SessionSettings, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { AskQuestions, Questions, RecipeKind, ReviewArtifacts, RecipeStep, StepValue } from "./contract.ts";
 import { recipesPlugin } from "./plugin.ts";
 import { searchTools } from "./search.ts";
-import { advance, elapsed, type LoadedRecipe, loadRecipe, positionOf, SKILL_READ_TOOLS, stepState, usageParts, wholeSkillRead } from "@introspection-ai/recipes/roam";
+import { advance, elapsed, type LoadedRecipe, loadRecipe, mcpAllows, positionOf, SKILL_READ_TOOLS, stepState, usageParts, wholeSkillRead } from "@introspection-ai/recipes/roam";
 import { arr, obj, opt, str } from "@earendil-works/pi-roam/v1";
 import { conversationId, conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
@@ -72,6 +72,7 @@ export default defineFacet((host) => {
 				prompt: [
 					{ key: "recipe", render: ({ agent }) => (isMain(agent) ? recipe.agent.systemPromptOverride("") : undefined) },
 					{ key: "recipe_skills", render: ({ agent }) => (isMain(agent) ? skillList(recipe.skills) : undefined) },
+					{ key: "recipe_mcp", render: ({ agent }) => (isMain(agent) ? serverList(recipe, recipe.agent.name) : undefined) },
 					{
 						key: "recipe_missing",
 						render: ({ agent }) => (isMain(agent) && recipe.skipped.length ? `Not available in Roam yet; say so if you need one:\n${recipe.skipped.join("\n")}` : undefined),
@@ -86,7 +87,7 @@ export default defineFacet((host) => {
 					...recipe.subagentTools.map((tool) => subagentsOnly(wrapped(tool))),
 					agentTool(recipe),
 				] as any[],
-				hooks: [ownSkillsOnly, track(recipe)],
+				hooks: [ownSkillsOnly, track(recipe), ownMcpToolsOnly(recipe, () => settings.value)],
 				again: againAll(againWhen([read.folder], (v) => v), againWhen([arrived], (v) => v)),
 			};
 		});
@@ -97,6 +98,37 @@ export default defineFacet((host) => {
 const isMain = (agent: { tools: readonly { name: string }[] }) => agent.tools.some(({ name }) => name === "agent");
 
 const skillList = (skills: readonly string[]) => (skills.length ? `Read a skill's file before doing its step.\n${skills.join("\n")}` : undefined);
+
+/** The MCP servers `agent` may use. A Recipe may tell it to run the CLI's `mcp` command, which Roam has no place for. */
+function serverList(recipe: LoadedRecipe, agent: string) {
+	const servers = recipe.mcp.agents.get(agent) ?? [];
+	if (servers.length === 0) return undefined;
+	const lines = servers.map(({ id, agent_tools }) => {
+		const tools = agent_tools.flatMap(({ include }) => include ?? []);
+		return `- ${id}: ${tools.includes("*") ? "every tool it lists" : tools.join(", ")}, as tools.${createMcpToolName(id, "<tool>").replace("_tool_", "<tool>")}(args)`;
+	});
+	return `This Recipe's MCP servers. Call their tools from codemode; there is no \`mcp\` command here. If one needs a sign-in, ask the user for it with Roam's own tool.\n${lines.join("\n")}`;
+}
+
+/** Refuses a tool of the Recipe's MCP servers that the calling agent does not list. Servers the user added are left alone. */
+function ownMcpToolsOnly(recipe: LoadedRecipe, current: () => any) {
+	return hook(ToolTask, {
+		beforeTool: async (call, api) => {
+			if (!call.name.startsWith("mcp__")) return undefined;
+			// Roam adds a hash to the later of two servers of one name.
+			const partOf = (id: string) => call.name.match(new RegExp(`^mcp__(${mcpNamespace(id).slice(5)}(?:_[0-9a-f]{6,})?)__`))?.[1];
+			const server = [...recipe.mcp.servers.keys()].find((id) => partOf(id) !== undefined);
+			if (server === undefined) return undefined;
+			// A subagent is named for its agent, by `agentTool`.
+			const key = conversationKey(api.conversationId);
+			const name = key === current()?.main ? undefined : current()?.conversations?.get(key)?.name;
+			const agent = [...recipe.subagents.keys()].find((it) => name?.startsWith(`${it}-`)) ?? recipe.agent.name;
+			const allowed = recipe.mcp.agents.get(agent)?.find(({ id }) => id === server);
+			if (allowed && mcpAllows(allowed, call.name, (tool) => createMcpToolName(partOf(server)!, tool))) return undefined;
+			return { block: `This Recipe does not give the agent ${agent} the tool ${call.name}.` };
+		},
+	});
+}
 
 /** Leaves Roam's own list of the skills it finds on this computer out of each request: a Recipe sees only its own. */
 const ownSkillsOnly = hook(GenerationTask, {
@@ -261,11 +293,13 @@ function agentTool(recipe: LoadedRecipe) {
 		async execute(args: any, api: any, context: any) {
 			const definition = recipe.subagents.get(args.agent);
 			if (definition === undefined) return { ...text(`No agent named ${args.agent}.`), isError: true };
-			const task = [definition.instructions, skillList(definition.skills), args.task];
+			const servers = (recipe.mcp.agents.get(args.agent) ?? []).map(({ id }) => mcpNamespace(id));
+			const tools = [...definition.tools, ...(servers.length ? ["codemode", ...servers] : [])];
+			const task = [definition.instructions, skillList(definition.skills), serverList(recipe, args.agent), args.task];
 			const started = await api.memo("started", api.now(), context);
 			const call = await api.executeTool(
 				SPAWN,
-				{ name: `${args.agent}-${api.taskId}`, task: task.filter(Boolean).join("\n\n"), tools: definition.tools, wait: true },
+				{ name: `${args.agent}-${api.taskId}`, task: task.filter(Boolean).join("\n\n"), tools, wait: true },
 				context,
 				{ wait: false, key: "run" },
 			);

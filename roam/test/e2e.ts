@@ -24,7 +24,7 @@ export async function setUp(server: any, owner: any, script: string[], folder: s
 		return { path: [pi, project, made.workspace], session: sessionOf(made.workspace), recipe: { workspace: project, thing: recipe.thing } };
 	}, context);
 }
-const as = async (server: any, who: any, fn: any) => (await server.client(who, context)).root(fn, context);
+export const as = async (server: any, who: any, fn: any) => (await server.client(who, context)).root(fn, context);
 async function mainOf(session: any, ctx: any) {
 	const list = await ctx.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
 	const [row] = (await until(list.list, (l: any) => l.rows.length > 0, ctx) as any).rows;
