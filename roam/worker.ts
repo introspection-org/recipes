@@ -38,19 +38,26 @@ export default defineFacet((host) => {
 	const loaded = new Map<string, LoadedRecipe | string>();
 	contribute(host, recipesPlugin.id("recipe"), (self) => {
 		const arrived = self.writable("");
+		const active = self.writable("");
 		const harness = self.registry(SessionHarness);
 		const settings = self.registry(SessionSettings);
 		const now = self.get(Step, {});
-		// A new worker has no step yet, so it takes it from the conversation as soon as the Recipe has loaded.
-		self.on(arrived, async (_, ctx) => {
-			const recipe = [...loaded.values()].at(-1);
-			if (recipe === undefined || typeof recipe === "string") return;
-			const open: any = await until(harness, (value) => value !== undefined, ctx);
-			const { main }: any = await until(settings, (value: any) => value?.known === true, ctx);
-			const conversation = await open.durable.conversation(conversationId(main), ctx);
-			const at = conversation && (await position(conversation, recipe, ctx));
-			if (at?.step) await now.move(stepValue(at, recipe), ctx);
+		// A new worker, or another Recipe, takes its step from the conversation, or has none.
+		self.on(active, async ({ value: folder }, ctx) => {
+			const recipe = loaded.get(folder);
+			let step: Static<typeof StepValue> = null;
+			if (typeof recipe === "object") {
+				const open: any = await until(harness, (value) => value !== undefined, ctx);
+				const { main }: any = await until(settings, (value: any) => value?.known === true, ctx);
+				const conversation = await open.durable.conversation(conversationId(main), ctx);
+				const at = conversation && (await position(conversation, recipe, ctx));
+				if (at?.step) step = stepValue(at, recipe);
+			}
+			if (active.value === folder) await now.move(step, ctx);
 		});
+		const activate = (folder: string) => {
+			if (active.value !== folder) queueMicrotask(() => active.set(folder));
+		};
 		const worker = self.registry(WorkerRuntime);
 		const over = self.writable<readonly RequestId[]>([]);
 		self.on(over, async ({ value: requests }, ctx) => {
@@ -62,7 +69,10 @@ export default defineFacet((host) => {
 		const show = showTool(async (conversation, context) => harness.value?.location(conversationKey(conversation), context));
 		thingHarness(self, RecipeKind, (things) => {
 			const read = things.map(({ ref }) => withTicks(ref, "read")).findLast((ref) => ref !== undefined);
-			if (read === undefined) return {};
+			if (read === undefined) {
+				activate("");
+				return {};
+			}
 			const folder = read.folder.value;
 			const recipe = loaded.get(folder);
 			if (recipe === undefined) {
@@ -70,6 +80,7 @@ export default defineFacet((host) => {
 				if (folder) void loadRecipe(folder).then(settle, (error: Error) => settle(error.message));
 				return { hooks: [ownSkillsOnly], again: againAll(againWhen([read.folder], (v) => v), againWhen([arrived], (v) => v)) };
 			}
+			activate(folder);
 			if (typeof recipe === "string") {
 				return {
 					hooks: [ownSkillsOnly],
