@@ -4,6 +4,16 @@ import {
 import { messages } from "./messages.ts";
 import { recipesPlugin } from "./plugin.ts";
 
+/** Markdown as one plain line, for the places Roam shows a request as text: its card's title and the Inbox. */
+export const plain = (markdown: string) =>
+	markdown
+		.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+		.replace(/^\s*(?:#{1,6}|[-*+>]|\d+\.)\s+/gm, "")
+		.replace(/(\*\*|__|~~|`+)(.+?)\1/g, "$2")
+		.replace(/(?<![\w*])\*([^\s*][^*]*)\*(?![\w*])/g, "$1")
+		.replace(/\s+/g, " ")
+		.trim();
+
 export const RecipeKind = recipesPlugin.thing("recipe", {
 	version: 1,
 	make: { atLeast: editor },
@@ -35,7 +45,7 @@ export const AskQuestions = recipesPlugin.request("ask", {
 	workerRaise: true,
 	notice: false,
 	title: messages.message("requestTitle"),
-	describe: ({ questions }) => questions.map(({ question }) => question).join(" "),
+	describe: ({ questions }) => (questions.length === 1 ? plain(questions[0]!.question) : questions.map(({ header }) => plain(header)).join(" · ")),
 	waiting: "Waiting for a person to answer",
 });
 

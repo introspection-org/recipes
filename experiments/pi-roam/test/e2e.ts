@@ -7,7 +7,7 @@ import { idOf, Request, RequestInbox, sessionOf, ThingsList, until, uuidv7, with
 import { RecipeKind } from "../plugin/contract.ts";
 export const FOLDER = new URL("../demo-recipe", import.meta.url).pathname;
 export const Q = { questions: [
-	{ question: "How long should the brief be?", header: "Scope", options: [{ label: "Small", description: "one page" }, { label: "Large", description: "with an appendix" }] },
+	{ question: "How long should the **brief** be? See `docs/brief.md`:\n\n- one page suits a *first read*\n- an appendix suits [legal](https://example.com)", header: "Scope", options: [{ label: "Small", description: "**One page**, saved as `brief.md`" }, { label: "Large", description: "with an appendix" }] },
 	{ question: "Who will read it?", header: "Readers", multiSelect: true, options: [{ label: "Sales" }, { label: "Support" }, { label: "Legal" }] },
 ] };
 export { callAnswer };

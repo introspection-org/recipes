@@ -13,6 +13,13 @@ command.
 nvm install 26 && npm install -g @earendil-works/pi-roam@1.11.0
 ```
 
+**If bold text shows as `**text**`**, npm installed `marked-cjk-friendly` 0.1.4, which breaks bold and italics
+everywhere in Roam 1.11.0. Put back the version Roam was built with, then restart Roam:
+
+```bash
+(cd "$(mktemp -d)" && npm pack marked-cjk-friendly@0.1.3 && tar -xzf marked-cjk-friendly-0.1.3.tgz --strip-components=1 -C "$(npm root -g)/@earendil-works/pi-roam/node_modules/marked-cjk-friendly") && pi-roam restart
+```
+
 From the root of this repository:
 
 ```bash

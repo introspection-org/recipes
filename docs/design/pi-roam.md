@@ -85,6 +85,12 @@ are untested.
 - **Roam's header slot is not drawn in its coding app**, only where another app
   embeds a session. The phases line uses the slot under the message box, which is
   where the CLI's footer sits.
+- **The form uses only Roam's design kit** (`elanor-react`, `elanor-markdown`),
+  with no styles of its own. Roam's Mac app shows the same page in a web view, so
+  the form should look the same there. We have not run that app.
+- **A fresh npm install of Roam 1.11.0 shows bold and italics as raw asterisks.**
+  Its Markdown package accepts `marked-cjk-friendly` 0.1.4, which breaks them;
+  Roam was built with 0.1.3. The trial pins 0.1.3. This is for Pi to fix.
 - **Recipe tools run in Roam's session process**, on the server's computer.
   We have not checked how that fits Roam's permissions.
 

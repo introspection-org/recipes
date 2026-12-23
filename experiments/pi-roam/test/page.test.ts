@@ -19,7 +19,7 @@ it("shows phases and the question form, and continues on the answer", { skip: BR
 				callAnswer("read", { path: `${FOLDER}/skills/build-draft/SKILL.md` }),
 				callAnswer("ask_user_question", Q as any),
 				callAnswer("word_count", { text: "a short brief for sales" }),
-				"Done.",
+				"Done. The draft uses your chosen **gpt-6.1-sol, medium thinking**, with no tools. Reply **“Approve all”** or tell me.",
 			]);
 			return { ...owner, name: "Anna" };
 		},
@@ -33,7 +33,8 @@ it("shows phases and the question form, and continues on the answer", { skip: BR
 		await new Promise((r) => setTimeout(r, 1200));
 		await page.browser.screenshot(`${SHOT}/asked.png`);
 		assert.equal(await page.browser.evaluate(`document.querySelector("[data-recipe-step]")?.textContent`), "build ✓ brainstorm ▸ draft ○ review");
-		await page.browser.evaluate(`for (const l of ["Small","Sales","Legal"]) document.querySelector('[data-option="' + l + '"] input').click()`);
+		assert.equal(await page.browser.evaluate(`[...document.querySelectorAll("[data-option]")].some((o) => /[*\`]/.test(o.textContent)) || /\\*\\*/.test(document.querySelector("[data-option]").closest("article, section, main").textContent)`), false);
+		await page.browser.evaluate(`for (const l of ["Small","Sales","Legal"]) document.querySelector('[data-option="' + l + '"] [role]').click()`);
 		await new Promise((r) => setTimeout(r, 400));
 		await page.browser.screenshot(`${SHOT}/picked.png`);
 		await page.browser.evaluate(`document.querySelector("[data-send-answers]").click()`);
