@@ -50,7 +50,8 @@ function agentModule(
   // The first is the active one.
   const tabs = new Map(open.map((tab) => [tab.tab_id, tab.url]));
   const emit = (event: BrowserSessionEvent) => {
-    if (event.tab_id && event.url) tabs.set(event.tab_id, event.url);
+    if ("url" in event && event.tab_id && event.url)
+      tabs.set(event.tab_id, event.url);
     for (const listener of listeners) listener(event);
   };
   let toolOptions:
