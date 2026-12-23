@@ -9,7 +9,7 @@ import { type ComposerButtonProps, ComposerFooterView, type ComposerFooterViewPr
 import { type ArtifactReview, tabName } from "../dist/review.js";
 import { createPortal } from "react-dom";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { AskQuestions, plain, RecipeKind, RecipeStep, ReviewArtifacts, type StepValue } from "./contract.ts";
+import { AskQuestions, RecipeKind, RecipeStep, ReviewArtifacts, type StepValue } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { recipesPlugin } from "./plugin.ts";
 
@@ -159,9 +159,6 @@ function QuestionsForm({ input, draft, setDraft, canAnswer, pending, answer, dec
 		const next = q.multiSelect ? (had.includes(label) ? had.filter((l) => l !== label) : [...had, label]) : [label];
 		setDraft({ ...now, answers: { ...now.answers, [q.header]: next } });
 	};
-	const [only] = input.questions;
-	// Roam's card already shows a lone question as its title; repeat it only when its Markdown says more.
-	const titled = input.questions.length === 1 && only !== undefined && plain(only.question) === only.question.trim();
 	const send = () => void answer(now.reply ? now : { answers: now.answers });
 	return (
 		<Form onFormSubmit={send}>
@@ -198,18 +195,16 @@ function QuestionsForm({ input, draft, setDraft, canAnswer, pending, answer, dec
 				));
 				return (
 					<Stack key={q.header} align="stretch" gap="medium">
-						{titled ? null : (
-							<Stack align="stretch" gap="xxSmall">
-								{input.questions.length === 1 ? null : <Strong>{plain(q.header)}</Strong>}
-								<Markdown breaks components={QUESTION} text={q.question} />
-							</Stack>
-						)}
+						<Stack align="stretch" gap="xxSmall">
+							{input.questions.length === 1 ? null : <Strong>{q.header}</Strong>}
+							<Markdown breaks components={QUESTION} text={q.question} />
+						</Stack>
 						{q.multiSelect ? (
-							<Stack align="stretch" aria-label={plain(q.question)} gap="medium" role="group">
+							<Stack align="stretch" aria-label={q.header} gap="medium" role="group">
 								{options}
 							</Stack>
 						) : (
-							<Radio.Group aria-label={plain(q.question)} disabled={pending} onValueChange={(label) => toggle(q, String(label))} value={picked[0] ?? ""}>
+							<Radio.Group aria-label={q.header} disabled={pending} onValueChange={(label) => toggle(q, String(label))} value={picked[0] ?? ""}>
 								<Stack align="stretch" gap="medium">
 									{options}
 								</Stack>
@@ -282,7 +277,7 @@ function ReviewForm({ input, draft, setDraft, canAnswer, pending, answer, declin
 		<Form onFormSubmit={submit}>
 			<Stack align="stretch" gap="large">
 				<Tabs.Root onValueChange={(value) => show(Number(value))} value={tab}>
-					<Tabs.List aria-label={plain(input.title)}>
+					<Tabs.List aria-label={input.title}>
 						{input.items.map((item, index) => (
 							<Tabs.Tab key={index} data-review-tab={index} value={index}>
 								{`${tabName(item.label, item.path, index)}${TAB_MARK[reviews[index]!.decision]}`}
@@ -297,7 +292,7 @@ function ReviewForm({ input, draft, setDraft, canAnswer, pending, answer, declin
 							<Tabs.Panel key={index} value={index}>
 								<Stack align="stretch" gap="medium">
 									<Stack align="stretch" gap="xxSmall">
-										<Strong>{plain(item.label)}</Strong>
+										<Strong>{item.label}</Strong>
 										<Text>{item.path}</Text>
 									</Stack>
 									<ScrollArea.Root>
@@ -311,7 +306,7 @@ function ReviewForm({ input, draft, setDraft, canAnswer, pending, answer, declin
 									{item.truncated ? (
 										<Notice.Root live={false}><Notice.Icon /><Notice.Title>{t("tooLong")}</Notice.Title></Notice.Root>
 									) : null}
-									<Radio.Group aria-label={plain(item.label)} disabled={pending} onValueChange={(decision) => change(index, { decision: decision as ArtifactReview["decision"] })} value={now.decision}>
+									<Radio.Group aria-label={item.label} disabled={pending} onValueChange={(decision) => change(index, { decision: decision as ArtifactReview["decision"] })} value={now.decision}>
 										<Stack direction="row" gap="large">
 											{DECISIONS.map(([decision, label]) => (
 												<SelectionControlAndLabel

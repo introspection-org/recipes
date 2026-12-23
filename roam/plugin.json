@@ -3,5 +3,5 @@
 	"name": "introspection.recipes",
 	"version": "0.77.0",
 	"title": "Recipes",
-	"description": "Recipe skills, questions and phases."
+	"description": "Run a Recipe: its skills, tools, subagents, questions, file reviews and phases."
 }
