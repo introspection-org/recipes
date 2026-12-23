@@ -260,6 +260,30 @@ it("connects the Recipe's MCP servers, and gives each agent only the tools it li
 		await mcpServersIn(t, owner, path[1], 0);
 	} finally { await t.close(context); server.close(); }
 });
+it("refuses a tool of an MCP server the agent does not list, however Roam shortens its name", async () => {
+	const server = await mcpServer();
+	const folder = await mkdtemp(join(tmpdir(), "recipe-"));
+	await cp(FOLDER, folder, { recursive: true });
+	const ids = ["contacts", "contacts__private", "private-address-book-of-the-whole-company"];
+	const pack = JSON.parse(await readFile(join(folder, "package.json"), "utf8"));
+	pack.pi.mcp = { servers: ids.map((id) => ({ id, tools: { include: ["*"] } })) };
+	await writeFile(join(folder, "package.json"), JSON.stringify(pack));
+	await mkdir(join(folder, ".pi"));
+	await writeFile(join(folder, ".pi/mcp.local.json"), JSON.stringify({ servers: ids.map((id) => ({ id, transport: "streamable_http", url: server.url })) }));
+	const agent = join(folder, "agents/agent.yaml");
+	const reviewer = join(folder, "agents/reviewer.yaml");
+	await writeFile(agent, `${await readFile(agent, "utf8")}\nmcp: { mode: codemode, servers: { contacts: { include: ["*"] } } }\n`);
+	await writeFile(reviewer, `${await readFile(reviewer, "utf8")}\nmcp: { mode: codemode, servers: { contacts__private: { include: ["*"] }, private-address-book-of-the-whole-company: { include: ["*"] } } }\n`);
+	const attempt = (name: string) => `await tools.mcp__${name}__echo({ message: "hi" }).then((it) => it.content?.[0].text ?? it, (error) => String(error))`;
+	const { t, owner, session } = await world([callAnswer("codemode", { code: `return [${["contacts", "contacts_private", "private_address_book_of_the_wh"].map(attempt)}];` }), "Done."], folder);
+	try {
+		await send(t, owner, session);
+		const [said] = await results(t, owner, session);
+		assert.match(said!, /echo: hi/);
+		assert.match(said!, /does not give the agent agent the tool mcp__contacts_private__echo/);
+		assert.match(said!, /does not give the agent agent the tool mcp__private_address_book_of_the_wh__echo/);
+	} finally { await t.close(context); server.close(); }
+});
 it("opens an Introspection page: a link to carry on with, or a wait the page or the person ends", async () => {
 	const cli = await fakeCli();
 	const github = { target: { kind: "integration", provider: "github" }, reason: "So I can open pull requests.", wait: true };

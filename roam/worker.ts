@@ -1,6 +1,6 @@
 import { contribute, defineFacet, method, type Static, until, withTicks } from "@earendil-works/pi-roam/v1";
 import {
-	admitBySessionAccess, chord, createMcpToolName, GenerationTask, hook, mcpNamespace, raiseAsAgents, RequestSettled, ToolTask, UsageDoc, withRequestInvocation, WorkerRuntime,
+	admitBySessionAccess, chord, createMcpToolName, GenerationTask, hook, raiseAsAgents, RequestSettled, ToolTask, UsageDoc, withRequestInvocation, WorkerRuntime,
 } from "@earendil-works/pi-roam/v1/worker";
 import { againAll, againWhen, SessionHarness, SessionSettings, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { AskQuestions, Questions, RecipeKind, ReviewArtifacts, RecipeStep, StepValue } from "./contract.ts";
@@ -125,10 +125,13 @@ function serverList(recipe: LoadedRecipe, agent: string) {
 	if (servers.length === 0) return undefined;
 	const lines = servers.map(({ id, agent_tools }) => {
 		const tools = agent_tools.flatMap(({ include }) => include ?? []);
-		return `- ${id}: ${tools.includes("*") ? "every tool it lists" : tools.join(", ")}, as tools.${createMcpToolName(id, "<tool>").replace("_tool_", "<tool>")}(args)`;
+		return `- ${id}: ${tools.includes("*") ? "every tool it lists" : tools.join(", ")}, as tools.${createMcpToolName(mcpPart(id), "<tool>").replace("_tool_", "<tool>")}(args)`;
 	});
 	return `This Recipe's MCP servers. Call their tools from codemode; there is no \`mcp\` command here. If one needs a sign-in, ask the user for it with Roam's own tool.\n${lines.join("\n")}`;
 }
+
+/** How Roam writes a server's name in its tools' names (`namePart` in its MCP plugin, which it does not export). A name read any other way counts as a server the user added, and is not refused. */
+const mcpPart = (id: string) => id.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 30).replace(/_$/, "") || "server";
 
 /** Refuses a tool of the Recipe's MCP servers that the calling agent does not list. Servers the user added are left alone. */
 function ownMcpToolsOnly(recipe: LoadedRecipe, current: () => any) {
@@ -136,16 +139,20 @@ function ownMcpToolsOnly(recipe: LoadedRecipe, current: () => any) {
 		beforeTool: async (call, api) => {
 			if (!call.name.startsWith("mcp__")) return undefined;
 			// Roam adds a hash to the later of two servers of one name.
-			const partOf = (id: string) => call.name.match(new RegExp(`^mcp__(${mcpNamespace(id).slice(5)}(?:_[0-9a-f]{6,})?)__`))?.[1];
-			const server = [...recipe.mcp.servers.keys()].find((id) => partOf(id) !== undefined);
-			if (server === undefined) return undefined;
+			const partOf = (id: string) => call.name.match(new RegExp(`^mcp__(${mcpPart(id)}(?:_[0-9a-f]{6,})?)__`))?.[1];
+			// Two servers can shorten to one name: each it could be must allow the tool.
+			const servers = [...recipe.mcp.servers.keys()].filter((id) => partOf(id) !== undefined);
+			if (servers.length === 0) return undefined;
 			// A subagent is named for its agent, by `agentTool`.
 			const key = conversationKey(api.conversationId);
 			const name = key === current()?.main ? undefined : current()?.conversations?.get(key)?.name;
 			const named = name?.slice(0, name.lastIndexOf("-"));
 			const agent = named !== undefined && recipe.subagents.has(named) ? named : recipe.agent.name;
-			const allowed = recipe.mcp.agents.get(agent)?.find(({ id }) => id === server);
-			if (allowed && mcpAllows(allowed, call.name, (tool) => createMcpToolName(partOf(server)!, tool))) return undefined;
+			const allows = (server: string) => {
+				const listed = recipe.mcp.agents.get(agent)?.find(({ id }) => id === server);
+				return listed !== undefined && mcpAllows(listed, call.name, (tool) => createMcpToolName(partOf(server)!, tool));
+			};
+			if (servers.every(allows)) return undefined;
 			return { block: `This Recipe does not give the agent ${agent} the tool ${call.name}.` };
 		},
 	});
@@ -315,7 +322,7 @@ function agentTool(recipe: LoadedRecipe) {
 		async execute(args: any, api: any, context: any) {
 			const definition = recipe.subagents.get(args.agent);
 			if (definition === undefined) return { ...text(`No agent named ${args.agent}.`), isError: true };
-			const servers = (recipe.mcp.agents.get(args.agent) ?? []).map(({ id }) => mcpNamespace(id));
+			const servers = (recipe.mcp.agents.get(args.agent) ?? []).map(({ id }) => `mcp__${mcpPart(id)}`);
 			const tools = [...definition.tools, ...(servers.length ? ["codemode", ...servers] : [])];
 			const task = [definition.instructions, skillList(definition.skills), serverList(recipe, args.agent), args.task];
 			const started = await api.memo("started", api.now(), context);
