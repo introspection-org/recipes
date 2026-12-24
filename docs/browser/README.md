@@ -119,12 +119,11 @@ other hosts itself, and page content leaves the platform.
 The host reads the browser from the task environment, beside
 `INTROSPECTION_TASK_CHANNEL_*`:
 
-| Variable                                     | Meaning                                                                                                                                                                                                         |
-| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `INTROSPECTION_TASK_BROWSER_CDP_URL`         | CDP endpoint of the task's browser, loopback inside the sandbox. Absent, with no provider: the tool still registers and fails when called.                                                                      |
-| `INTROSPECTION_TASK_BROWSER_PROVIDER`        | `browserbase` when the project's Browserbase account serves the browser, in place of the CDP endpoint.                                                                                                          |
-| `INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS` | Comma-separated platform allowlist.                                                                                                                                                                             |
-| `INTROSPECTION_TASK_BROWSER_JEV_MANAGED`     | `true` when TypeSafe is reached through the platform's managed gateway. The tool stamps `introspection.byok` on its usage spans from it; anything else, and any other provider, reads as the project's own key. |
+| Variable                                     | Meaning                                                                                                                                    |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `INTROSPECTION_TASK_BROWSER_CDP_URL`         | CDP endpoint of the task's browser, loopback inside the sandbox. Absent, with no provider: the tool still registers and fails when called. |
+| `INTROSPECTION_TASK_BROWSER_PROVIDER`        | `browserbase` when the project's Browserbase account serves the browser, in place of the CDP endpoint.                                     |
+| `INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS` | Comma-separated platform allowlist.                                                                                                        |
 
 The page work lives in `@introspection-sdk/browser-agent`, which the runtime
 supplies; the Recipe does not depend on it. Hosts register the tool with

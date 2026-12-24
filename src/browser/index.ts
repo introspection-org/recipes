@@ -52,8 +52,6 @@ export interface BrowserConfig {
   /** The project's hosted browser, used in place of the sidecar. */
   provider?: "browserbase";
   allowedDomains: string[];
-  /** TypeSafe rides the platform gateway, whose key the platform bills for. */
-  jevManaged: boolean;
 }
 
 export function resolveBrowserConfig(
@@ -70,12 +68,9 @@ export function resolveBrowserConfig(
     .split(",")
     .map(normalizeDomain)
     .filter(Boolean);
-  const jevManaged =
-    env.INTROSPECTION_TASK_BROWSER_JEV_MANAGED?.trim() === "true";
   return {
     ...(provider ? { provider: "browserbase" as const } : { cdpUrl }),
     allowedDomains,
-    jevManaged,
   };
 }
 
@@ -520,12 +515,7 @@ export function registerBrowserTool(
         deciding = decisionModels(
           registry,
           await resolveDecisionModels(registry, decision),
-          {
-            // Only TypeSafe has a managed route; what reads as BYOK is never billed.
-            byok: (provider) =>
-              !(provider === "typesafe" && config?.jevManaged === true),
-            ...(signal ? { signal } : {}),
-          },
+          signal,
         );
       }
       leaving.clear();
