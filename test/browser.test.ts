@@ -1273,6 +1273,38 @@ describe("a project's Browserbase browser", () => {
       expect(next.details.browser.id).toBe("b-2");
     });
 
+    it("gives up at once while the platform is creating a browser, and archives it before the next", async () => {
+      const dp = platform();
+      let created = () => {};
+      const creating = new Promise<void>((resolve) => (created = resolve));
+      const pi = onDemand({
+        ...dp,
+        impl: (async (url: string, init: RequestInit) => {
+          const response = await dp.impl(url, init);
+          if (init.body === '{"kind":"browser"}') await creating;
+          return response;
+        }) as unknown as typeof fetch,
+      }).pi;
+      const turn = new AbortController();
+      const waiting = exec(pi, { command: "tabs" }, undefined, turn.signal);
+      await vi.waitFor(() => expect(dp.requests).toHaveLength(1));
+      turn.abort();
+      await expect(waiting).rejects.toThrow(/abort/i);
+      expect(dp.requests).toHaveLength(1);
+
+      const next = exec(pi, { command: "tabs" });
+      created();
+      expect(
+        ((await next) as { details: { browser: { id: string } } }).details
+          .browser.id,
+      ).toBe("b-2");
+      expect(dp.requests).toEqual([
+        'POST https://dp.example/v1/tasks {"kind":"browser"}',
+        "POST https://dp.example/v1/tasks/b-1/archive {}",
+        'POST https://dp.example/v1/tasks {"kind":"browser"}',
+      ]);
+    });
+
     it("starts another once the last one idled out", async () => {
       const { pi, dp, module } = onDemand();
       const create = module.createBrowserTool;
