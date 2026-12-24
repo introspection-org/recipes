@@ -916,6 +916,71 @@ describe("browser tool", () => {
   });
 });
 
+describe("a project's Kernel browser", () => {
+  const HOSTED = {
+    INTROSPECTION_TASK_BROWSER_PROVIDER: "kernel",
+    INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS: "app.example.com,*.shop.test",
+    INTROSPECTION_EGRESS_URL: "http://egress.test",
+    INTROSPECTION_TOKEN: "locator-1",
+  };
+  const CONNECT_URL = "wss://a.kernel.sh/browser/cdp?jwt=s3cret";
+
+  it("starts with the first command and is stopped until it is gone", async () => {
+    const calls: Array<{ call: string; key: string | null; body?: unknown }> =
+      [];
+    let deletes = 0;
+    const impl = (async (url: string, init: RequestInit) => {
+      calls.push({
+        call: `${init.method} ${new URL(url).pathname}`,
+        key: new Headers(init.headers).get("authorization"),
+        ...(init.body ? { body: JSON.parse(init.body as string) } : {}),
+      });
+      if (init.method === "POST")
+        return Response.json({ session_id: "k-1", cdp_ws_url: CONNECT_URL });
+      if (init.method === "DELETE") {
+        deletes += 1;
+        return new Response(null, { status: 204 });
+      }
+      return deletes < 2
+        ? Response.json({ session_id: "k-1" })
+        : new Response("gone", { status: 404 });
+    }) as unknown as typeof fetch;
+    const agent = agentModule();
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, {
+      env: HOSTED,
+      loadAgent: async () => agent.module,
+      fetch: impl,
+    });
+
+    const result = await exec(pi, { command: "tabs" });
+    expect(result.details).toMatchObject({
+      browser: { provider: "kernel", id: "k-1" },
+    });
+    expect(agent.connects[0]!.endpoint).toBe(CONNECT_URL);
+    await pi.emitExtensionEvent({ type: "session_shutdown" } as never, {});
+
+    expect(calls[0]).toEqual({
+      call: "POST /browsers",
+      key: "Bearer locator-1",
+      body: {
+        headless: false,
+        timeout_seconds: 60,
+        viewport: { width: 1280, height: 800 },
+        network: {
+          allowed_hosts: ["app.example.com", "*.shop.test", "shop.test"],
+        },
+      },
+    });
+    expect(calls.slice(1).map(({ call }) => call)).toEqual([
+      "DELETE /browsers/k-1",
+      "GET /browsers/k-1",
+      "DELETE /browsers/k-1",
+      "GET /browsers/k-1",
+    ]);
+  });
+});
+
 describe("a project's Browserbase browser", () => {
   const HOSTED = {
     INTROSPECTION_TASK_BROWSER_PROVIDER: "browserbase",

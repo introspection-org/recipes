@@ -19,7 +19,8 @@ import {
 } from "./decision.js";
 import { hostAllowed, intersectDomains, normalizeDomain } from "./domains.js";
 import { IntrospectionBrowser } from "./introspection.js";
-import type { BrowserProvider } from "./provider.js";
+import { Kernel } from "./kernel.js";
+import type { BrowserProvider, HostedBrowserProvider } from "./provider.js";
 import { writeRecordingChunk } from "./recording.js";
 
 export { hostAllowed, intersectDomains } from "./domains.js";
@@ -56,21 +57,30 @@ export interface BrowserConfig {
   /** The browser behind `serviceUrl` is a task the agent starts when it first needs one. */
   onDemand?: boolean;
   /** The project's hosted browser, used in place of the sidecar. */
-  provider?: "browserbase";
+  provider?: HostedBrowserProvider;
   allowedDomains: string[];
   /** TypeSafe rides the platform gateway, whose key the platform bills for. */
   jevManaged: boolean;
 }
+
+const HOSTED_PROVIDERS = {
+  browserbase: Browserbase,
+  kernel: Kernel,
+} satisfies Record<HostedBrowserProvider, unknown>;
+
+const isHostedProvider = (name: string): name is HostedBrowserProvider =>
+  Object.hasOwn(HOSTED_PROVIDERS, name);
 
 export function resolveBrowserConfig(
   env: NodeJS.ProcessEnv,
 ): BrowserConfig | null {
   const cdpUrl = env.INTROSPECTION_TASK_BROWSER_CDP_URL?.trim();
   const serviceUrl = env.INTROSPECTION_TASK_BROWSER_SERVICE_URL?.trim();
-  const provider = env.INTROSPECTION_TASK_BROWSER_PROVIDER?.trim();
-  if (provider && provider !== "browserbase")
+  const named = env.INTROSPECTION_TASK_BROWSER_PROVIDER?.trim() ?? "";
+  const provider = isHostedProvider(named) ? named : undefined;
+  if (named && !provider)
     throw new Error(
-      `Unknown browser provider: ${provider} (INTROSPECTION_TASK_BROWSER_PROVIDER)`,
+      `Unknown browser provider: ${named} (INTROSPECTION_TASK_BROWSER_PROVIDER)`,
     );
   if (!cdpUrl && !provider && !serviceUrl) return null;
   const allowedDomains = (env.INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS ?? "")
@@ -88,7 +98,7 @@ export function resolveBrowserConfig(
             : {}),
         }
       : provider
-        ? { provider: "browserbase" as const }
+        ? { provider }
         : { cdpUrl }),
     allowedDomains,
     jevManaged,
@@ -337,8 +347,8 @@ export function registerBrowserTool(
     Promise<ReturnType<BrowserAgentModule["createBrowserTool"]>> | undefined;
   const provider: BrowserProvider | undefined = config?.onDemand
     ? new IntrospectionBrowser(env, config.serviceUrl!, options.fetch)
-    : config?.provider === "browserbase"
-      ? new Browserbase(env, options.fetch)
+    : config?.provider
+      ? new HOSTED_PROVIDERS[config.provider](env, options.fetch)
       : undefined;
   let started: BrowserProviderSession | undefined;
   const forget = () => {

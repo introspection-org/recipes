@@ -108,7 +108,8 @@ fails and says that its pages are gone; the one after starts another.
 Only starting and stopping differ between providers
 ([`src/browser/provider.ts`](../../src/browser/provider.ts)). On Introspection
 the browser is a task: `POST /v1/tasks` with `kind: "browser"` starts it and
-`/archive` stops it. On Browserbase it is a session. Each result's `details.browser`
+`/archive` stops it. On Browserbase or Kernel it is
+the provider's own browser. Each result's `details.browser`
 names the `provider` and the browser's `id`, for a host that shows it live.
 
 ## Browserbase
@@ -127,6 +128,13 @@ Pages load from Browserbase's network, not the task's egress. The tool and
 Browserbase both check where a tab navigates; neither stops a page from calling
 other hosts itself, and page content leaves the platform.
 
+## Kernel
+
+An endpoint for `api.onkernel.com`, with its API key as an `Authorization:
+Bearer` header, has them served by [Kernel](https://www.kernel.sh/docs) in the
+same way. Kernel holds everything a page loads to the allowed domains, and ends
+a browser 60 seconds after its last connection closes.
+
 ## Host contract
 
 The host reads the browser from the task environment, beside
@@ -137,7 +145,7 @@ The host reads the browser from the task environment, beside
 | `INTROSPECTION_TASK_BROWSER_SERVICE_URL`     | The task's browser behind a service that takes the tool's commands and gives no DevTools access, for a browser that holds a person's sign-in. Used before the two below. Such a browser is never recorded.      |
 | `INTROSPECTION_TASK_BROWSER_ON_DEMAND`       | `true` when the browser behind the service is a task of its own, which the tool starts with its first command and archives when the session ends.                                                               |
 | `INTROSPECTION_TASK_BROWSER_CDP_URL`         | CDP endpoint of the task's browser, loopback inside the sandbox. Absent, with no provider: the tool still registers and fails when called.                                                                      |
-| `INTROSPECTION_TASK_BROWSER_PROVIDER`        | `browserbase` when the project's Browserbase account serves the browser, in place of the CDP endpoint.                                                                                                          |
+| `INTROSPECTION_TASK_BROWSER_PROVIDER`        | `browserbase` or `kernel` when the project's account there serves the browser, in place of the CDP endpoint.                                                                                                    |
 | `INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS` | Comma-separated platform allowlist.                                                                                                                                                                             |
 | `INTROSPECTION_TASK_BROWSER_JEV_MANAGED`     | `true` when TypeSafe is reached through the platform's managed gateway. The tool stamps `introspection.byok` on its usage spans from it; anything else, and any other provider, reads as the project's own key. |
 
@@ -166,5 +174,5 @@ Each is gzipped JSON lines, `{"tab_id", "event"}`, where `event` is an
 order and play each tab as its own stream. Each result's
 `details.browser_session` names the folder. That folder ignores itself in git,
 and its files are not encrypted or removed for you. A chunk that
-cannot be written is lost, and never fails the agent's call. A Browserbase
-session is not recorded.
+cannot be written is lost, and never fails the agent's call. A hosted
+browser is not recorded.
