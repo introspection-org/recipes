@@ -124,6 +124,7 @@ export async function createIsolatedChildSession(
           } = await resolveRecipeAgentModels({
             modelSpec: agent.modelSpec,
             fallbacks: agent.modelConfig?.fallbacks,
+            decision: agent.modelConfig?.decision,
             env,
             modelRegistry: registry,
           });

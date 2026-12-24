@@ -58,6 +58,8 @@ function registry(loggedIn: string[]) {
       loggedIn.includes(model.provider)
         ? { ok: true, apiKey: `${model.provider}-token`, env: {} }
         : { ok: true },
+    getApiKeyForProvider: async (provider: string) =>
+      loggedIn.includes(provider) ? `${provider}-token` : undefined,
   } as any;
 }
 
@@ -246,6 +248,26 @@ describe("resolveRecipeAgentModels", () => {
       "openai-codex/gpt-6-luna",
       "anthropic/claude-sonnet-5-5",
     ]);
+  });
+
+  it("gives a child the decision keys only its parent's Pi holds", async () => {
+    const { models, credentials } = await resolveRecipeAgentModels({
+      modelSpec: "anthropic/claude-sonnet-5-5",
+      decision: {
+        model: "typesafe/jev-latest",
+        fallbacks: ["openai/gpt-6-luna"],
+      },
+      env: {},
+      modelRegistry: registry(["anthropic", "typesafe"]),
+    });
+    expect(models.map((m) => m.provider)).toEqual(["anthropic"]);
+    expect(await credentials.read("typesafe")).toMatchObject({
+      key: "typesafe-token",
+    });
+    expect(await credentials.read("openai")).toBeUndefined();
+    expect(await credentials.read("anthropic")).toMatchObject({
+      key: "anthropic-token",
+    });
   });
 
   it("names the model the Recipe asked for when nothing has a credential", async () => {
