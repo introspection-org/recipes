@@ -100,11 +100,31 @@ function skillLines(paths: readonly string[], folder: string): string[] {
   });
 }
 
+/** Whether `folder` is a Recipe with an agent of that name. */
+function hasAgent(folder: string, name: string): boolean {
+  try {
+    return resolveRecipe({ recipeDir: folder }).agents.has(name);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `folder` or `folder#agent`. A folder's own path may hold a `#`: it is read as
+ * an agent's only where there is one, and a `#` at the end says there is none.
+ */
+function split(source: string): { folder: string; name: string } {
+  const at = source.lastIndexOf("#");
+  if (at < 0) return { folder: source, name: "" };
+  const folder = source.slice(0, at);
+  const name = source.slice(at + 1);
+  return existsSync(source) && !hasAgent(folder, name)
+    ? { folder: source, name: "" }
+    : { folder, name };
+}
+
 function select(source: string) {
-  // A folder's own path may hold a `#`.
-  const at = existsSync(source) ? -1 : source.lastIndexOf("#");
-  const folder = at < 0 ? source : source.slice(0, at);
-  const name = at < 0 ? "" : source.slice(at + 1);
+  const { folder, name } = split(source);
   const recipe = resolveRecipe({ recipeDir: folder });
   const only =
     recipe.agents.size === 1 ? [...recipe.agents.values()][0] : undefined;

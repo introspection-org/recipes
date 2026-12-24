@@ -53,6 +53,27 @@ it("loads a Recipe from a folder with a # in its path, with or without an agent"
   expect((await loadRecipe(`${folder}#reviewer`)).agent.name).toBe("reviewer");
 });
 
+it("tells a Recipe's agent from a folder named like it", async () => {
+  folder = mkdtempSync(join(tmpdir(), "roam-loader-"));
+  const recipe = join(folder, "demo");
+  for (const copy of [recipe, `${recipe}#reviewer`, `${recipe}#1`]) {
+    cpSync(join(import.meta.dirname, "../roam/test/demo-recipe"), copy, {
+      recursive: true,
+    });
+    writeFileSync(join(copy, "SYSTEM.md"), `In ${copy}.`);
+  }
+  const loaded = async (source: string) => {
+    const { agent } = await loadRecipe(source);
+    return [agent.name, agent.recipeDir];
+  };
+  expect(await loaded(`${recipe}#reviewer`)).toEqual(["reviewer", recipe]);
+  expect(await loaded(`${recipe}#reviewer#`)).toEqual([
+    "agent",
+    `${recipe}#reviewer`,
+  ]);
+  expect(await loaded(`${recipe}#1`)).toEqual(["agent", `${recipe}#1`]);
+});
+
 it("keeps links out of what a failed CLI run says", () => {
   expect(
     introspectionCliError(
