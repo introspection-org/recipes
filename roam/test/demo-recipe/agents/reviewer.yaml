@@ -1,0 +1,12 @@
+name: reviewer
+description: Reviews a brief for unsupported claims.
+ai:
+  model: anthropic/claude-sonnet-5-6
+tools:
+  - read
+  - list_numbers
+skills:
+  - check-claims
+system_instructions:
+  mode: append
+  content: You are a strict reviewer. List every unsupported claim.

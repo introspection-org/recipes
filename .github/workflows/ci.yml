@@ -216,6 +216,28 @@ jobs:
 
       - run: pnpm exec vitest run test/mcp-tools.test.ts test/pi-extension-mcp-tools.test.ts test/child-agent.test.ts
 
+  # The Pi Roam plugin (roam/) runs on the Node that Roam needs, which is newer
+  # than the one Recipes supports. Its browser tests are skipped here.
+  roam:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "^26.15.1"
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm build:ts
+
+      - run: pnpm test:roam
+
   native-linux-arm64:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
@@ -287,6 +309,7 @@ jobs:
       - ci
       - python-bindings
       - pi-minimum
+      - roam
       - native-linux-arm64
       - lint-actions
       - duplication
@@ -297,5 +320,5 @@ jobs:
       - name: Check that every needed job passed
         uses: re-actors/alls-green@release/v1
         with:
-          allowed-skips: lint, rust-lint, python-bindings, pi-minimum, native-linux-arm64, lint-actions, duplication
+          allowed-skips: lint, rust-lint, python-bindings, pi-minimum, roam, native-linux-arm64, lint-actions, duplication
           jobs: ${{ toJSON(needs) }}
