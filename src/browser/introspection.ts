@@ -13,6 +13,23 @@ const withTimeout = (signal: AbortSignal | undefined) =>
     ...(signal ? [signal] : []),
   ]);
 
+/** `work`, or the signal's reason as soon as it aborts; `work` itself goes on. */
+function unlessAborted<T>(
+  work: Promise<T>,
+  signal: AbortSignal | undefined,
+): Promise<T> {
+  if (!signal) return work;
+  let abort = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason as Error);
+    if (signal.aborted) abort();
+    signal.addEventListener("abort", abort, { once: true });
+  });
+  return Promise.race([work, aborted]).finally(() =>
+    signal.removeEventListener("abort", abort),
+  );
+}
+
 interface BrowserTask {
   id: string;
   status: string;
@@ -28,6 +45,8 @@ export class IntrospectionBrowser implements BrowserProvider {
   readonly name = "introspection";
   readonly label = "Introspection";
   private readonly serviceUrl: string;
+  /** A browser given up on before its id was known, until it is stopped. */
+  private abandoned: Promise<void> | undefined;
 
   constructor(
     private readonly env: NodeJS.ProcessEnv,
@@ -43,10 +62,21 @@ export class IntrospectionBrowser implements BrowserProvider {
   /** The platform holds the browser to the allowed sites, from the Recipe it runs. */
   async start({ signal }: { signal?: AbortSignal } = {}) {
     signal?.throwIfAborted();
+    // The platform would hand out the one being stopped again.
+    await unlessAborted(this.abandoned ?? Promise.resolve(), signal);
     // Not cancelled itself: a browser whose id never arrives could not be stopped.
-    const { task } = await this.request<{ task: BrowserTask }>("", {
+    const creating = this.request<{ task: BrowserTask }>("", {
       kind: "browser",
     });
+    const { task } = await unlessAborted(creating, signal).catch(
+      (err: unknown) => {
+        if (signal?.aborted)
+          this.abandoned = creating
+            .then(({ task }) => this.stop(task.id))
+            .catch(() => undefined);
+        throw err;
+      },
+    );
     const token = this.env.INTROSPECTION_TOKEN?.trim();
     const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
     const deadline = Date.now() + START_TIMEOUT_MS;

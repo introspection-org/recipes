@@ -26,6 +26,7 @@ import {
   resolveDecisionModels,
   type DecisionRegistry,
 } from "../src/browser/decision.js";
+import { IntrospectionBrowser } from "../src/browser/introspection.js";
 import { loadRecipeBrowser } from "../src/browser/module.js";
 import { browserRecordingsDir } from "../src/browser/recording.js";
 import { loadRecipeConnectors } from "../src/connector-tools.js";
@@ -33,6 +34,7 @@ import {
   readPiPackageManifest,
   validatePiPackageManifest,
 } from "../src/recipe/package.js";
+import type { Exchange } from "./helpers/browser-task-recording.js";
 import { createMockExtensionAPI } from "./helpers/mock-extension.js";
 
 const ENV = {
@@ -1336,6 +1338,80 @@ describe("a project's Browserbase browser", () => {
         details: { browser: { id: string } };
       };
       expect(next.details.browser.id).toBe("b-2");
+    });
+
+    it("gives up at once while the platform is creating a browser, and archives it before the next", async () => {
+      const dp = platform();
+      let created = () => {};
+      const creating = new Promise<void>((resolve) => (created = resolve));
+      const pi = onDemand({
+        ...dp,
+        impl: (async (url: string, init: RequestInit) => {
+          const response = await dp.impl(url, init);
+          if (init.body === '{"kind":"browser"}') await creating;
+          return response;
+        }) as unknown as typeof fetch,
+      }).pi;
+      const turn = new AbortController();
+      const waiting = exec(pi, { command: "tabs" }, undefined, turn.signal);
+      await vi.waitFor(() => expect(dp.requests).toHaveLength(1));
+      turn.abort();
+      await expect(waiting).rejects.toThrow(/abort/i);
+      expect(dp.requests).toHaveLength(1);
+
+      const next = exec(pi, { command: "tabs" });
+      created();
+      expect(
+        ((await next) as { details: { browser: { id: string } } }).details
+          .browser.id,
+      ).toBe("b-2");
+      expect(dp.requests).toEqual([
+        'POST https://dp.example/v1/tasks {"kind":"browser"}',
+        "POST https://dp.example/v1/tasks/b-1/archive {}",
+        'POST https://dp.example/v1/tasks {"kind":"browser"}',
+      ]);
+    });
+
+    // Recorded by scripts/record-browser-task.mjs.
+    it("starts, reads and archives a browser as the platform really answers", async () => {
+      const left = JSON.parse(
+        readFileSync(
+          join(import.meta.dirname, "recordings/browser-task.json"),
+          "utf8",
+        ),
+      ) as Exchange[];
+      const id = (left[0]!.response as { task: { id: string } }).task.id;
+      vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 1_000 });
+      const browser = new IntrospectionBrowser(ON_DEMAND, (async (
+        input: string,
+        init: RequestInit,
+      ) => {
+        const url = input === service ? "browser" : new URL(input).pathname;
+        // Nothing listens until the recording has it answer.
+        if (url === "browser" && left[0]?.url !== url)
+          throw new TypeError("fetch failed");
+        const { status, response, ...sent } = left.shift()!;
+        expect({
+          method: init.method,
+          url,
+          ...(init.body ? { body: JSON.parse(init.body as string) } : {}),
+        }).toEqual(sent);
+        return new Response(response ? JSON.stringify(response) : null, {
+          status,
+        });
+      }) as unknown as typeof fetch);
+      try {
+        await expect(browser.start()).resolves.toMatchObject({
+          id,
+          endpoint: service,
+        });
+        await expect(browser.ended(id)).resolves.toBe(false);
+        await browser.stop(id);
+        await expect(browser.ended(id)).resolves.toBe(true);
+        expect(left).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("starts another once the last one idled out", async () => {
