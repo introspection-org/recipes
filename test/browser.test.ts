@@ -1110,7 +1110,11 @@ describe("a project's Browserbase browser", () => {
     const service = "http://browser.introspection.internal:8889/v1/browser";
     const register = (module: BrowserAgentModule) =>
       registerBrowserTool(pi as never, {
-        env: { ...ENV, INTROSPECTION_TASK_BROWSER_SERVICE_URL: service },
+        env: {
+          ...ENV,
+          INTROSPECTION_TASK_BROWSER_SERVICE_URL: service,
+          INTROSPECTION_TOKEN: "locator",
+        },
         loadAgent: async () => module,
       });
     register({
@@ -1122,7 +1126,10 @@ describe("a project's Browserbase browser", () => {
     expect(agent.connects).toEqual([
       {
         endpoint: service,
-        options: { allowedDomains: ["app.example.com", "*.shop.test"] },
+        options: {
+          allowedDomains: ["app.example.com", "*.shop.test"],
+          headers: { Authorization: "Bearer locator" },
+        },
       },
     ]);
 

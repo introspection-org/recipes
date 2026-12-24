@@ -135,7 +135,12 @@ export interface BrowserAgentModule {
     ): Promise<BrowserSessionHandle>;
   };
   /** Absent from a browser-agent that predates browser services. */
-  RemoteBrowserSession?: BrowserAgentModule["BrowserSession"];
+  RemoteBrowserSession?: {
+    connect(
+      endpoint: string,
+      options?: { allowedDomains?: string[]; headers?: Record<string, string> },
+    ): Promise<BrowserSessionHandle>;
+  };
   createBrowserTool(options: {
     session: unknown;
     commands?: readonly BrowserCommandId[];
@@ -329,7 +334,11 @@ export function registerBrowserTool(
         throw new Error(
           "The runtime's browser-agent cannot use this task's browser service.",
         );
-      return agent.RemoteBrowserSession.connect(config.serviceUrl, allowed);
+      const session = env.INTROSPECTION_TOKEN?.trim();
+      return agent.RemoteBrowserSession.connect(config.serviceUrl, {
+        ...allowed,
+        ...(session ? { headers: { Authorization: `Bearer ${session}` } } : {}),
+      });
     }
     if (!browserbase)
       return agent.BrowserSession.connect(config!.cdpUrl!, allowed);
