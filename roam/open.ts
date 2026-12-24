@@ -1,16 +1,29 @@
 // `introspection_open`: the Introspection CLI makes the link and, with `wait`, listens for the page's Return to agent.
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import type { RequestId } from "@earendil-works/pi-roam/v1";
-import { createIntrospectionOpenTool, introspectionOpenCliArgs, introspectionOpenIsPage } from "@introspection-ai/recipes/roam";
+import { createIntrospectionOpenTool, introspectionOpenCliArgs } from "@introspection-ai/recipes/roam";
 import { introspectionOpenAction, introspectionOpenDone, introspectionOpenFailed, parseIntrospectionOpenTarget } from "../dist/review.js";
 import { OpenPage } from "./contract.ts";
 
 const text = (value: string) => ({ output: [{ type: "text" as const, text: value }] });
 const LINK = /https?:\/\/\S+/;
 
+const WINDOWS = process.platform === "win32";
+
+/** Stops a CLI run and what it started: npm's `introspection` is a launcher that doesn't pass a signal on. */
+function stop({ pid, exitCode, signalCode }: ChildProcess) {
+	if (pid === undefined || exitCode !== null || signalCode !== null) return;
+	try {
+		if (WINDOWS) spawnSync("taskkill", ["/pid", String(pid), "/t", "/f"], { windowsHide: true });
+		else process.kill(-pid);
+	} catch {
+		// It ended first.
+	}
+}
+
 /** One CLI run: its link once printed, and how it ended. */
 function runCli(args: readonly string[]) {
-	const child: ChildProcess = spawn(process.env.INTROSPECTION_CLI?.trim() || "introspection", args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+	const child: ChildProcess = spawn(process.env.INTROSPECTION_CLI?.trim() || "introspection", args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: !WINDOWS });
 	let said = "";
 	const ended = new Promise<{ error?: string }>((resolve) => {
 		child.once("error", (error: NodeJS.ErrnoException) =>
@@ -28,7 +41,7 @@ function runCli(args: readonly string[]) {
 		child.stderr?.on("data", read);
 		void ended.then(() => resolve(said.match(LINK)?.[0]));
 	});
-	return { url, ended, stop: () => child.kill() };
+	return { url, ended, stop: () => stop(child) };
 }
 
 type AnswerTo = (type: typeof OpenPage, input: { action: string; url?: string }, why: string, api: any, context: any) => Promise<{ parked: any } | { status: string }>;
@@ -41,7 +54,8 @@ export function openTool(answerTo: AnswerTo, withdraw: (request: RequestId) => v
 	const came = new Map<string, { error?: string }>();
 	return {
 		name: "introspection_open",
-		description,
+		// A terminal goes on once a page opens; here the CLI waits for its Return to agent, as for a connection.
+		description: description.replace(/^A runtime, task, training or issue page .*$/m, "On a runtime, task, training or issue page the person has nothing to finish: with wait: true it answers `Answer: returned` once they choose Return to agent there."),
 		parameters: parameters as any,
 		direct: true as const,
 		scope: "main" as const,
@@ -53,8 +67,7 @@ export function openTool(answerTo: AnswerTo, withdraw: (request: RequestId) => v
 			const action = introspectionOpenAction(target);
 			const reason = args.reason?.trim() || action;
 			const failed = (error: string) => ({ ...text(`Nothing was opened: ${error}. Tell the user, and what to do about it.`), isError: true });
-			// Such a page has nothing to finish, so there is nothing to wait for.
-			if (args.wait !== true || introspectionOpenIsPage(target)) {
+			if (args.wait !== true) {
 				const command = introspectionOpenCliArgs(target, false);
 				if (command === null) return text(`There is no link for this. Ask the user in your reply to ${action.toLowerCase()} in the Introspection dashboard.`);
 				const run = runCli([...command, "--print"]);

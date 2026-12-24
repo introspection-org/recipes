@@ -241,6 +241,7 @@ const TABS: CSSProperties = { flexWrap: "wrap", gap: "var(--semantic-dimension-s
 function QuestionsForm({ input, draft, setDraft, canAnswer, pending, answer, decline }: Props) {
 	const { t } = useMessages(messages);
 	const [tab, setTab] = useState(0);
+	const [typed, setTyped] = useState<Record<string, string>>({});
 	// Arrow keys pick as they move through the options, so only a press goes on.
 	const keys = useRef(false);
 	if (!canAnswer) return null;
@@ -250,15 +251,18 @@ function QuestionsForm({ input, draft, setDraft, canAnswer, pending, answer, dec
 	const pick = (q: (typeof questions)[number], label: string) => {
 		const had = now.answers[q.header] ?? [];
 		const next = q.multiSelect ? (had.includes(label) ? had.filter((l) => l !== label) : [...had, label]) : [label];
-		const { [q.header]: said, ...typed } = now.typed ?? {};
-		setDraft({ answers: { ...now.answers, [q.header]: next }, typed: q.multiSelect && said ? { ...typed, [q.header]: said } : typed });
+		setDraft({ answers: { ...now.answers, [q.header]: next } });
+		if (!q.multiSelect) setTyped({ ...typed, [q.header]: "" });
 		if (!q.multiSelect && !last && !keys.current) setTab(tab + 1);
 	};
-	const type = (q: (typeof questions)[number], said: string) =>
-		setDraft({ answers: q.multiSelect || !said.trim() ? now.answers : { ...now.answers, [q.header]: [] }, typed: { ...now.typed, [q.header]: said } });
-	const answered = ({ header }: (typeof questions)[number]) => !!now.answers[header]?.length || !!now.typed?.[header]?.trim();
+	const type = (q: (typeof questions)[number], said: string) => {
+		setTyped({ ...typed, [q.header]: said });
+		if (!q.multiSelect && said.trim()) setDraft({ answers: { ...now.answers, [q.header]: [] } });
+	};
+	const given = ({ header }: (typeof questions)[number]) => [...(now.answers[header] ?? []), typed[header]?.trim() ?? ""].filter(Boolean);
+	const send = () => answer({ answers: Object.fromEntries(questions.map((q) => [q.header, given(q)])) });
 	return (
-		<Form onFormSubmit={() => (last ? void answer(now) : setTab(tab + 1))}>
+		<Form onFormSubmit={() => (last ? void send() : setTab(tab + 1))}>
 			<Tabs.Root onValueChange={(value) => setTab(Number(value))} value={tab}>
 				{questions.length === 1 ? null : (
 					<Tabs.List aria-label={t("requestTitle")} style={TABS}>
@@ -266,7 +270,7 @@ function QuestionsForm({ input, draft, setDraft, canAnswer, pending, answer, dec
 							<Tabs.Tab key={q.header} data-question-tab={index} style={outlined(tab === index)} value={index}>
 								<Stack align="center" direction="row" gap="xxSmall">
 									{q.header}
-									{answered(q) ? <CheckIcon /> : null}
+									{given(q).length ? <CheckIcon /> : null}
 								</Stack>
 							</Tabs.Tab>
 						))}
@@ -319,7 +323,7 @@ function QuestionsForm({ input, draft, setDraft, canAnswer, pending, answer, dec
 										</Radio.Group>
 									)}
 									<Field.Root>
-										<TextArea aria-label={t("reply")} data-typed-answer disabled={pending} placeholder={t("reply")} rows={1} value={now.typed?.[q.header] ?? ""} onValueChange={(said) => type(q, said)} />
+										<TextArea aria-label={t("reply")} data-typed-answer disabled={pending} placeholder={t("reply")} rows={1} value={typed[q.header] ?? ""} onValueChange={(said) => type(q, said)} />
 									</Field.Root>
 								</Stack>
 							</Tabs.Panel>

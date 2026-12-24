@@ -32,7 +32,7 @@ it("keeps the question across a server restart, then takes a typed reply", async
 		const before = await request(t, owner);
 		t = await t.restart(context);
 		assert.equal(await request(t, owner), before);
-		await request(t, owner, { answers: { Scope: ["Small"] }, typed: { Readers: "The board" } });
+		await request(t, owner, { answers: { Scope: ["Small"], Readers: ["The board"] } });
 		assert.deepEqual(await results(t, owner, session), ["Scope: Small\nReaders: The board"]);
 	} finally { await t.close(context); }
 });
@@ -296,6 +296,8 @@ it("opens an Introspection page: a link to carry on with, or a wait the page or 
 		callAnswer("introspection_open", github),
 		callAnswer("introspection_open", { ...github, target: { kind: "sso", provider: "google" } }),
 		callAnswer("introspection_open", { ...github, target: { kind: "integration", provider: "broken" } }),
+		callAnswer("introspection_open", { ...github, target: { kind: "runtime", runtime: "travel-agent" } }),
+		callAnswer("introspection_open", { ...github, target: { kind: "runtime", runtime: "travel-agent" } }),
 		"Done.",
 	]);
 	try {
@@ -305,7 +307,13 @@ it("opens an Introspection page: a link to carry on with, or a wait the page or 
 		const second = await openRequest(t, owner, first.request);
 		assert.equal(second.input.url, undefined, "the CLI has no page for this one");
 		await request(t, owner, {});
-		const [link, back, done, failed] = await results(t, owner, session);
+		const page = await openRequest(t, owner, second.request);
+		await fetch(page.input.url);
+		const left = await openRequest(t, owner, page.request);
+		await request(t, owner, {});
+		const [link, back, done, failed, returned, said] = await results(t, owner, session);
+		assert.deepEqual([returned, said], ["Answer: returned", "Answer: returned"]);
+		await assert.rejects(fetch(left.input.url), "answering here stops the CLI, not only its launcher");
 		assert.match(link!, /link/);
 		assert.equal((await entries(t, owner, session))[0].model[0].details.url, "http://127.0.0.1:1/open?--task=t-1");
 		assert.equal(back, "Answer: connected");
