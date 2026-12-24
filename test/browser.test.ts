@@ -1099,6 +1099,43 @@ describe("a project's Browserbase browser", () => {
     expect(agent.connects).toHaveLength(2);
   });
 
+  it("uses the browser service before anything that gives the browser itself", async () => {
+    const pi = createMockExtensionAPI();
+    const agent = agentModule();
+    const refused = {
+      connect: async () => {
+        throw new Error("CDP was used");
+      },
+    };
+    const service = "http://browser.introspection.internal:8889/v1/browser";
+    const register = (module: BrowserAgentModule) =>
+      registerBrowserTool(pi as never, {
+        env: { ...ENV, INTROSPECTION_TASK_BROWSER_SERVICE_URL: service },
+        loadAgent: async () => module,
+      });
+    register({
+      ...agent.module,
+      BrowserSession: refused,
+      RemoteBrowserSession: agent.module.BrowserSession,
+    });
+    await exec(pi, { command: "navigate", url: "https://app.example.com/" });
+    expect(agent.connects).toEqual([
+      {
+        endpoint: service,
+        options: { allowedDomains: ["app.example.com", "*.shop.test"] },
+      },
+    ]);
+
+    const older = createMockExtensionAPI();
+    registerBrowserTool(older as never, {
+      env: { ...ENV, INTROSPECTION_TASK_BROWSER_SERVICE_URL: service },
+      loadAgent: async () => agent.module,
+    });
+    await expect(exec(older, { command: "tabs" })).rejects.toThrow(
+      /cannot use this task's browser service/,
+    );
+  });
+
   it("refuses a provider it does not know", () => {
     expect(() =>
       resolveBrowserConfig({ INTROSPECTION_TASK_BROWSER_PROVIDER: "other" }),
