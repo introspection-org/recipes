@@ -47,8 +47,10 @@ export const BROWSER_TOOL_NAME = "browser";
  * sets beside `INTROSPECTION_TASK_CHANNEL_*`. Nothing here is a secret.
  */
 export interface BrowserConfig {
-  /** CDP endpoint of the task's browser sidecar; absent with `provider`. */
+  /** CDP endpoint of the task's browser sidecar; absent with `provider` or `serviceUrl`. */
   cdpUrl?: string;
+  /** The task's browser behind its service, which gives commands and no CDP; used before the others. */
+  serviceUrl?: string;
   /** The project's hosted browser, used in place of the sidecar. */
   provider?: "browserbase";
   allowedDomains: string[];
@@ -58,18 +60,23 @@ export function resolveBrowserConfig(
   env: NodeJS.ProcessEnv,
 ): BrowserConfig | null {
   const cdpUrl = env.INTROSPECTION_TASK_BROWSER_CDP_URL?.trim();
+  const serviceUrl = env.INTROSPECTION_TASK_BROWSER_SERVICE_URL?.trim();
   const provider = env.INTROSPECTION_TASK_BROWSER_PROVIDER?.trim();
   if (provider && provider !== "browserbase")
     throw new Error(
       `Unknown browser provider: ${provider} (INTROSPECTION_TASK_BROWSER_PROVIDER)`,
     );
-  if (!cdpUrl && !provider) return null;
+  if (!cdpUrl && !provider && !serviceUrl) return null;
   const allowedDomains = (env.INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS ?? "")
     .split(",")
     .map(normalizeDomain)
     .filter(Boolean);
   return {
-    ...(provider ? { provider: "browserbase" as const } : { cdpUrl }),
+    ...(serviceUrl
+      ? { serviceUrl }
+      : provider
+        ? { provider: "browserbase" as const }
+        : { cdpUrl }),
     allowedDomains,
   };
 }
@@ -119,7 +126,14 @@ export interface BrowserAgentModule {
   BrowserSession: {
     connect(
       endpoint: string,
-      options: { allowedDomains?: string[] },
+      options: { allowedDomains?: string[]; headers?: Record<string, string> },
+    ): Promise<BrowserSessionHandle>;
+  };
+  /** Absent from a browser-agent that predates browser services. */
+  RemoteBrowserSession?: {
+    connect(
+      endpoint: string,
+      options?: { allowedDomains?: string[]; headers?: Record<string, string> },
     ): Promise<BrowserSessionHandle>;
   };
   createBrowserTool(options: {
@@ -310,8 +324,25 @@ export function registerBrowserTool(
   };
   const connect = async (agent: BrowserAgentModule) => {
     const allowed = { allowedDomains: domains ?? [] };
-    if (!browserbase)
-      return agent.BrowserSession.connect(config!.cdpUrl!, allowed);
+    if (config?.serviceUrl) {
+      if (!agent.RemoteBrowserSession)
+        throw new Error(
+          "The runtime's browser-agent cannot use this task's browser service.",
+        );
+      const session = env.INTROSPECTION_TOKEN?.trim();
+      return agent.RemoteBrowserSession.connect(config.serviceUrl, {
+        ...allowed,
+        ...(session ? { headers: { Authorization: `Bearer ${session}` } } : {}),
+      });
+    }
+    if (!browserbase) {
+      // The developer's own Chrome, reached through the platform.
+      const token = env.INTROSPECTION_TASK_BROWSER_TOKEN?.trim();
+      return agent.BrowserSession.connect(config!.cdpUrl!, {
+        ...allowed,
+        ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+      });
+    }
     hosted = await browserbase.create(allowed.allowedDomains);
     try {
       return await agent.BrowserSession.connect(hosted.connectUrl, allowed);
@@ -331,7 +362,7 @@ export function registerBrowserTool(
       `[browser] recording: ${err instanceof Error ? err.message : String(err)}`,
     );
   const record = async (session: BrowserSessionHandle) => {
-    if (!options.recording || browserbase) return;
+    if (!options.recording || browserbase || config?.serviceUrl) return;
     const { dir, maskText } = options.recording;
     const id = randomUUID();
     try {
@@ -379,7 +410,7 @@ export function registerBrowserTool(
     (tool ??= (async () => {
       if (!config) {
         throw new Error(
-          "This task has no browser: neither INTROSPECTION_TASK_BROWSER_CDP_URL nor INTROSPECTION_TASK_BROWSER_PROVIDER is set.",
+          "This task has no browser: none of INTROSPECTION_TASK_BROWSER_SERVICE_URL, INTROSPECTION_TASK_BROWSER_CDP_URL and INTROSPECTION_TASK_BROWSER_PROVIDER is set.",
         );
       }
       if (domains?.length === 0) {

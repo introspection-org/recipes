@@ -119,11 +119,12 @@ other hosts itself, and page content leaves the platform.
 The host reads the browser from the task environment, beside
 `INTROSPECTION_TASK_CHANNEL_*`:
 
-| Variable                                     | Meaning                                                                                                                                    |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `INTROSPECTION_TASK_BROWSER_CDP_URL`         | CDP endpoint of the task's browser, loopback inside the sandbox. Absent, with no provider: the tool still registers and fails when called. |
-| `INTROSPECTION_TASK_BROWSER_PROVIDER`        | `browserbase` when the project's Browserbase account serves the browser, in place of the CDP endpoint.                                     |
-| `INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS` | Comma-separated platform allowlist.                                                                                                        |
+| Variable                                     | Meaning                                                                                                                                                                                                                                                                                                                    |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `INTROSPECTION_TASK_BROWSER_SERVICE_URL`     | The task's browser behind a service that takes the tool's commands and gives no DevTools access, for a browser that holds a person's sign-in. Used before the two below. Recipes does not record such a browser: the platform does, if the Recipe asks for it, from the first command and never while the person signs in. |
+| `INTROSPECTION_TASK_BROWSER_CDP_URL`         | CDP endpoint of the task's browser, loopback inside the sandbox. Absent, with no provider: the tool still registers and fails when called.                                                                                                                                                                                 |
+| `INTROSPECTION_TASK_BROWSER_PROVIDER`        | `browserbase` when the project's Browserbase account serves the browser, in place of the CDP endpoint.                                                                                                                                                                                                                     |
+| `INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS` | Comma-separated platform allowlist.                                                                                                                                                                                                                                                                                        |
 
 The page work lives in `@introspection-sdk/browser-agent`, which the runtime
 supplies; the Recipe does not depend on it. Hosts register the tool with
