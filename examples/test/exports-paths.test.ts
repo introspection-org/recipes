@@ -10,15 +10,22 @@ const read = (path: string) =>
 test("tsconfig paths are the root package's exports, at source", () => {
   const root = JSON.parse(read("../../package.json")) as {
     name: string;
-    exports: Record<string, { types: string }>;
+    exports: Record<string, { types: string } | string>;
   };
   const expected = Object.fromEntries(
-    Object.entries(root.exports).map(([subpath, entry]) => [
-      root.name + subpath.slice(1),
-      [
-        `../${entry.types.replace(/^\.\/dist\//, "src/").replace(/\.d\.ts$/, ".ts")}`,
-      ],
-    ]),
+    Object.entries(root.exports).flatMap(([subpath, entry]) =>
+      // A file such as icon.svg, which has no types.
+      typeof entry === "string"
+        ? []
+        : [
+            [
+              root.name + subpath.slice(1),
+              [
+                `../${entry.types.replace(/^\.\/dist\//, "src/").replace(/\.d\.ts$/, ".ts")}`,
+              ],
+            ],
+          ],
+    ),
   );
   const tsconfig = JSON.parse(
     read("../tsconfig.json")

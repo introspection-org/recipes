@@ -38,7 +38,8 @@
       "@introspection-ai/recipes/issues": ["../src/issues/index.ts"],
       "@introspection-ai/recipes/test-utils": ["../src/test-utils.ts"],
       "@introspection-ai/recipes/inspect": ["../src/inspect.ts"],
-      "@introspection-ai/recipes/suggestions": ["../src/recipe/suggestions.ts"]
+      "@introspection-ai/recipes/suggestions": ["../src/recipe/suggestions.ts"],
+      "@introspection-ai/recipes/roam": ["../src/roam/loader.ts"]
     }
   },
   "include": ["**/*.ts"],
