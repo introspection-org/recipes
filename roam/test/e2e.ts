@@ -77,7 +77,10 @@ export async function fakeCli() {
 	const folder = await mkdtemp(join(tmpdir(), "cli-"));
 	const path = join(folder, "introspection.mjs");
 	await writeFile(path, `#!${process.execPath}
+import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
+// Like npm's launcher: the CLI is a process of its own, and a signal to the launcher doesn't reach it.
+if (!process.env.FAKE_CLI) process.exit(spawnSync(process.execPath, process.argv.slice(1), { stdio: "inherit", env: { ...process.env, FAKE_CLI: "1" } }).status ?? 1);
 const args = process.argv.slice(2);
 if (args.includes("broken")) { console.error("Error: You are not logged in"); process.exit(1); }
 if (!args.includes("--wait")) { console.log("http://127.0.0.1:1/open?" + args[1] + "=" + args[2]); process.exit(0); }

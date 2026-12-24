@@ -29,8 +29,8 @@ export const Questions = arr(
 export const AskQuestions = recipesPlugin.request("ask", {
 	version: 1,
 	input: obj({ questions: Questions }),
-	/** Both by question header: the labels picked, and what the person typed. */
-	answer: obj({ answers: map(arr(str())), typed: opt(map(str())) }),
+	/** By question header: the labels picked, then what the person typed. Roam records this shape, so changing it (even dropping the unused `reply`) needs a new version and a migration. */
+	answer: obj({ answers: map(arr(str())), reply: opt(str()) }),
 	answeredBy: { atLeast: participant },
 	raisedBy: "agents",
 	workerRaise: true,
