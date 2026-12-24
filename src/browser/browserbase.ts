@@ -1,20 +1,18 @@
 import { egressCredentialLane } from "../egress.js";
+import type { BrowserProvider } from "./provider.js";
 
 const SESSIONS_URL = "https://api.browserbase.com/v1/sessions";
 const REQUEST_TIMEOUT_MS = 30_000;
 const ENDED_STATUSES = ["ERROR", "TIMED_OUT", "COMPLETED"];
 
-export interface BrowserbaseSession {
-  id: string;
-  /** A signed address: whoever holds it drives the browser. */
-  connectUrl: string;
-}
-
 /**
  * The project's Browserbase account, reached through its endpoint: the
  * sandbox's egress attaches the API key, which this process never holds.
  */
-export class Browserbase {
+export class Browserbase implements BrowserProvider {
+  readonly name = "browserbase";
+  readonly label = "Browserbase";
+
   constructor(
     private readonly env: NodeJS.ProcessEnv,
     private readonly fetchImpl: typeof fetch = (...args) =>
@@ -25,16 +23,16 @@ export class Browserbase {
    * Browserbase reads an entry as the host and its subdomains and holds only
    * top-level navigations to it, so the tool still checks each one.
    */
-  async create(allowedDomains: readonly string[]): Promise<BrowserbaseSession> {
+  async start({ allowedDomains }: { allowedDomains: readonly string[] }) {
     const hosts = [
       ...new Set(allowedDomains.map((entry) => entry.replace(/^\*\./, ""))),
     ];
     const session = (await this.request("creating a session", "", {
       browserSettings: hosts.length > 0 ? { allowedDomains: hosts } : {},
-    })) as Partial<BrowserbaseSession>;
+    })) as { id?: string; connectUrl?: string };
     if (!session.id || !session.connectUrl)
       throw new Error("Browserbase returned a session without a connect URL.");
-    return { id: session.id, connectUrl: session.connectUrl };
+    return { id: session.id, endpoint: session.connectUrl };
   }
 
   async ended(id: string): Promise<boolean> {
@@ -46,7 +44,7 @@ export class Browserbase {
   }
 
   /** Ends the session now, so it stops billing, rather than at its timeout. */
-  async release(id: string): Promise<void> {
+  async stop(id: string): Promise<void> {
     await this.request("releasing a session", `/${encodeURIComponent(id)}`, {
       status: "REQUEST_RELEASE",
     });

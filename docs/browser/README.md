@@ -98,6 +98,19 @@ driver is blocked, repeats invalid actions or spends its step budget, `run`
 stops and returns the trajectory; the agent continues from there with the other
 commands.
 
+## Starting and stopping
+
+The tool starts a browser with its first command, not with the session, and
+stops it when the session ends. An agent that never browses starts none. If the
+browser ends first, by its idle time or its provider's limit, the next command
+fails and says that its pages are gone; the one after starts another.
+
+Only starting and stopping differ between providers
+([`src/browser/provider.ts`](../../src/browser/provider.ts)). On Introspection
+the browser is a task: `POST /v1/tasks` with `kind: "browser"` starts it and
+`/archive` stops it. On Browserbase it is a session. Each result's `details.browser`
+names the `provider` and the browser's `id`, for a host that shows it live.
+
 ## Browserbase
 
 A project that adds an endpoint for `api.browserbase.com`, with its API key as
@@ -122,6 +135,7 @@ The host reads the browser from the task environment, beside
 | Variable                                     | Meaning                                                                                                                                                                                                         |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `INTROSPECTION_TASK_BROWSER_SERVICE_URL`     | The task's browser behind a service that takes the tool's commands and gives no DevTools access, for a browser that holds a person's sign-in. Used before the two below. Such a browser is never recorded.      |
+| `INTROSPECTION_TASK_BROWSER_ON_DEMAND`       | `true` when the browser behind the service is a task of its own, which the tool starts with its first command and archives when the session ends.                                                               |
 | `INTROSPECTION_TASK_BROWSER_CDP_URL`         | CDP endpoint of the task's browser, loopback inside the sandbox. Absent, with no provider: the tool still registers and fails when called.                                                                      |
 | `INTROSPECTION_TASK_BROWSER_PROVIDER`        | `browserbase` when the project's Browserbase account serves the browser, in place of the CDP endpoint.                                                                                                          |
 | `INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS` | Comma-separated platform allowlist.                                                                                                                                                                             |

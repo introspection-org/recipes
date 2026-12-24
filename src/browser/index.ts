@@ -10,7 +10,7 @@ import {
 } from "../command-parameters.js";
 import type { RecipeAgentDecisionConfig } from "../recipe/model.js";
 import { BROWSER_ARGUMENTS } from "./arguments.generated.js";
-import { Browserbase, type BrowserbaseSession } from "./browserbase.js";
+import { Browserbase } from "./browserbase.js";
 import {
   decisionModels,
   resolveDecisionModels,
@@ -18,6 +18,8 @@ import {
   type DecisionRegistry,
 } from "./decision.js";
 import { hostAllowed, intersectDomains, normalizeDomain } from "./domains.js";
+import { IntrospectionBrowser } from "./introspection.js";
+import type { BrowserProvider } from "./provider.js";
 import { writeRecordingChunk } from "./recording.js";
 
 export { hostAllowed, intersectDomains } from "./domains.js";
@@ -49,8 +51,10 @@ export const BROWSER_TOOL_NAME = "browser";
 export interface BrowserConfig {
   /** CDP endpoint of the task's browser sidecar; absent with `provider` or `serviceUrl`. */
   cdpUrl?: string;
-  /** The task's browser behind its service, which gives commands and no CDP; used before the others. */
+  /** Where the task's browser takes commands, giving no CDP; used before the others. */
   serviceUrl?: string;
+  /** The browser behind `serviceUrl` is a task the agent starts when it first needs one. */
+  onDemand?: boolean;
   /** The project's hosted browser, used in place of the sidecar. */
   provider?: "browserbase";
   allowedDomains: string[];
@@ -77,13 +81,28 @@ export function resolveBrowserConfig(
     env.INTROSPECTION_TASK_BROWSER_JEV_MANAGED?.trim() === "true";
   return {
     ...(serviceUrl
-      ? { serviceUrl }
+      ? {
+          serviceUrl,
+          ...(env.INTROSPECTION_TASK_BROWSER_ON_DEMAND?.trim() === "true"
+            ? { onDemand: true }
+            : {}),
+        }
       : provider
         ? { provider: "browserbase" as const }
         : { cdpUrl }),
     allowedDomains,
     jevManaged,
   };
+}
+
+/** A browser its provider started. */
+export interface BrowserProviderSession {
+  id: string;
+  /** A provider's own address is signed, and whoever holds it drives the browser. */
+  endpoint: string;
+  /** The endpoint takes commands and gives no CDP. */
+  commandsOnly?: boolean;
+  headers?: Record<string, string>;
 }
 
 /** The events of a browser-agent session this module reads. */
@@ -194,7 +213,7 @@ export interface RegisterBrowserToolOptions {
 /** Host surface used here, as for `channels`. */
 export interface BrowserToolHost {
   registerTool(...args: never[]): unknown;
-  /** Lets a hosted browser be released when the agent's session ends. */
+  /** Lets a browser this tool started be stopped when the agent's session ends. */
   on?(...args: never[]): unknown;
 }
 
@@ -316,47 +335,54 @@ export function registerBrowserTool(
 
   let tool:
     Promise<ReturnType<BrowserAgentModule["createBrowserTool"]>> | undefined;
-  const browserbase =
-    config?.provider === "browserbase"
+  const provider: BrowserProvider | undefined = config?.onDemand
+    ? new IntrospectionBrowser(env, config.serviceUrl!, options.fetch)
+    : config?.provider === "browserbase"
       ? new Browserbase(env, options.fetch)
       : undefined;
-  let hosted: BrowserbaseSession | undefined;
+  let started: BrowserProviderSession | undefined;
   const forget = () => {
     tool = undefined;
-    hosted = undefined;
+    started = undefined;
     tabList = undefined;
     leaving.clear();
   };
+  const running = (): Omit<BrowserProviderSession, "id"> => {
+    // The developer's own Chrome is reached through the platform, with a token of its own.
+    const token = (
+      config!.serviceUrl
+        ? env.INTROSPECTION_TOKEN
+        : env.INTROSPECTION_TASK_BROWSER_TOKEN
+    )?.trim();
+    return {
+      endpoint: (config!.serviceUrl ?? config!.cdpUrl)!,
+      commandsOnly: Boolean(config!.serviceUrl),
+      ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+    };
+  };
   const connect = async (agent: BrowserAgentModule) => {
     const allowed = { allowedDomains: domains ?? [] };
-    if (config?.serviceUrl) {
-      if (!agent.RemoteBrowserSession)
-        throw new Error(
-          "The runtime's browser-agent cannot use this task's browser service.",
-        );
-      const session = env.INTROSPECTION_TOKEN?.trim();
-      return agent.RemoteBrowserSession.connect(config.serviceUrl, {
-        ...allowed,
-        ...(session ? { headers: { Authorization: `Bearer ${session}` } } : {}),
-      });
-    }
-    if (!browserbase) {
-      // The developer's own Chrome, reached through the platform.
-      const token = env.INTROSPECTION_TASK_BROWSER_TOKEN?.trim();
-      return agent.BrowserSession.connect(config!.cdpUrl!, {
-        ...allowed,
-        ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
-      });
-    }
-    hosted = await browserbase.create(allowed.allowedDomains);
-    try {
-      return await agent.BrowserSession.connect(hosted.connectUrl, allowed);
-    } catch (err) {
-      // eslint-disable-next-line preserve-caught-error -- it may carry the signed address, a credential
+    if (config?.serviceUrl && !agent.RemoteBrowserSession)
       throw new Error(
-        `Could not connect to Browserbase session ${hosted.id}: ${(err as Error).message.replaceAll(hosted.connectUrl, "its connect URL")}`,
+        "The runtime's browser-agent cannot use this task's browser service.",
       );
-    }
+    started = await provider?.start(allowed);
+    const { endpoint, commandsOnly, headers } = started ?? running();
+    const session = commandsOnly
+      ? agent.RemoteBrowserSession!
+      : agent.BrowserSession;
+    const connecting = session.connect(endpoint, {
+      ...allowed,
+      ...(headers ? { headers } : {}),
+    });
+    if (!started || commandsOnly) return connecting;
+    const { id } = started;
+    return connecting.catch((err: unknown) => {
+      // Without its cause, which may carry the signed address, a credential.
+      throw new Error(
+        `Could not connect to ${provider!.label} session ${id}: ${(err as Error).message.replaceAll(endpoint, "its connect URL")}`,
+      );
+    });
   };
   // Of the call in progress: calls run one at a time.
   let deciding: DecisionModel[] = [];
@@ -367,7 +393,7 @@ export function registerBrowserTool(
       `[browser] recording: ${err instanceof Error ? err.message : String(err)}`,
     );
   const record = async (session: BrowserSessionHandle) => {
-    if (!options.recording || browserbase || config?.serviceUrl) return;
+    if (!options.recording || provider || config?.serviceUrl) return;
     const { dir, maskText } = options.recording;
     const id = randomUUID();
     try {
@@ -388,9 +414,9 @@ export function registerBrowserTool(
     }
   };
   const release = async () => {
-    const session = hosted;
+    const session = started;
     forget();
-    if (session) await browserbase?.release(session.id);
+    if (session) await provider?.stop(session.id);
   };
   if (options.recording)
     // The host hears of the settled turn only after this, so a sync then finds the file.
@@ -525,12 +551,12 @@ export function registerBrowserTool(
         );
       }
       const browser = await ready();
-      const session = hosted;
+      const session = started;
       const recovering = async (err: unknown): Promise<never> => {
-        if (session && (await browserbase!.ended(session.id))) {
-          if (hosted === session) forget();
+        if (session && (await provider!.ended(session.id))) {
+          if (started === session) forget();
           throw new Error(
-            "The hosted browser's session ended, and its pages with it; navigate to start a new one.",
+            "The browser's session ended, and its pages with it; navigate to start a new one.",
             { cause: err },
           );
         }
@@ -566,15 +592,15 @@ export function registerBrowserTool(
       const [left] = leaving;
       if (left) throw fenced(...left);
       const shown = toolResult(result);
-      // For the host's player, which finds the recording by it; not for the model.
-      return recorded
-        ? {
-            ...shown,
-            details: {
-              ...(shown.details as object),
-              browser_session: recorded.id,
-            },
-          }
+      // For the host, not the model: which recording, and which browser, a viewer shows.
+      const host = {
+        ...(recorded ? { browser_session: recorded.id } : {}),
+        ...(session
+          ? { browser: { provider: provider!.name, id: session.id } }
+          : {}),
+      };
+      return Object.keys(host).length > 0
+        ? { ...shown, details: { ...(shown.details as object), ...host } }
         : shown;
     },
   } as never);

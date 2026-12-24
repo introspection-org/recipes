@@ -1167,6 +1167,123 @@ describe("a project's Browserbase browser", () => {
     },
   );
 
+  describe("a browser task, started on demand", () => {
+    const service = "http://browser.introspection.internal/v1/browser/commands";
+    const ON_DEMAND = {
+      INTROSPECTION_TASK_BROWSER_SERVICE_URL: service,
+      INTROSPECTION_TASK_BROWSER_ON_DEMAND: "true",
+      INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS: "app.example.com",
+      INTROSPECTION_BASE_API_URL: "https://dp.example/",
+      INTROSPECTION_TOKEN: "locator",
+    };
+
+    function platform({ status = "running", error = "" } = {}) {
+      const requests: string[] = [];
+      const state = { status, error, up: true };
+      let created = 0;
+      const impl = (async (url: string, init: RequestInit) => {
+        expect(new Headers(init.headers).get("authorization")).toBe(
+          "Bearer locator",
+        );
+        if (url === service)
+          return new Response("{}", { status: state.up ? 200 : 503 });
+        requests.push(
+          `${init.method} ${url}${init.body ? ` ${init.body as string}` : ""}`,
+        );
+        if (url.endsWith("/archive"))
+          return new Response(null, { status: 204 });
+        const task = {
+          id: `b-${init.method === "GET" ? created : ++created}`,
+          status: state.status,
+          metadata: { error: state.error },
+        };
+        return Response.json(init.method === "GET" ? task : { task });
+      }) as unknown as typeof fetch;
+      return { requests, state, impl };
+    }
+
+    function onDemand(dp = platform(), agent = agentModule()) {
+      const pi = createMockExtensionAPI();
+      const module = {
+        ...agent.module,
+        RemoteBrowserSession: agent.module.BrowserSession,
+      };
+      registerBrowserTool(pi, {
+        env: ON_DEMAND,
+        loadAgent: async () => module,
+        fetch: dp.impl,
+      });
+      return { pi, dp, agent, module };
+    }
+
+    it("starts on the first command, names itself to the host, and is archived at the end", async () => {
+      const { pi, dp, agent } = onDemand();
+      expect(dp.requests).toEqual([]);
+
+      const first = (await exec(pi, { command: "observe" })) as {
+        content: Array<{ text: string }>;
+        details: { browser: { provider: string; id: string } };
+      };
+      await exec(pi, { command: "tabs" });
+      await pi.emitExtensionEvent({ type: "session_shutdown" } as never, {});
+
+      expect(first.details.browser).toEqual({
+        provider: "introspection",
+        id: "b-1",
+      });
+      expect(JSON.stringify(first.content)).not.toContain("b-1");
+      expect(dp.requests).toEqual([
+        'POST https://dp.example/v1/tasks {"kind":"browser"}',
+        "POST https://dp.example/v1/tasks/b-1/archive {}",
+      ]);
+      expect(agent.connects).toEqual([
+        {
+          endpoint: service,
+          options: {
+            allowedDomains: ["app.example.com"],
+            headers: { Authorization: "Bearer locator" },
+          },
+        },
+      ]);
+    });
+
+    it("says why a browser did not start", async () => {
+      const dp = platform({ status: "failed", error: "Browserbase is full" });
+      dp.state.up = false;
+      await expect(exec(onDemand(dp).pi, { command: "tabs" })).rejects.toThrow(
+        "The browser did not start: Browserbase is full",
+      );
+    });
+
+    it("starts another once the last one idled out", async () => {
+      const { pi, dp, module } = onDemand();
+      const create = module.createBrowserTool;
+      let gone = false;
+      module.createBrowserTool = (options) => {
+        const real = create(options);
+        return {
+          ...real,
+          async call(input) {
+            if (gone) throw new Error("the browser service answered 503");
+            return real.call(input);
+          },
+        };
+      };
+      await exec(pi, { command: "tabs" });
+      gone = true;
+      dp.state.status = "completed";
+      await expect(exec(pi, { command: "tabs" })).rejects.toThrow(
+        /session ended, and its pages with it/,
+      );
+      gone = false;
+      dp.state.status = "running";
+      const next = (await exec(pi, { command: "tabs" })) as {
+        details: { browser: { provider: string; id: string } };
+      };
+      expect(next.details.browser.id).toBe("b-2");
+    });
+  });
+
   it("refuses a provider it does not know", () => {
     expect(() =>
       resolveBrowserConfig({ INTROSPECTION_TASK_BROWSER_PROVIDER: "other" }),
