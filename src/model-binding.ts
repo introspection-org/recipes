@@ -16,6 +16,7 @@ import type {
   ModelRouteRequest,
 } from "@earendil-works/pi-coding-agent";
 import { expectedProviderEnvVars } from "./provider-env.js";
+import type { RecipeAgentDecisionConfig } from "./recipe/model.js";
 
 const AMBIENT_CREDENTIAL_SENTINEL = "<authenticated>";
 
@@ -260,6 +261,8 @@ export interface RecipeAgentModels {
 export async function resolveRecipeAgentModels(opts: {
   modelSpec: string;
   fallbacks?: readonly string[];
+  /** The agent's `ai.decision`, whose keys come from the registry too. */
+  decision?: RecipeAgentDecisionConfig;
   env: NodeJS.ProcessEnv;
   credentials?: CredentialStore;
   modelRegistry?: ModelRegistry;
@@ -295,16 +298,37 @@ export async function resolveRecipeAgentModels(opts: {
     }
   }
   if (found.length === 0) throw firstError;
-  if (found.length === 1)
-    return { models: [found[0]!.model], credentials: found[0]!.credentials };
+  const models = found.map(({ model }) => model);
+  const stores = new Map(
+    found.map(({ model, credentials }) => [model.provider, credentials]),
+  );
+  if (opts.modelRegistry && !opts.credentials)
+    await addDecisionCredentials(stores, opts.decision, opts.modelRegistry);
   return {
-    models: found.map(({ model }) => model),
-    credentials: new ProviderCredentialStores(
-      new Map(
-        found.map(({ model, credentials }) => [model.provider, credentials]),
-      ),
-    ),
+    models,
+    credentials:
+      stores.size === 1
+        ? found[0]!.credentials
+        : new ProviderCredentialStores(stores),
   };
+}
+
+/** A decision model with no key is left out: the session's start says which one it needs. */
+async function addDecisionCredentials(
+  stores: Map<string, CredentialStore>,
+  decision: RecipeAgentDecisionConfig | undefined,
+  registry: ModelRegistry,
+): Promise<void> {
+  if (!decision) return;
+  for (const spec of [decision.model, ...(decision.fallbacks ?? [])]) {
+    const provider = spec.slice(0, spec.indexOf("/"));
+    if (stores.has(provider)) continue;
+    const key = await registry.getApiKeyForProvider(provider);
+    if (!key) continue;
+    const store = new InMemoryCredentialStore();
+    await store.modify(provider, async () => ({ type: "api_key", key }));
+    stores.set(provider, store);
+  }
 }
 
 function sameModel(a: Model<Api>, b: Model<Api>): boolean {

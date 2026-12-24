@@ -185,11 +185,12 @@ const exec = (
   pi: ReturnType<typeof createMockExtensionAPI>,
   input: Record<string, unknown>,
   modelRegistry = registry(),
+  signal?: AbortSignal,
 ) =>
   tool(pi).execute(
     "call-1",
     input as never,
-    undefined as never,
+    signal as never,
     undefined as never,
     { modelRegistry } as never,
   );
@@ -1279,6 +1280,27 @@ describe("a project's Browserbase browser", () => {
       await expect(exec(onDemand(dp).pi, { command: "tabs" })).rejects.toThrow(
         "The browser did not start: Browserbase is full",
       );
+    });
+
+    it("archives a browser still starting when the turn is cancelled", async () => {
+      const { pi, dp } = onDemand();
+      dp.state.up = false;
+      const turn = new AbortController();
+      const waiting = exec(pi, { command: "tabs" }, undefined, turn.signal);
+      await vi.waitFor(() =>
+        expect(dp.requests.at(-1)).toBe("GET https://dp.example/v1/tasks/b-1"),
+      );
+      turn.abort();
+      await expect(waiting).rejects.toThrow(/abort/i);
+      expect(dp.requests.at(-1)).toBe(
+        "POST https://dp.example/v1/tasks/b-1/archive {}",
+      );
+
+      dp.state.up = true;
+      const next = (await exec(pi, { command: "tabs" })) as {
+        details: { browser: { id: string } };
+      };
+      expect(next.details.browser.id).toBe("b-2");
     });
 
     it("starts another once the last one idled out", async () => {
