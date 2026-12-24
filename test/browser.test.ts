@@ -26,6 +26,7 @@ import {
   resolveDecisionModels,
   type DecisionRegistry,
 } from "../src/browser/decision.js";
+import { IntrospectionBrowser } from "../src/browser/introspection.js";
 import { loadRecipeBrowser } from "../src/browser/module.js";
 import { browserRecordingsDir } from "../src/browser/recording.js";
 import { loadRecipeConnectors } from "../src/connector-tools.js";
@@ -33,6 +34,7 @@ import {
   readPiPackageManifest,
   validatePiPackageManifest,
 } from "../src/recipe/package.js";
+import type { Exchange } from "./helpers/browser-task-recording.js";
 import { createMockExtensionAPI } from "./helpers/mock-extension.js";
 
 const ENV = {
@@ -1303,6 +1305,48 @@ describe("a project's Browserbase browser", () => {
         "POST https://dp.example/v1/tasks/b-1/archive {}",
         'POST https://dp.example/v1/tasks {"kind":"browser"}',
       ]);
+    });
+
+    // Recorded by scripts/record-browser-task.mjs.
+    it("starts, reads and archives a browser as the platform really answers", async () => {
+      const left = JSON.parse(
+        readFileSync(
+          join(import.meta.dirname, "recordings/browser-task.json"),
+          "utf8",
+        ),
+      ) as Exchange[];
+      const id = (left[0]!.response as { task: { id: string } }).task.id;
+      vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 1_000 });
+      const browser = new IntrospectionBrowser(ON_DEMAND, (async (
+        input: string,
+        init: RequestInit,
+      ) => {
+        const url = input === service ? "browser" : new URL(input).pathname;
+        // Nothing listens until the recording has it answer.
+        if (url === "browser" && left[0]?.url !== url)
+          throw new TypeError("fetch failed");
+        const { status, response, ...sent } = left.shift()!;
+        expect({
+          method: init.method,
+          url,
+          ...(init.body ? { body: JSON.parse(init.body as string) } : {}),
+        }).toEqual(sent);
+        return new Response(response ? JSON.stringify(response) : null, {
+          status,
+        });
+      }) as unknown as typeof fetch);
+      try {
+        await expect(browser.start()).resolves.toMatchObject({
+          id,
+          endpoint: service,
+        });
+        await expect(browser.ended(id)).resolves.toBe(false);
+        await browser.stop(id);
+        await expect(browser.ended(id)).resolves.toBe(true);
+        expect(left).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("starts another once the last one idled out", async () => {

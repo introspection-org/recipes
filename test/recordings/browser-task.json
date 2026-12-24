@@ -1,0 +1,368 @@
+[
+  {
+    "method": "POST",
+    "status": 201,
+    "url": "/v1/tasks",
+    "body": {
+      "kind": "browser"
+    },
+    "response": {
+      "task": {
+        "created_at": "example",
+        "updated_at": "example",
+        "org_id": "00000000-0000-4000-8000-000000000001",
+        "project_id": "00000000-0000-4000-8000-000000000002",
+        "id": "00000000-0000-4000-8000-000000000003",
+        "title": "example",
+        "display_index": 0,
+        "status": "pending",
+        "kind": "browser",
+        "member_id": "00000000-0000-4000-8000-000000000004",
+        "routine_id": null,
+        "runtime_group_id": "00000000-0000-4000-8000-000000000005",
+        "runtime_id": "00000000-0000-4000-8000-000000000006",
+        "parent_task_id": "00000000-0000-4000-8000-000000000007",
+        "is_archived": false,
+        "started_at": null,
+        "completed_at": null,
+        "last_user_message_at": "example",
+        "metadata": {
+          "latest_run_id": "00000000-0000-4000-8000-000000000003",
+          "spawn_resolution": {
+            "contract": {
+              "kind": "image_baked",
+              "agent_name": "example",
+              "recipe_revision": null
+            },
+            "runtime_id": "00000000-0000-4000-8000-000000000006",
+            "recipe_browser": {
+              "profile": "example",
+              "commands": null,
+              "recording": "example",
+              "allowed_domains": ["example", "example", "example"]
+            },
+            "attribution_env": {
+              "OTEL_SERVICE_NAME": "example",
+              "INTROSPECTION_RECIPE_ID": "00000000-0000-4000-8000-000000000008",
+              "INTROSPECTION_RECIPE_REF": "example",
+              "INTROSPECTION_RUNTIME_ID": "00000000-0000-4000-8000-000000000006",
+              "INTROSPECTION_ENVIRONMENT": "example",
+              "INTROSPECTION_RECIPE_KIND": "example",
+              "INTROSPECTION_RUNTIME_KIND": "example",
+              "INTROSPECTION_RUNTIME_NAME": "example",
+              "INTROSPECTION_RUNTIME_GROUP_ID": "00000000-0000-4000-8000-000000000005"
+            },
+            "image_reference": null,
+            "recipe_sub_path": "example",
+            "recipe_resources": null,
+            "runtime_group_id": "00000000-0000-4000-8000-000000000005"
+          },
+          "bindings_required": false,
+          "runtime_environment": "example",
+          "idle_timeout_seconds": 0
+        },
+        "conversation_metadata": null,
+        "tags": [],
+        "agent": {
+          "sandbox_status": "example",
+          "session_id": null
+        }
+      },
+      "run": {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "task_id": "00000000-0000-4000-8000-000000000003",
+        "status": "pending",
+        "created_at": "example",
+        "updated_at": "example",
+        "error": null,
+        "completion_reason": null
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "status": 200,
+    "url": "/v1/tasks/00000000-0000-4000-8000-000000000003",
+    "response": {
+      "created_at": "example",
+      "updated_at": "example",
+      "org_id": "00000000-0000-4000-8000-000000000001",
+      "project_id": "00000000-0000-4000-8000-000000000002",
+      "id": "00000000-0000-4000-8000-000000000003",
+      "title": "example",
+      "display_index": 0,
+      "status": "queued",
+      "kind": "browser",
+      "member_id": "00000000-0000-4000-8000-000000000004",
+      "routine_id": null,
+      "runtime_group_id": "00000000-0000-4000-8000-000000000005",
+      "runtime_id": "00000000-0000-4000-8000-000000000006",
+      "parent_task_id": "00000000-0000-4000-8000-000000000007",
+      "is_archived": false,
+      "started_at": null,
+      "completed_at": null,
+      "last_user_message_at": "example",
+      "metadata": {
+        "invocation_id": "example",
+        "latest_run_id": "00000000-0000-4000-8000-000000000003",
+        "spawn_resolution": {
+          "contract": {
+            "kind": "image_baked",
+            "agent_name": "example",
+            "recipe_revision": null
+          },
+          "runtime_id": "00000000-0000-4000-8000-000000000006",
+          "recipe_browser": {
+            "profile": "example",
+            "commands": null,
+            "recording": "example",
+            "allowed_domains": ["example", "example", "example"]
+          },
+          "attribution_env": {
+            "OTEL_SERVICE_NAME": "example",
+            "INTROSPECTION_RECIPE_ID": "00000000-0000-4000-8000-000000000008",
+            "INTROSPECTION_RECIPE_REF": "example",
+            "INTROSPECTION_RUNTIME_ID": "00000000-0000-4000-8000-000000000006",
+            "INTROSPECTION_ENVIRONMENT": "example",
+            "INTROSPECTION_RECIPE_KIND": "example",
+            "INTROSPECTION_RUNTIME_KIND": "example",
+            "INTROSPECTION_RUNTIME_NAME": "example",
+            "INTROSPECTION_RUNTIME_GROUP_ID": "00000000-0000-4000-8000-000000000005"
+          },
+          "image_reference": null,
+          "recipe_sub_path": "example",
+          "recipe_resources": null,
+          "runtime_group_id": "00000000-0000-4000-8000-000000000005"
+        },
+        "workflow_version": 0,
+        "bindings_required": false,
+        "runtime_environment": "example",
+        "idle_timeout_seconds": 0
+      },
+      "conversation_metadata": null,
+      "tags": [],
+      "agent": null
+    }
+  },
+  {
+    "method": "GET",
+    "status": 200,
+    "url": "/v1/tasks/00000000-0000-4000-8000-000000000003",
+    "response": {
+      "created_at": "example",
+      "updated_at": "example",
+      "org_id": "00000000-0000-4000-8000-000000000001",
+      "project_id": "00000000-0000-4000-8000-000000000002",
+      "id": "00000000-0000-4000-8000-000000000003",
+      "title": "example",
+      "display_index": 0,
+      "status": "scheduled",
+      "kind": "browser",
+      "member_id": "00000000-0000-4000-8000-000000000004",
+      "routine_id": null,
+      "runtime_group_id": "00000000-0000-4000-8000-000000000005",
+      "runtime_id": "00000000-0000-4000-8000-000000000006",
+      "parent_task_id": "00000000-0000-4000-8000-000000000007",
+      "is_archived": false,
+      "started_at": null,
+      "completed_at": null,
+      "last_user_message_at": "example",
+      "metadata": {
+        "invocation_id": "example",
+        "latest_run_id": "00000000-0000-4000-8000-000000000003",
+        "agent_session_id": "00000000-0000-4000-8000-000000000009",
+        "spawn_resolution": {
+          "contract": {
+            "kind": "image_baked",
+            "agent_name": "example",
+            "recipe_revision": null
+          },
+          "runtime_id": "00000000-0000-4000-8000-000000000006",
+          "recipe_browser": {
+            "profile": "example",
+            "commands": null,
+            "recording": "example",
+            "allowed_domains": ["example", "example", "example"]
+          },
+          "attribution_env": {
+            "OTEL_SERVICE_NAME": "example",
+            "INTROSPECTION_RECIPE_ID": "00000000-0000-4000-8000-000000000008",
+            "INTROSPECTION_RECIPE_REF": "example",
+            "INTROSPECTION_RUNTIME_ID": "00000000-0000-4000-8000-000000000006",
+            "INTROSPECTION_ENVIRONMENT": "example",
+            "INTROSPECTION_RECIPE_KIND": "example",
+            "INTROSPECTION_RUNTIME_KIND": "example",
+            "INTROSPECTION_RUNTIME_NAME": "example",
+            "INTROSPECTION_RUNTIME_GROUP_ID": "00000000-0000-4000-8000-000000000005"
+          },
+          "image_reference": null,
+          "recipe_sub_path": "example",
+          "recipe_resources": null,
+          "runtime_group_id": "00000000-0000-4000-8000-000000000005"
+        },
+        "workflow_version": 0,
+        "bindings_required": false,
+        "runtime_environment": "example",
+        "idle_timeout_seconds": 0
+      },
+      "conversation_metadata": null,
+      "tags": [],
+      "agent": null
+    }
+  },
+  {
+    "method": "POST",
+    "status": 200,
+    "url": "browser",
+    "body": {
+      "command": "tabs",
+      "args": {}
+    }
+  },
+  {
+    "method": "GET",
+    "status": 200,
+    "url": "/v1/tasks/00000000-0000-4000-8000-000000000003",
+    "response": {
+      "created_at": "example",
+      "updated_at": "example",
+      "org_id": "00000000-0000-4000-8000-000000000001",
+      "project_id": "00000000-0000-4000-8000-000000000002",
+      "id": "00000000-0000-4000-8000-000000000003",
+      "title": "example",
+      "display_index": 0,
+      "status": "running",
+      "kind": "browser",
+      "member_id": "00000000-0000-4000-8000-000000000004",
+      "routine_id": null,
+      "runtime_group_id": "00000000-0000-4000-8000-000000000005",
+      "runtime_id": "00000000-0000-4000-8000-000000000006",
+      "parent_task_id": "00000000-0000-4000-8000-000000000007",
+      "is_archived": false,
+      "started_at": "example",
+      "completed_at": null,
+      "last_user_message_at": "example",
+      "metadata": {
+        "image_build": {
+          "launch": "example",
+          "image_reference": "example"
+        },
+        "invocation_id": "example",
+        "latest_run_id": "00000000-0000-4000-8000-000000000003",
+        "agent_session_id": "00000000-0000-4000-8000-000000000009",
+        "spawn_resolution": {
+          "contract": {
+            "kind": "image_baked",
+            "agent_name": "example",
+            "recipe_revision": null
+          },
+          "runtime_id": "00000000-0000-4000-8000-000000000006",
+          "recipe_browser": {
+            "profile": "example",
+            "commands": null,
+            "recording": "example",
+            "allowed_domains": ["example", "example", "example"]
+          },
+          "attribution_env": {
+            "OTEL_SERVICE_NAME": "example",
+            "INTROSPECTION_RECIPE_ID": "00000000-0000-4000-8000-000000000008",
+            "INTROSPECTION_RECIPE_REF": "example",
+            "INTROSPECTION_RUNTIME_ID": "00000000-0000-4000-8000-000000000006",
+            "INTROSPECTION_ENVIRONMENT": "example",
+            "INTROSPECTION_RECIPE_KIND": "example",
+            "INTROSPECTION_RUNTIME_KIND": "example",
+            "INTROSPECTION_RUNTIME_NAME": "example",
+            "INTROSPECTION_RUNTIME_GROUP_ID": "00000000-0000-4000-8000-000000000005"
+          },
+          "image_reference": null,
+          "recipe_sub_path": "example",
+          "recipe_resources": null,
+          "runtime_group_id": "00000000-0000-4000-8000-000000000005"
+        },
+        "workflow_version": 0,
+        "bindings_required": false,
+        "runtime_environment": "example",
+        "idle_timeout_seconds": 0
+      },
+      "conversation_metadata": null,
+      "tags": [],
+      "agent": null
+    }
+  },
+  {
+    "method": "POST",
+    "status": 204,
+    "url": "/v1/tasks/00000000-0000-4000-8000-000000000003/archive",
+    "body": {}
+  },
+  {
+    "method": "GET",
+    "status": 200,
+    "url": "/v1/tasks/00000000-0000-4000-8000-000000000003",
+    "response": {
+      "created_at": "example",
+      "updated_at": "example",
+      "org_id": "00000000-0000-4000-8000-000000000001",
+      "project_id": "00000000-0000-4000-8000-000000000002",
+      "id": "00000000-0000-4000-8000-000000000003",
+      "title": "example",
+      "display_index": 0,
+      "status": "cancelled",
+      "kind": "browser",
+      "member_id": "00000000-0000-4000-8000-000000000004",
+      "routine_id": null,
+      "runtime_group_id": "00000000-0000-4000-8000-000000000005",
+      "runtime_id": "00000000-0000-4000-8000-000000000006",
+      "parent_task_id": "00000000-0000-4000-8000-000000000007",
+      "is_archived": true,
+      "started_at": "example",
+      "completed_at": "example",
+      "last_user_message_at": "example",
+      "metadata": {
+        "image_build": {
+          "launch": "example",
+          "image_reference": "example"
+        },
+        "invocation_id": "example",
+        "latest_run_id": "00000000-0000-4000-8000-000000000003",
+        "agent_session_id": "00000000-0000-4000-8000-000000000009",
+        "spawn_resolution": {
+          "contract": {
+            "kind": "image_baked",
+            "agent_name": "example",
+            "recipe_revision": null
+          },
+          "runtime_id": "00000000-0000-4000-8000-000000000006",
+          "recipe_browser": {
+            "profile": "example",
+            "commands": null,
+            "recording": "example",
+            "allowed_domains": ["example", "example", "example"]
+          },
+          "attribution_env": {
+            "OTEL_SERVICE_NAME": "example",
+            "INTROSPECTION_RECIPE_ID": "00000000-0000-4000-8000-000000000008",
+            "INTROSPECTION_RECIPE_REF": "example",
+            "INTROSPECTION_RUNTIME_ID": "00000000-0000-4000-8000-000000000006",
+            "INTROSPECTION_ENVIRONMENT": "example",
+            "INTROSPECTION_RECIPE_KIND": "example",
+            "INTROSPECTION_RUNTIME_KIND": "example",
+            "INTROSPECTION_RUNTIME_NAME": "example",
+            "INTROSPECTION_RUNTIME_GROUP_ID": "00000000-0000-4000-8000-000000000005"
+          },
+          "image_reference": null,
+          "recipe_sub_path": "example",
+          "recipe_resources": null,
+          "runtime_group_id": "00000000-0000-4000-8000-000000000005"
+        },
+        "workflow_version": 0,
+        "bindings_required": false,
+        "runtime_environment": "example",
+        "idle_timeout_seconds": 0
+      },
+      "conversation_metadata": null,
+      "tags": [],
+      "agent": null
+    }
+  }
+]
