@@ -1,0 +1,923 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+import {
+  BROWSER_COMMANDS,
+  createBrowserExtension,
+  hostAllowed,
+  intersectDomains,
+  registerBrowserTool,
+  resolveBrowserConfig,
+  type BrowserAgentModule,
+  type BrowserSessionEvent,
+} from "../src/browser/index.js";
+import { loadRecipeConnectors } from "../src/connector-tools.js";
+import {
+  readPiPackageManifest,
+  validatePiPackageManifest,
+} from "../src/recipe/package.js";
+import { createMockExtensionAPI } from "./helpers/mock-extension.js";
+
+const ENV = {
+  INTROSPECTION_TASK_BROWSER_CDP_URL: "http://127.0.0.1:9222",
+  INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS: "app.example.com, *.shop.test",
+};
+
+/**
+ * Stands in for the runtime-supplied `@introspection-sdk/browser-agent`, whose
+ * own suite drives real Chromium. This records what the tool asks of it.
+ */
+function agentModule(
+  open: Array<{ tab_id: string; url: string }> = [
+    { tab_id: "tab_1", url: "about:blank" },
+  ],
+) {
+  const calls: Record<string, unknown>[] = [];
+  const connects: Array<{ endpoint: string; options: unknown }> = [];
+  const jev: unknown[] = [];
+  const listeners: Array<(event: BrowserSessionEvent) => void> = [];
+  // The first is the active one.
+  const tabs = new Map(open.map((tab) => [tab.tab_id, tab.url]));
+  const emit = (event: BrowserSessionEvent) => {
+    if ("url" in event && event.tab_id && event.url)
+      tabs.set(event.tab_id, event.url);
+    for (const listener of listeners) listener(event);
+  };
+  let toolOptions:
+    Parameters<BrowserAgentModule["createBrowserTool"]>[0] | undefined;
+  const module: BrowserAgentModule = {
+    BrowserSession: {
+      async connect(endpoint, options) {
+        connects.push({ endpoint, options });
+        return {
+          onEvent(listener) {
+            listeners.push(listener);
+            return () => undefined;
+          },
+          tabList: async () =>
+            [...tabs].map(([tab_id, url], i) => ({
+              tab_id,
+              url,
+              active: i === 0,
+            })),
+        };
+      },
+    },
+    createBrowserTool(options) {
+      toolOptions = options;
+      return {
+        commands: options.commands ?? [],
+        async call(input) {
+          calls.push(input);
+          if (input.command === "navigate") {
+            await options.validateTarget?.(input.url as string);
+            const { pathname } = new URL(input.url as string);
+            emit({
+              type: "page.navigated",
+              tab_id: (input.tab_id as string | undefined) ?? "tab_1",
+              url:
+                pathname === "/redirect-out"
+                  ? "https://other.test/redirected"
+                  : (input.url as string),
+            });
+          }
+          // A link, form or redirect: the page leaves without navigate.
+          if (input.element === "el_link_out")
+            emit({
+              type: "page.navigated",
+              tab_id: "tab_1",
+              url: "https://other.test/landing",
+            });
+          if (input.command === "screenshot")
+            return {
+              mime_type: "image/jpeg",
+              data: "AAAA",
+              width: 800,
+              height: 600,
+            };
+          if (input.command === "observe")
+            return {
+              url: "https://app.example.com",
+              elements: [],
+              screenshot: "BBBB",
+            };
+          if (input.command === "run")
+            return { status: "done", drivers: options.drivers?.(input) };
+          return { ok: true, echo: input };
+        },
+      };
+    },
+    JevDriver: class {
+      constructor(opts: unknown) {
+        jev.push(opts);
+      }
+    } as unknown as BrowserAgentModule["JevDriver"],
+  };
+  return {
+    module,
+    calls,
+    connects,
+    jev,
+    emit,
+    toolOptions: () => toolOptions,
+  };
+}
+
+const tool = (pi: ReturnType<typeof createMockExtensionAPI>) =>
+  pi.tools.get("browser")!;
+const exec = (
+  pi: ReturnType<typeof createMockExtensionAPI>,
+  input: Record<string, unknown>,
+) =>
+  tool(pi).execute(
+    "call-1",
+    input as never,
+    undefined as never,
+    undefined as never,
+    undefined as never,
+  );
+
+describe("resolveBrowserConfig", () => {
+  it("reads the INTROSPECTION_TASK_BROWSER_* contract", () => {
+    expect(resolveBrowserConfig({})).toBeNull();
+    expect(
+      resolveBrowserConfig({ INTROSPECTION_TASK_BROWSER_CDP_URL: "  " }),
+    ).toBeNull();
+    expect(
+      resolveBrowserConfig({
+        ...ENV,
+        INTROSPECTION_TASK_BROWSER_JEV_URL: "http://api.typesafe.ai",
+      }),
+    ).toEqual({
+      cdpUrl: "http://127.0.0.1:9222",
+      allowedDomains: ["app.example.com", "*.shop.test"],
+      jevUrl: "http://api.typesafe.ai",
+      jevManaged: false,
+    });
+  });
+
+  it("matches hosts and wildcards", () => {
+    expect(hostAllowed("https://x.test", [])).toBe(true);
+    expect(hostAllowed("https://eu.shop.test/a", ["*.shop.test"])).toBe(true);
+    expect(hostAllowed("https://evilshop.test/", ["*.shop.test"])).toBe(false);
+    expect(hostAllowed("nope", ["a.test"])).toBe(false);
+  });
+
+  it("does not admit the apex through a wildcard", () => {
+    expect(hostAllowed("https://shop.test/", ["*.shop.test"])).toBe(false);
+    expect(hostAllowed("https://shop.test./", ["*.shop.test"])).toBe(false);
+    expect(
+      hostAllowed("https://shop.test/", ["*.shop.test", "shop.test"]),
+    ).toBe(true);
+  });
+
+  it("matches entries case- and whitespace-insensitively", () => {
+    expect(hostAllowed("https://APP.example.com/", [" App.Example.COM "])).toBe(
+      true,
+    );
+    expect(hostAllowed("https://eu.shop.test./", ["*.SHOP.test."])).toBe(true);
+  });
+});
+
+describe("browser tool", () => {
+  it("registers one tool whose schema covers the allowed commands only", () => {
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, { env: ENV, commands: ["observe", "act"] });
+    const params = tool(pi).parameters as {
+      anyOf: Array<{ properties: { command: { const: string } } }>;
+    };
+    expect(params.anyOf.map((v) => v.properties.command.const)).toEqual([
+      "observe",
+      "act",
+    ]);
+    expect(tool(pi).description).toContain("untrusted data");
+  });
+
+  it("offers run only when the platform provides a Jev route", () => {
+    const without = createMockExtensionAPI();
+    registerBrowserTool(without, { env: ENV });
+    const commands = (p: typeof without) =>
+      (
+        tool(p).parameters as {
+          anyOf: Array<{ properties: { command: { const: string } } }>;
+        }
+      ).anyOf.map((v) => v.properties.command.const);
+    expect(commands(without)).not.toContain("run");
+    expect(() =>
+      registerBrowserTool(createMockExtensionAPI(), {
+        env: ENV,
+        commands: ["run"],
+      }),
+    ).toThrow(/Unsupported browser command: run/);
+
+    const withJev = createMockExtensionAPI();
+    registerBrowserTool(withJev, {
+      env: {
+        ...ENV,
+        INTROSPECTION_TASK_BROWSER_JEV_URL: "http://api.typesafe.ai",
+      },
+    });
+    expect(commands(withJev)).toEqual([...BROWSER_COMMANDS]);
+  });
+
+  it("rejects unknown commands and registers nothing for an empty allowlist", () => {
+    expect(() =>
+      registerBrowserTool(createMockExtensionAPI(), {
+        env: ENV,
+        commands: ["teleport"],
+      }),
+    ).toThrow(/Unknown browser command/);
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, { env: ENV, commands: [] });
+    expect(pi.tools.has("browser")).toBe(false);
+  });
+
+  it("connects lazily, once, and dispatches every call through the agent package", async () => {
+    const agent = agentModule();
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, { env: ENV, loadAgent: async () => agent.module });
+    expect(agent.connects).toHaveLength(0);
+
+    const acted = (await exec(pi, {
+      command: "act",
+      element: "el_a_1",
+      action: "click",
+    })) as {
+      details: { ok: boolean };
+    };
+    expect(acted.details.ok).toBe(true);
+    await exec(pi, { command: "tabs" });
+    expect(agent.connects).toEqual([
+      {
+        endpoint: "http://127.0.0.1:9222",
+        options: { allowedDomains: ["app.example.com", "*.shop.test"] },
+      },
+    ]);
+    await exec(pi, { command: "press", keys: ["ArrowLeft", "Space"] });
+    await exec(pi, { command: "act", action: "click", x: 10, y: 20 });
+    expect(agent.calls.map((c) => c.command)).toEqual([
+      "act",
+      "tabs",
+      "press",
+      "act",
+    ]);
+  });
+
+  it("returns screenshots as image content", async () => {
+    const agent = agentModule();
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, { env: ENV, loadAgent: async () => agent.module });
+    const shot = (await exec(pi, { command: "screenshot" })) as {
+      content: Array<{ type: string; data?: string }>;
+    };
+    expect(shot.content).toEqual([
+      { type: "image", data: "AAAA", mimeType: "image/jpeg" },
+      { type: "text", text: "800x600 pixels" },
+    ]);
+    const observed = (await exec(pi, { command: "observe" })) as {
+      content: Array<{ type: string }>;
+      details: object;
+    };
+    expect(observed.content.map((c) => c.type)).toEqual(["image", "text"]);
+    expect(observed.details).not.toHaveProperty("screenshot");
+  });
+
+  it("validates arguments against the command schema", async () => {
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, {
+      env: ENV,
+      loadAgent: async () => agentModule().module,
+    });
+    await expect(
+      exec(pi, { command: "act", element: "el_a_1" }),
+    ).rejects.toThrow(/follow the command schema/);
+    await expect(exec(pi, { command: "observe", bogus: 1 })).rejects.toThrow(
+      /follow the command schema/,
+    );
+    await expect(exec(pi, { command: "press", keys: [] })).rejects.toThrow(
+      /follow the command schema/,
+    );
+  });
+
+  it("requires act to name an element, or both x and y to click", async () => {
+    const agent = agentModule();
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, { env: ENV, loadAgent: async () => agent.module });
+    for (const input of [
+      { command: "act", action: "click" },
+      { command: "act", action: "click", x: 10 },
+      { command: "act", action: "click", y: 20 },
+      { command: "act", action: "type", text: "hi", x: 10, y: 20 },
+      { command: "act", action: "click", element: "el_a_1", x: 10, y: 20 },
+    ]) {
+      await expect(exec(pi, input), JSON.stringify(input)).rejects.toThrow(
+        /follow the command schema/,
+      );
+    }
+    expect(agent.calls).toEqual([]);
+    await exec(pi, { command: "act", action: "click", x: 10, y: 20 });
+    await exec(pi, { command: "act", action: "type", element: "el_a_1" });
+    expect(agent.calls).toHaveLength(2);
+    const act = (
+      tool(pi).parameters as {
+        anyOf: Array<{
+          properties: { command: { const: string } };
+          anyOf?: unknown;
+        }>;
+      }
+    ).anyOf.find((variant) => variant.properties.command.const === "act");
+    expect(act?.anyOf).toBeDefined();
+  });
+
+  it("never navigates to the apex a Recipe's wildcard leaves out", async () => {
+    const agent = agentModule();
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, {
+      env: {
+        ...ENV,
+        INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS: "shop.test,*.shop.test",
+      },
+      allowedDomains: ["*.SHOP.test"],
+      loadAgent: async () => agent.module,
+    });
+    await exec(pi, { command: "navigate", url: "https://eu.shop.test/" });
+    await expect(
+      exec(pi, { command: "navigate", url: "https://shop.test/" }),
+    ).rejects.toThrow(/outside this Recipe's allowed domains/);
+  });
+
+  it("applies the Recipe's allowed domains on navigate", async () => {
+    const agent = agentModule();
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, {
+      env: ENV,
+      allowedDomains: ["app.example.com"],
+      loadAgent: async () => agent.module,
+    });
+    await exec(pi, { command: "navigate", url: "https://app.example.com/a" });
+    await expect(
+      exec(pi, { command: "navigate", url: "https://other.test/" }),
+    ).rejects.toThrow(/outside this Recipe's allowed domains/);
+  });
+
+  it("configures the session with the hosts both the platform and the Recipe allow", async () => {
+    const agent = agentModule();
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, {
+      env: {
+        ...ENV,
+        INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS:
+          "app.example.com,other.test,*.shop.test,*.cdn.test",
+      },
+      allowedDomains: [
+        "APP.example.com",
+        "eu.shop.test",
+        "*.cdn.test",
+        "x.test",
+      ],
+      loadAgent: async () => agent.module,
+    });
+    await exec(pi, { command: "tabs" });
+    expect(agent.connects[0]!.options).toEqual({
+      allowedDomains: ["app.example.com", "eu.shop.test", "*.cdn.test"],
+    });
+  });
+
+  it("intersects wildcards to the narrower entry, never the apex", () => {
+    expect(intersectDomains(["*.example.com"], ["*.eu.example.com"])).toEqual([
+      "*.eu.example.com",
+    ]);
+    expect(intersectDomains(["*.eu.example.com"], ["*.example.com"])).toEqual([
+      "*.eu.example.com",
+    ]);
+    expect(intersectDomains(["*.example.com"], ["example.com"])).toEqual([]);
+    expect(intersectDomains(["example.com"], ["*.example.com"])).toEqual([]);
+    expect(intersectDomains([], ["a.test"])).toEqual(["a.test"]);
+    expect(intersectDomains(["a.test"], undefined)).toEqual(["a.test"]);
+    expect(intersectDomains([], undefined)).toBeUndefined();
+  });
+
+  it("fails closed when no host is allowed by both", async () => {
+    const agent = agentModule();
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, {
+      env: ENV,
+      allowedDomains: ["other.test"],
+      loadAgent: async () => agent.module,
+    });
+    await expect(exec(pi, { command: "tabs" })).rejects.toThrow(
+      /No host is in both/,
+    );
+    expect(agent.connects).toEqual([]);
+  });
+
+  it("refuses to read past a click that left the Recipe's domains", async () => {
+    const agent = agentModule();
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, {
+      env: {
+        ...ENV,
+        INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS:
+          "app.example.com,other.test",
+      },
+      allowedDomains: ["app.example.com"],
+      loadAgent: async () => agent.module,
+    });
+    await exec(pi, { command: "navigate", url: "https://app.example.com/" });
+    await expect(
+      exec(pi, { command: "act", action: "click", element: "el_link_out" }),
+    ).rejects.toThrow(/Tab tab_1 is outside this Recipe's allowed domains/);
+    await expect(exec(pi, { command: "observe" })).rejects.toThrow(
+      /navigate it to an allowed URL/,
+    );
+    await exec(pi, { command: "tabs" });
+    // Already outside, and an allowed URL that redirects out again.
+    await expect(
+      exec(pi, {
+        command: "navigate",
+        url: "https://app.example.com/redirect-out",
+      }),
+    ).rejects.toThrow(/other\.test\/redirected/);
+    await exec(pi, { command: "navigate", url: "https://app.example.com/b" });
+    await exec(pi, { command: "observe" });
+    expect(agent.calls.map((c) => c.command)).toEqual([
+      "navigate",
+      "act",
+      "tabs",
+      "navigate",
+      "navigate",
+      "observe",
+    ]);
+  });
+
+  it("refuses a tab that was already open outside the Recipe's domains", async () => {
+    const agent = agentModule([
+      { tab_id: "tab_1", url: "https://other.test/private" },
+      { tab_id: "tab_2", url: "https://app.example.com/" },
+    ]);
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, {
+      env: ENV,
+      allowedDomains: ["app.example.com"],
+      loadAgent: async () => agent.module,
+    });
+    await expect(exec(pi, { command: "observe" })).rejects.toThrow(
+      /Tab tab_1 is outside this Recipe's allowed domains/,
+    );
+    await expect(
+      exec(pi, { command: "screenshot", tab_id: "tab_1" }),
+    ).rejects.toThrow(/other\.test\/private/);
+    // Someone's other tabs do not stop work in an allowed one.
+    await exec(pi, { command: "observe", tab_id: "tab_2" });
+    await exec(pi, { command: "navigate", url: "https://app.example.com/b" });
+    await exec(pi, { command: "observe" });
+    expect(agent.calls.map((c) => c.command)).toEqual([
+      "observe",
+      "navigate",
+      "observe",
+    ]);
+  });
+
+  it("refuses a session that cannot report navigations when domains are narrowed", async () => {
+    const agent = agentModule();
+    agent.module.BrowserSession.connect = async () => ({});
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, {
+      env: ENV,
+      allowedDomains: ["app.example.com"],
+      loadAgent: async () => agent.module,
+    });
+    await expect(exec(pi, { command: "tabs" })).rejects.toThrow(
+      /reports no navigations/,
+    );
+  });
+
+  it("builds a Jev driver per run with the caller's inputs, through the platform route", async () => {
+    const agent = agentModule();
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, {
+      env: {
+        ...ENV,
+        INTROSPECTION_TASK_BROWSER_JEV_URL: "http://api.typesafe.ai",
+        INTROSPECTION_TOKEN: "locator",
+      },
+      loadAgent: async () => agent.module,
+    });
+    await exec(pi, {
+      command: "run",
+      goal: "Design stays in Lisbon",
+      inputs: { Destination: "Lisbon" },
+    });
+    expect(agent.jev).toEqual([
+      expect.objectContaining({
+        baseUrl: "http://api.typesafe.ai",
+        apiKey: "locator",
+        slots: { Destination: "Lisbon" },
+      }),
+    ]);
+  });
+
+  it("never gives the driver a page outside the allowed domains", async () => {
+    const agent = agentModule();
+    const seen: string[] = [];
+    agent.module.JevDriver = class {
+      async decide({ observation }: { observation: { url: string } }) {
+        seen.push(observation.url);
+        return { op: "click" };
+      }
+    };
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, {
+      env: {
+        ...ENV,
+        INTROSPECTION_TASK_BROWSER_JEV_URL: "http://api.typesafe.ai",
+      },
+      loadAgent: async () => agent.module,
+    });
+    await exec(pi, { command: "tabs" });
+    const [driver] = agent.toolOptions()!.drivers!({ goal: "g" });
+    const decide = (url: string) => driver!.decide({ observation: { url } });
+    expect(await decide("https://app.example.com/a")).toEqual({ op: "click" });
+    expect(await decide("https://other.test/private")).toMatchObject({
+      op: "blocked",
+      reason: expect.stringContaining("outside this Recipe's allowed domains"),
+    });
+    expect(seen).toEqual(["https://app.example.com/a"]);
+  });
+
+  it("marks Jev usage as managed only when the platform says the gateway pays for it", async () => {
+    const byok = (env: NodeJS.ProcessEnv) => {
+      const agent = agentModule();
+      const pi = createMockExtensionAPI();
+      registerBrowserTool(pi, {
+        env: {
+          ...ENV,
+          INTROSPECTION_TASK_BROWSER_JEV_URL: "http://api.typesafe.ai",
+          ...env,
+        },
+        loadAgent: async () => agent.module,
+      });
+      return exec(pi, { command: "run", goal: "g" }).then(() => {
+        const opts = agent.jev[0] as {
+          telemetry: { attributes: () => Record<string, unknown> };
+        };
+        return opts.telemetry.attributes()["introspection.byok"];
+      });
+    };
+    expect(await byok({ INTROSPECTION_TASK_BROWSER_JEV_MANAGED: "true" })).toBe(
+      false,
+    );
+    expect(
+      await byok({ INTROSPECTION_TASK_BROWSER_JEV_MANAGED: "false" }),
+    ).toBe(true);
+    expect(await byok({})).toBe(true);
+  });
+
+  it("fails calls, not the session, when the task has no browser, and retries loading", async () => {
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, { env: {} });
+    await expect(exec(pi, { command: "tabs" })).rejects.toThrow(
+      /This task has no browser/,
+    );
+
+    let attempts = 0;
+    const agent = agentModule();
+    const flaky = createMockExtensionAPI();
+    registerBrowserTool(flaky, {
+      env: ENV,
+      loadAgent: async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error("not yet");
+        return agent.module;
+      },
+    });
+    await expect(exec(flaky, { command: "tabs" })).rejects.toThrow("not yet");
+    await exec(flaky, { command: "tabs" });
+    expect(attempts).toBe(2);
+  });
+
+  it("explains a missing agent package", async () => {
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, { env: ENV });
+    await expect(exec(pi, { command: "tabs" })).rejects.toThrow(
+      /@introspection-sdk\/browser-agent/,
+    );
+  });
+
+  it("installs only when the agent selected the tool", () => {
+    const skipped = createMockExtensionAPI();
+    createBrowserExtension({ tools: [], env: ENV })(skipped);
+    expect(skipped.tools.has("browser")).toBe(false);
+    const installed = createMockExtensionAPI();
+    createBrowserExtension({ tools: ["browser"], env: ENV })(installed);
+    expect(installed.tools.has("browser")).toBe(true);
+  });
+});
+
+describe("a project's Browserbase browser", () => {
+  const HOSTED = {
+    INTROSPECTION_TASK_BROWSER_PROVIDER: "browserbase",
+    INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS: "app.example.com,*.shop.test",
+    INTROSPECTION_EGRESS_PROXY_NATIVE: "1",
+    INTROSPECTION_TOKEN: "locator-1",
+  };
+  const CONNECT_URL = "wss://connect.usw2.browserbase.com/?signingKey=s3cret";
+
+  function account(overrides: { status?: string; create?: Response } = {}) {
+    const requests: Array<{
+      method: string;
+      path: string;
+      key: string | null;
+      body?: unknown;
+    }> = [];
+    let created = 0;
+    const impl = (async (url: string, init: RequestInit) => {
+      const method = init.method!;
+      const path = new URL(url).pathname;
+      requests.push({
+        method,
+        path,
+        key: new Headers(init.headers).get("x-bb-api-key"),
+        ...(init.body ? { body: JSON.parse(init.body as string) } : {}),
+      });
+      if (method === "GET")
+        return Response.json({ status: overrides.status ?? "RUNNING" });
+      if (path !== "/v1/sessions") return Response.json({});
+      created += 1;
+      return (
+        overrides.create ??
+        Response.json({ id: `bb-${created}`, connectUrl: CONNECT_URL })
+      );
+    }) as unknown as typeof fetch;
+    return { requests, impl };
+  }
+
+  function hostedTool(
+    env: Record<string, string> = HOSTED,
+    bb = account(),
+    agent = agentModule(),
+  ) {
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, {
+      env,
+      loadAgent: async () => agent.module,
+      fetch: bb.impl,
+    });
+    return { pi, bb, agent };
+  }
+
+  it("creates one session on first use and releases it when the agent's session ends", async () => {
+    const { pi, bb, agent } = hostedTool();
+    expect(bb.requests).toEqual([]);
+
+    await exec(pi, { command: "tabs" });
+    await exec(pi, { command: "tabs" });
+
+    expect(agent.connects).toEqual([
+      {
+        endpoint: CONNECT_URL,
+        options: { allowedDomains: ["app.example.com", "*.shop.test"] },
+      },
+    ]);
+    await pi.emitExtensionEvent({ type: "session_shutdown" } as never, {});
+    await pi.emitExtensionEvent({ type: "session_shutdown" } as never, {});
+    expect(bb.requests).toEqual([
+      {
+        method: "POST",
+        path: "/v1/sessions",
+        key: null,
+        body: {
+          browserSettings: { allowedDomains: ["app.example.com", "shop.test"] },
+        },
+      },
+      {
+        method: "POST",
+        path: "/v1/sessions/bb-1",
+        key: null,
+        body: { status: "REQUEST_RELEASE" },
+      },
+    ]);
+  });
+
+  it("sends the session locator where the provider lane swaps it for the key", async () => {
+    const { pi, bb } = hostedTool({
+      ...HOSTED,
+      INTROSPECTION_EGRESS_PROXY_NATIVE: "",
+      INTROSPECTION_EGRESS_URL: "http://egress.test",
+    });
+    await exec(pi, { command: "tabs" });
+    expect(bb.requests[0]!.key).toBe("locator-1");
+  });
+
+  it("reaches Browserbase only through an egress that holds the key", async () => {
+    const { pi, bb } = hostedTool({
+      INTROSPECTION_TASK_BROWSER_PROVIDER: "browserbase",
+    });
+    await expect(exec(pi, { command: "tabs" })).rejects.toThrow(
+      /needs the Introspection cloud egress/,
+    );
+    expect(bb.requests).toEqual([]);
+  });
+
+  it("reports what Browserbase refused", async () => {
+    const { pi } = hostedTool(
+      HOSTED,
+      account({ create: new Response("no such key", { status: 401 }) }),
+    );
+    await expect(exec(pi, { command: "tabs" })).rejects.toThrow(
+      "Browserbase answered 401 when creating a session: no such key",
+    );
+  });
+
+  it("releases a session it cannot connect to, without repeating the signed address", async () => {
+    const agent = agentModule();
+    agent.module.BrowserSession.connect = async (endpoint) => {
+      throw new Error(`socket closed: ${endpoint}`);
+    };
+    const { pi, bb } = hostedTool(HOSTED, account(), agent);
+    const failure = await exec(pi, { command: "tabs" }).then(
+      () => undefined,
+      (err: Error) => err,
+    );
+    expect(failure?.message).toBe(
+      "Could not connect to Browserbase session bb-1: socket closed: its connect URL",
+    );
+    expect(failure?.cause).toBeUndefined();
+    expect(bb.requests.at(-1)).toMatchObject({ path: "/v1/sessions/bb-1" });
+  });
+
+  it.each([
+    ["TIMED_OUT", /session ended/, 2],
+    ["RUNNING", /element is stale/, 1],
+  ])(
+    "after a failed call, starts again only if the session is over (%s)",
+    async (status, message, connections) => {
+      const agent = agentModule();
+      const create = agent.module.createBrowserTool;
+      let fail = true;
+      agent.module.createBrowserTool = (options) => {
+        const real = create(options);
+        return {
+          ...real,
+          async call(input) {
+            if (fail) throw new Error("element is stale");
+            return real.call(input);
+          },
+        };
+      };
+      const { pi } = hostedTool(HOSTED, account({ status }), agent);
+      await expect(exec(pi, { command: "tabs" })).rejects.toThrow(message);
+      fail = false;
+      await exec(pi, { command: "tabs" });
+      expect(agent.connects).toHaveLength(connections);
+    },
+  );
+
+  it("starts again when the session ended before its tabs could be read", async () => {
+    const agent = agentModule();
+    const connect = agent.module.BrowserSession.connect;
+    let gone = true;
+    agent.module.BrowserSession.connect = async (...args) => {
+      const session = await connect(...args);
+      const tabList = session.tabList!;
+      return {
+        ...session,
+        tabList: async () => {
+          if (gone) throw new Error("connection closed");
+          return tabList();
+        },
+      };
+    };
+    const { pi } = hostedTool(HOSTED, account({ status: "TIMED_OUT" }), agent);
+    await expect(exec(pi, { command: "observe" })).rejects.toThrow(
+      /session ended/,
+    );
+    gone = false;
+    await exec(pi, { command: "navigate", url: "https://app.example.com/" });
+    expect(agent.connects).toHaveLength(2);
+  });
+
+  it("refuses a provider it does not know", () => {
+    expect(() =>
+      resolveBrowserConfig({ INTROSPECTION_TASK_BROWSER_PROVIDER: "other" }),
+    ).toThrow(/Unknown browser provider: other/);
+  });
+});
+
+describe("pi.browser declaration", () => {
+  function recipe(browser: unknown): string {
+    const dir = mkdtempSync(join(tmpdir(), "recipe-browser-"));
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({
+        name: "browser-test",
+        version: "0.1.0",
+        pi: { agents: ["agents/*.yaml"], browser },
+      }),
+    );
+    return dir;
+  }
+
+  it("parses commands, allowed domains and profile", async () => {
+    const manifest = readPiPackageManifest(
+      recipe({
+        commands: ["observe", "act"],
+        allowedDomains: ["app.example.com"],
+        profile: "optional",
+      }),
+    );
+    expect(manifest.browser).toEqual({
+      commands: ["observe", "act"],
+      allowedDomains: ["app.example.com"],
+      profile: "optional",
+    });
+    expect(
+      readPiPackageManifest(
+        recipe({ allowedDomains: [" APP.Example.com ", "*.Shop.TEST."] }),
+      ).browser,
+    ).toEqual({ allowedDomains: ["app.example.com", "*.shop.test"] });
+    expect(readPiPackageManifest(recipe({})).browser).toEqual({});
+    expect(readPiPackageManifest(recipe(undefined)).browser).toBeUndefined();
+  });
+
+  it("accepts host names in any case, and wildcards", () => {
+    const report = validatePiPackageManifest(
+      readPiPackageManifest(
+        recipe({
+          allowedDomains: [" APP.example.com", "*.shop.test", "localhost"],
+        }),
+      ),
+    );
+    expect(
+      report.findings.filter((f) => f.code === "pi.browser_invalid"),
+    ).toEqual([]);
+  });
+
+  it("reports malformed declarations", async () => {
+    for (const [browser, message] of [
+      [[], "must be an object"],
+      [{ commands: ["teleport"] }, "unknown command(s): teleport"],
+      [{ commands: ["act", "act"] }, "unique non-empty strings"],
+      [{ allowedDomains: [""] }, "allowedDomains must be"],
+      [
+        { allowedDomains: ["app.example.com", " APP.example.com"] },
+        "compared case-insensitively",
+      ],
+      [{ allowedDomains: ["https://app.example.com"] }, "without a scheme"],
+      [{ allowedDomains: ["app.example.com:443"] }, "without a scheme"],
+      [{ allowedDomains: ["*"] }, "without a scheme"],
+      [{ allowedDomains: [] }, "at least one host"],
+      [{ profile: "sometimes" }, "profile must be one of"],
+      [{ profile: "required" }, "profile must be one of"],
+      [{ backend: "sidecar" }, "unknown field(s): backend"],
+    ] as const) {
+      const report = validatePiPackageManifest(
+        readPiPackageManifest(recipe(browser)),
+      );
+      const found = report.findings
+        .filter((f) => f.code === "pi.browser_invalid")
+        .map((f) => f.message);
+      expect(
+        found.some((m) => m.includes(message)),
+        `${JSON.stringify(browser)} -> ${found}`,
+      ).toBe(true);
+    }
+  });
+
+  it("loads the browser as a connector when an agent selects it", async () => {
+    const manifest = readPiPackageManifest(recipe({ commands: ["observe"] }));
+    const loaded = await loadRecipeConnectors(manifest, ["browser"], {
+      recipeDir: manifest.path,
+      env: ENV,
+    });
+    expect(loaded.loadout).toEqual({
+      toolNames: ["browser"],
+      initialActiveToolNames: ["browser"],
+      deferredToolNames: [],
+      scriptOnlyToolNames: [],
+    });
+    expect(loaded.extensions.map((e) => e.owner)).toEqual(["<browser>"]);
+    const pi = createMockExtensionAPI();
+    await loaded.extensions[0]!.factory(pi);
+    expect(pi.tools.has("browser")).toBe(true);
+
+    expect(
+      (
+        await loadRecipeConnectors(manifest, ["read"], {
+          recipeDir: manifest.path,
+          env: ENV,
+        })
+      ).extensions,
+    ).toEqual([]);
+    const disabled = readPiPackageManifest(recipe({ commands: [] }));
+    expect(
+      (
+        await loadRecipeConnectors(disabled, ["browser"], {
+          recipeDir: disabled.path,
+        })
+      ).extensions,
+    ).toEqual([]);
+  });
+});

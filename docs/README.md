@@ -31,6 +31,7 @@ at run time.
 | Search the web from a Recipe                                   | [Web search](search/README.md)               |
 | Track work in Linear, Jira or Introspection                    | [Issues tool](issues/README.md)              |
 | Send a reviewed document for e-signature                       | [Signature tool](signature/README.md)        |
+| Drive a web page from a Recipe                                 | [Browser tool](browser/README.md)            |
 | Bring a provider for search, productivity, issues or signature | [Provider modules](providers.md)             |
 | Define portable evaluation judges                              | [Recipe judges](recipe-judges.md)            |
 | Run a Recipe's judges over conversations                       | [Running judges](judges.md)                  |

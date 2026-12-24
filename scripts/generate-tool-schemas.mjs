@@ -33,6 +33,11 @@ const SOURCES = [
     tools: { Signature: "SIGNATURE_ARGUMENTS" },
   },
   {
+    source: "src/browser/arguments.ts",
+    output: "src/browser/arguments.generated.ts",
+    tools: { Browser: "BROWSER_ARGUMENTS" },
+  },
+  {
     source: "src/documents/arguments.ts",
     output: "src/documents/arguments.generated.ts",
     tools: { Documents: "DOCUMENTS_ARGUMENTS" },

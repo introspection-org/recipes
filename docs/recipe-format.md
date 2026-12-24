@@ -544,6 +544,31 @@ object holding a command allowlist per tool. A second provider is refused.
 
 See [Productivity tools](productivity/README.md).
 
+### Browser tool
+
+`pi.browser` declares that the Recipe's agents may drive the task's browser
+through one `browser` tool. It names no package: the platform supplies the
+browser and the module that drives it. It carries no endpoint or credential;
+the host binds the browser when it starts a task.
+
+```json
+{
+  "pi": {
+    "browser": {
+      "commands": ["observe", "act", "navigate"],
+      "allowedDomains": ["app.example.com"]
+    }
+  }
+}
+```
+
+`commands` restricts the tool for every agent (omitted: all supported; empty:
+no tool). `allowedDomains` narrows the browser to the hosts both it and the
+platform allow; `*.example.com` admits subdomains only. `profile` is `none`
+(default), `optional` or `required`. An agent lists
+`browser` in its `tools`; the host fails when an agent names it and the Recipe
+does not declare `pi.browser`. See [Browser tool](browser/README.md).
+
 ## Judges
 
 A Recipe MAY include portable grading definitions as direct `.yaml` or
