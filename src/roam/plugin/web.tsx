@@ -104,13 +104,6 @@ function RecipeSettings(props: ThingSettingsProps<typeof RecipeKind, readonly ["
 
 function WhatItBrings({ about }: { readonly about: Static<typeof About> }) {
 	const { t } = useMessages(messages);
-	const list = (title: string, rows: readonly { readonly name: string; readonly description?: string }[]) =>
-		rows.length === 0 ? null : (
-			<>
-				<RowHeading>{`${title} (${rows.length})`}</RowHeading>
-				<RowList>{rows.map(({ name, description }) => <ValueRow key={name} label={name} description={description} />)}</RowList>
-			</>
-		);
 	const words = (title: string, names: readonly string[]) =>
 		names.length === 0 ? null : (
 			<>
@@ -122,17 +115,41 @@ function WhatItBrings({ about }: { readonly about: Static<typeof About> }) {
 		<div data-recipe-about={about.agent}>
 			<RowHeading>{t("agent")}</RowHeading>
 			<RowList><ValueRow label={about.agent} description={about.description === "" ? undefined : about.description} /></RowList>
-			{list(t("subagents"), about.subagents)}
-			{list(t("cannotRun"), about.skipped.map((name) => ({ name })))}
-			{list(t("prompts"), about.prompts.map((name) => ({ name })))}
+			<Listed title={t("subagents")} rows={about.subagents} />
+			<Listed title={t("cannotRun")} rows={about.skipped.map((name) => ({ name }))} />
+			<Listed title={t("prompts")} rows={about.prompts.map((name) => ({ name }))} />
 			{words(t("tools"), about.tools)}
 			{words(t("servers"), about.servers)}
-			{about.skills.length === 0 ? null : <Skills skills={about.skills} />}
+			{about.skills.length > LISTED ? <Skills skills={about.skills} /> : <Listed title={t("skills")} rows={about.skills} />}
 		</div>
 	);
 }
 
-/** One row for the skills that share a first word (`build-draft`, `build-review`), which opens to show each. */
+type Row = { readonly name: string; readonly description?: string };
+
+const rowOf = ({ name, description }: Row) => <ValueRow key={name} label={name} description={description} />;
+
+/** The most rows a list shows in full. */
+const LISTED = 10;
+
+/** Each of `rows`, or the first `LISTED` and a row that shows the rest. */
+function Listed({ title, rows }: { readonly title: string; readonly rows: readonly Row[] }) {
+	const { t } = useMessages(messages);
+	const [all, setAll] = useState(false);
+	if (rows.length === 0) return null;
+	const cut = !all && rows.length > LISTED;
+	return (
+		<>
+			<RowHeading>{`${title} (${rows.length})`}</RowHeading>
+			<RowList>
+				{(cut ? rows.slice(0, LISTED) : rows).map(rowOf)}
+				{cut ? <ValueRow label={t("showAll")} value={rows.length} onChoose={() => setAll(true)} /> : null}
+			</RowList>
+		</>
+	);
+}
+
+/** A long list of skills: one row for those that share a first word (`build-draft`, `build-review`), which opens to show each. */
 function Skills({ skills }: { readonly skills: Static<typeof About>["skills"] }) {
 	const { t } = useMessages(messages);
 	const [open, setOpen] = useState<string>();
@@ -142,7 +159,7 @@ function Skills({ skills }: { readonly skills: Static<typeof About>["skills"] })
 			<RowHeading>{`${t("skills")} (${skills.length})`}</RowHeading>
 			<RowList>
 				{[...groups].flatMap(([phase, of]) => {
-					const each = of.map(({ name, description }) => <ValueRow key={name} label={name} description={description} />);
+					const each = of.map(rowOf);
 					if (of.length === 1) return each;
 					const steps = of.map(({ name }) => name.slice(phase.length + 1) || name).join(" · ");
 					const row = <ValueRow key={phase} label={phase} description={steps} value={of.length} onChoose={() => setOpen(open === phase ? undefined : phase)} />;

@@ -1,5 +1,7 @@
 import { it } from "node:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
@@ -248,8 +250,26 @@ it("offers the Recipe's prompts for a new conversation, and puts the one picked 
 	}
 });
 
+/** The demo Recipe with 11 skills and 11 subagents, one more of each than its page lists in full. */
+function longRecipe() {
+	const folder = mkdtempSync(join(tmpdir(), "long-recipe-"));
+	cpSync(FOLDER, folder, { recursive: true });
+	const names = (word: string, count: number) => Array.from({ length: count }, (_, i) => `${word}-${i + 1}`);
+	for (const name of names("scan", 9)) {
+		mkdirSync(join(folder, "skills", name));
+		writeFileSync(join(folder, "skills", name, "SKILL.md"), `---\nname: ${name}\ndescription: Scans.\n---\nScan.\n`);
+	}
+	const reviewer = readFileSync(join(folder, "agents/reviewer.yaml"), "utf8");
+	for (const name of names("helper", 10)) writeFileSync(join(folder, "agents", `${name}.yaml`), reviewer.replace("name: reviewer", `name: ${name}`));
+	const items = (of: string[]) => of.map((name) => `  - ${name}\n`).join("");
+	const agent = readFileSync(join(folder, "agents/agent.yaml"), "utf8");
+	writeFileSync(join(folder, "agents/agent.yaml"), agent.replace("  - build-draft\n", `  - build-draft\n${items(names("scan", 9))}`).replace("  - reviewer\n", `  - reviewer\n${items(names("helper", 10))}`));
+	return folder;
+}
+
 it("shows what a Recipe brings on its page, or why it does not load", { skip: BROWSER_SKIP }, async () => {
 	let made: any, server: any, owner: any;
+	const long = longRecipe();
 	const page: any = await openPage({
 		plugins: [ROOT, TEST_MODEL_PROVIDER],
 		viewport: { width: 1280, height: 1100, phone: false },
@@ -265,16 +285,25 @@ it("shows what a Recipe brings on its page, or why it does not load", { skip: BR
 		await page.browser.wait(`document.querySelector("[data-recipe-about]") !== null`);
 		await page.browser.screenshot(`${SHOT}/recipe-page.png`);
 		const text = await page.browser.evaluate(`document.querySelector("[data-recipe-about]").textContent`);
-		for (const shown of ["build", "outline", "reviewer", "Write a one-page brief", "word_count"]) assert.ok(text.includes(shown), `${shown} in ${text}`);
+		for (const shown of ["build-outline", "build-draft", "reviewer", "Write a one-page brief", "word_count"]) assert.ok(text.includes(shown), `${shown} in ${text}`);
 		assert.ok(text.indexOf("reviewer") < text.indexOf("Write a one-page brief"), "the subagents come right after the agent");
 		assert.ok(text.startsWith("Agentagent"), text);
-		assert.ok(!text.includes("build-outline"));
-		await page.browser.evaluate(`[...document.querySelectorAll("[data-recipe-about] button")].find((b) => b.textContent.startsWith("build")).click()`);
-		await page.browser.wait(`document.querySelector("[data-recipe-about]").textContent.includes("build-outline")`);
+		const shows = (text: string) => page.browser.wait(`document.querySelector("[data-recipe-about]")?.textContent.includes("${text}")`);
+		const choose = (label: string) => page.browser.evaluate(`[...document.querySelectorAll("[data-recipe-about] button")].find((b) => b.textContent.startsWith("${label}")).click()`);
+		await setFolder(server, owner, made.recipe, long);
+		await shows("Skills (11)");
+		await page.browser.screenshot(`${SHOT}/recipe-long.png`);
+		const short = await page.browser.evaluate(`document.querySelector("[data-recipe-about]").textContent`);
+		for (const hidden of ["build-outline", "scan-1", "helper-10"]) assert.ok(!short.includes(hidden), `${hidden} in ${short}`);
+		await choose("build");
+		await shows("build-outline");
+		await choose("Show all");
+		await shows("helper-10");
 		await setFolder(server, owner, made.recipe, "/not/there");
 		await page.browser.wait(`document.querySelector("[data-recipe-error]") !== null`);
 		await page.browser.screenshot(`${SHOT}/recipe-error.png`);
 	} finally {
+		rmSync(long, { recursive: true, force: true });
 		await page.close(context);
 	}
 });
