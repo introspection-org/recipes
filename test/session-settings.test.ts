@@ -115,6 +115,7 @@ const HOST_OWNED = new Set([
   "terminal.trueColor",
   "markdown.codeBlockIndent",
   "markdown.mermaid",
+  "markdown.showLinkUrls",
   // Networking and shell authority.
   "transport",
   "httpProxy",
