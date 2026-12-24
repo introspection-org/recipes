@@ -20,7 +20,7 @@ import {
 import { hostAllowed, intersectDomains, normalizeDomain } from "./domains.js";
 import { IntrospectionBrowser } from "./introspection.js";
 import { Kernel } from "./kernel.js";
-import type { BrowserProvider, HostedBrowserProvider } from "./provider.js";
+import type { BrowserProvider, BrowserProviderName } from "./provider.js";
 import { writeRecordingChunk } from "./recording.js";
 
 export { hostAllowed, intersectDomains } from "./domains.js";
@@ -54,30 +54,35 @@ export interface BrowserConfig {
   cdpUrl?: string;
   /** Where the task's browser takes commands, giving no CDP; used before the others. */
   serviceUrl?: string;
-  /** The browser behind `serviceUrl` is a task the agent starts when it first needs one. */
-  onDemand?: boolean;
-  /** The project's hosted browser, used in place of the sidecar. */
-  provider?: HostedBrowserProvider;
+  /** Who starts the browser when the agent first needs one; absent when it runs already. */
+  provider?: BrowserProviderName;
   allowedDomains: string[];
   /** TypeSafe rides the platform gateway, whose key the platform bills for. */
   jevManaged: boolean;
 }
 
-const HOSTED_PROVIDERS = {
+const PROVIDERS = {
+  introspection: IntrospectionBrowser,
   browserbase: Browserbase,
   kernel: Kernel,
-} satisfies Record<HostedBrowserProvider, unknown>;
+} satisfies Record<
+  BrowserProviderName,
+  new (env: NodeJS.ProcessEnv, fetchImpl?: typeof fetch) => BrowserProvider
+>;
 
-const isHostedProvider = (name: string): name is HostedBrowserProvider =>
-  Object.hasOwn(HOSTED_PROVIDERS, name);
+const isProvider = (name: string): name is BrowserProviderName =>
+  Object.hasOwn(PROVIDERS, name);
 
 export function resolveBrowserConfig(
   env: NodeJS.ProcessEnv,
 ): BrowserConfig | null {
   const cdpUrl = env.INTROSPECTION_TASK_BROWSER_CDP_URL?.trim();
   const serviceUrl = env.INTROSPECTION_TASK_BROWSER_SERVICE_URL?.trim();
-  const named = env.INTROSPECTION_TASK_BROWSER_PROVIDER?.trim() ?? "";
-  const provider = isHostedProvider(named) ? named : undefined;
+  const named =
+    serviceUrl && env.INTROSPECTION_TASK_BROWSER_ON_DEMAND?.trim() === "true"
+      ? "introspection"
+      : (env.INTROSPECTION_TASK_BROWSER_PROVIDER?.trim() ?? "");
+  const provider = isProvider(named) ? named : undefined;
   if (named && !provider)
     throw new Error(
       `Unknown browser provider: ${named} (INTROSPECTION_TASK_BROWSER_PROVIDER)`,
@@ -93,9 +98,7 @@ export function resolveBrowserConfig(
     ...(serviceUrl
       ? {
           serviceUrl,
-          ...(env.INTROSPECTION_TASK_BROWSER_ON_DEMAND?.trim() === "true"
-            ? { onDemand: true }
-            : {}),
+          ...(provider === "introspection" ? { provider } : {}),
         }
       : provider
         ? { provider }
@@ -345,11 +348,8 @@ export function registerBrowserTool(
 
   let tool:
     Promise<ReturnType<BrowserAgentModule["createBrowserTool"]>> | undefined;
-  const provider: BrowserProvider | undefined = config?.onDemand
-    ? new IntrospectionBrowser(env, config.serviceUrl!, options.fetch)
-    : config?.provider
-      ? new HOSTED_PROVIDERS[config.provider](env, options.fetch)
-      : undefined;
+  const provider: BrowserProvider | undefined =
+    config?.provider && new PROVIDERS[config.provider](env, options.fetch);
   let started: BrowserProviderSession | undefined;
   const forget = () => {
     tool = undefined;
@@ -611,7 +611,9 @@ export function registerBrowserTool(
       // A browser task records itself, under its own id.
       const recording =
         recorded?.id ??
-        (options.recording && config?.onDemand ? session?.id : undefined);
+        (options.recording && provider?.name === "introspection"
+          ? session?.id
+          : undefined);
       const host = {
         ...(recording ? { browser_session: recording } : {}),
         ...(session
