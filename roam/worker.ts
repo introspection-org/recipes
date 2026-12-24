@@ -185,9 +185,8 @@ const ask = {
 		const { status, result } = asked;
 		if (status === "declined") return text("User declined to answer. Proceed with your best judgment.");
 		if (status !== "resolved") return text("Nobody answered. Don't assume an answer.");
-		const said = result.reply ? [`The user responded: ${result.reply}`] : [];
-		const picked = questions.filter((q) => !result.reply || result.answers[q.header]?.length);
-		return text([...picked.map((q) => `${q.header}: ${result.answers[q.header]?.join(", ") || "(no answer)"}`), ...said].join("\n"));
+		const given = (header: string) => [...(result.answers[header] ?? []), result.typed?.[header]?.trim()].filter(Boolean).join(", ");
+		return text(questions.map(({ header }) => `${header}: ${given(header) || "(no answer)"}`).join("\n"));
 	},
 };
 

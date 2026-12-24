@@ -29,7 +29,8 @@ export const Questions = arr(
 export const AskQuestions = recipesPlugin.request("ask", {
 	version: 1,
 	input: obj({ questions: Questions }),
-	answer: obj({ answers: map(arr(str())), reply: opt(str()) }),
+	/** Both by question header: the labels picked, and what the person typed. */
+	answer: obj({ answers: map(arr(str())), typed: opt(map(str())) }),
 	answeredBy: { atLeast: participant },
 	raisedBy: "agents",
 	workerRaise: true,

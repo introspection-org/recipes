@@ -47,7 +47,10 @@ it("shows phases and the question form, and continues on the answer", { skip: BR
 		await page.browser.screenshot(`${SHOT}/phases-narrow.png`);
 		await line("none");
 		assert.equal(await page.browser.evaluate(`[...document.querySelectorAll("[data-option]")].some((o) => /[*\`]/.test(o.textContent)) || /\\*\\*/.test(document.querySelector("[data-option]").closest("article, section, main").textContent)`), false);
-		await page.browser.evaluate(`for (const l of ["Small","Sales","Legal"]) document.querySelector('[data-option="' + l + '"] [role]').click()`);
+		await page.browser.evaluate(`document.querySelector('[data-option="Small"] [role]').click()`);
+		await new Promise((r) => setTimeout(r, 300));
+		assert.equal(await page.browser.evaluate(`document.querySelector("[data-question-tab][aria-selected=true]").textContent`), "Readers");
+		await page.browser.evaluate(`for (const l of ["Sales","Legal"]) document.querySelector('[data-option="' + l + '"] [role]').click()`);
 		await new Promise((r) => setTimeout(r, 400));
 		await page.browser.screenshot(`${SHOT}/picked.png`);
 		await page.browser.evaluate(`document.querySelector("[data-send-answers]").click()`);

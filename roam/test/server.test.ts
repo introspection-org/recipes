@@ -32,8 +32,8 @@ it("keeps the question across a server restart, then takes a typed reply", async
 		const before = await request(t, owner);
 		t = await t.restart(context);
 		assert.equal(await request(t, owner), before);
-		await request(t, owner, { answers: { Scope: ["Small"] }, reply: "Ship it Friday" });
-		assert.deepEqual(await results(t, owner, session), ["Scope: Small\nThe user responded: Ship it Friday"]);
+		await request(t, owner, { answers: { Scope: ["Small"] }, typed: { Readers: "The board" } });
+		assert.deepEqual(await results(t, owner, session), ["Scope: Small\nReaders: The board"]);
 	} finally { await t.close(context); }
 });
 it("runs a Recipe subagent as its own conversation", async () => {

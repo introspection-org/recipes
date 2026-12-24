@@ -177,12 +177,11 @@ const PageLink = ({ url, children, quiet }: { readonly url: string; readonly chi
 /** The page an agent shared without waiting. */
 function SharedPage({ call }: { readonly call: ItemCall }) {
 	const { t } = useMessages(messages);
-	const page = call.details as { action?: string; reason?: string; url?: string } | undefined;
+	const page = call.details as { action?: string; url?: string } | undefined;
 	if (!page?.url) return null;
 	return (
 		<FileCard.Root>
 			<FileCard.Title>{page.action}</FileCard.Title>
-			<FileCard.Description>{page.reason}</FileCard.Description>
 			<FileCard.Actions><PageLink quiet url={page.url}>{t("open")}</PageLink></FileCard.Actions>
 		</FileCard.Root>
 	);
@@ -213,77 +212,125 @@ const QUESTION: Partial<MarkdownComponents> = { ...imageLinks, root: Bare, parag
 /** An option's, where only a line of text fits. */
 const INLINE: Partial<MarkdownComponents> = { ...imageLinks, root: Bare, paragraph: Bare };
 
+const EDGE = "var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary)";
+
+/** Roam's tab in an outline instead of its underline; the one in use covers the line below, open to what it shows. */
+const outlined = (shown: boolean): CSSProperties => ({
+	background: `var(--semantic-color-background-${shown ? "canvas" : "surface"})`,
+	border: EDGE,
+	borderBlockEndColor: shown ? "transparent" : undefined,
+	borderRadius: "var(--semantic-dimension-radius-small) var(--semantic-dimension-radius-small) 0 0",
+	color: shown ? undefined : "var(--semantic-color-text-secondary)",
+	marginBlockEnd: "calc(-1 * var(--semantic-dimension-border-width-default))",
+	marginInline: 0,
+	paddingBlock: "var(--semantic-dimension-space-padding-x-small)",
+	paddingInline: "var(--semantic-dimension-space-padding-large)",
+});
+
+/** What a tab shows, framed as Roam frames the card around it; the line under the tabs is its top edge. */
+const TABBED: CSSProperties = {
+	border: EDGE,
+	borderBlockStart: 0,
+	borderRadius: "0 0 var(--semantic-dimension-radius-small) var(--semantic-dimension-radius-small)",
+	padding: "0 var(--semantic-dimension-space-padding-large) var(--semantic-dimension-space-padding-large)",
+};
+
+const TABS: CSSProperties = { flexWrap: "wrap", gap: "var(--semantic-dimension-space-gap-x-small)" };
+
+/** One question at a time, as the CLI asks them: a pick goes on to the next, and a tab goes back to one. */
 function QuestionsForm({ input, draft, setDraft, canAnswer, pending, answer, decline }: Props) {
 	const { t } = useMessages(messages);
+	const [tab, setTab] = useState(0);
+	// Arrow keys pick as they move through the options, so only a press goes on.
+	const keys = useRef(false);
 	if (!canAnswer) return null;
+	const { questions } = input;
 	const now = draft ?? { answers: {} };
-	const toggle = (q: Props["input"]["questions"][number], label: string) => {
+	const last = tab === questions.length - 1;
+	const pick = (q: (typeof questions)[number], label: string) => {
 		const had = now.answers[q.header] ?? [];
 		const next = q.multiSelect ? (had.includes(label) ? had.filter((l) => l !== label) : [...had, label]) : [label];
-		setDraft({ ...now, answers: { ...now.answers, [q.header]: next } });
+		const { [q.header]: said, ...typed } = now.typed ?? {};
+		setDraft({ answers: { ...now.answers, [q.header]: next }, typed: q.multiSelect && said ? { ...typed, [q.header]: said } : typed });
+		if (!q.multiSelect && !last && !keys.current) setTab(tab + 1);
 	};
-	const send = () => void answer(now.reply ? now : { answers: now.answers });
+	const type = (q: (typeof questions)[number], said: string) =>
+		setDraft({ answers: q.multiSelect || !said.trim() ? now.answers : { ...now.answers, [q.header]: [] }, typed: { ...now.typed, [q.header]: said } });
+	const answered = ({ header }: (typeof questions)[number]) => !!now.answers[header]?.length || !!now.typed?.[header]?.trim();
 	return (
-		<Form onFormSubmit={send}>
-		<Stack align="stretch" gap="large">
-			{input.questions.map((q) => {
-				const picked = now.answers[q.header] ?? [];
-				const options = q.options.map((o) => (
-					<SelectionControlAndLabel
-						key={o.label}
-						data-option={o.label}
-						control={
-							q.multiSelect ? (
-								<Checkbox.Root checked={picked.includes(o.label)} disabled={pending} onCheckedChange={() => toggle(q, o.label)}>
-									<Checkbox.Indicator />
-								</Checkbox.Root>
-							) : (
-								<Radio.Root value={o.label}>
-									<Radio.Indicator />
-								</Radio.Root>
-							)
-						}
-					>
-						<Field.Root>
-							<Strong>
-								<Markdown components={INLINE} text={o.label} />
-							</Strong>
-							{o.description ? (
-								<Field.Description>
-									<Markdown components={INLINE} text={o.description} />
-								</Field.Description>
-							) : null}
-						</Field.Root>
-					</SelectionControlAndLabel>
-				));
-				return (
-					<Stack key={q.header} align="stretch" gap="medium">
-						<Stack align="stretch" gap="xxSmall">
-							{input.questions.length === 1 ? null : <Strong>{q.header}</Strong>}
-							<Markdown breaks components={QUESTION} text={q.question} />
-						</Stack>
-						{q.multiSelect ? (
-							<Stack align="stretch" aria-label={q.header} gap="medium" role="group">
-								{options}
-							</Stack>
-						) : (
-							<Radio.Group aria-label={q.header} disabled={pending} onValueChange={(label) => toggle(q, String(label))} value={picked[0] ?? ""}>
-								<Stack align="stretch" gap="medium">
-									{options}
+		<Form onFormSubmit={() => (last ? void answer(now) : setTab(tab + 1))}>
+			<Tabs.Root onValueChange={(value) => setTab(Number(value))} value={tab}>
+				{questions.length === 1 ? null : (
+					<Tabs.List aria-label={t("requestTitle")} style={TABS}>
+						{questions.map((q, index) => (
+							<Tabs.Tab key={q.header} data-question-tab={index} style={outlined(tab === index)} value={index}>
+								<Stack align="center" direction="row" gap="xxSmall">
+									{q.header}
+									{answered(q) ? <CheckIcon /> : null}
 								</Stack>
-							</Radio.Group>
-						)}
+							</Tabs.Tab>
+						))}
+					</Tabs.List>
+				)}
+				<Stack align="stretch" gap="large" style={questions.length === 1 ? undefined : TABBED}>
+					{questions.map((q, index) => {
+						const picked = now.answers[q.header] ?? [];
+						const options = q.options.map((o) => (
+							<SelectionControlAndLabel
+								key={o.label}
+								data-option={o.label}
+								control={
+									q.multiSelect ? (
+										<Checkbox.Root checked={picked.includes(o.label)} disabled={pending} onCheckedChange={() => pick(q, o.label)}>
+											<Checkbox.Indicator />
+										</Checkbox.Root>
+									) : (
+										<Radio.Root value={o.label}>
+											<Radio.Indicator />
+										</Radio.Root>
+									)
+								}
+							>
+								<Field.Root>
+									<Strong>
+										<Markdown components={INLINE} text={o.label} />
+									</Strong>
+									{o.description ? (
+										<Field.Description>
+											<Markdown components={INLINE} text={o.description} />
+										</Field.Description>
+									) : null}
+								</Field.Root>
+							</SelectionControlAndLabel>
+						));
+						return (
+							<Tabs.Panel key={q.header} value={index}>
+								<Stack align="stretch" gap="medium" onKeyDownCapture={() => (keys.current = true)} onPointerDownCapture={() => (keys.current = false)}>
+									<Markdown breaks components={QUESTION} text={q.question} />
+									{q.multiSelect ? (
+										<Stack align="stretch" aria-label={q.header} gap="medium" role="group">
+											{options}
+										</Stack>
+									) : (
+										<Radio.Group aria-label={q.header} disabled={pending} onValueChange={(label) => pick(q, String(label))} value={picked[0] ?? ""}>
+											<Stack align="stretch" gap="medium">
+												{options}
+											</Stack>
+										</Radio.Group>
+									)}
+									<Field.Root>
+										<TextArea aria-label={t("reply")} data-typed-answer disabled={pending} placeholder={t("reply")} rows={1} value={now.typed?.[q.header] ?? ""} onValueChange={(said) => type(q, said)} />
+									</Field.Root>
+								</Stack>
+							</Tabs.Panel>
+						);
+					})}
+					<Stack direction="row" gap="small">
+						<Button key={last ? "send" : "next"} data-send-answers={last ? "" : undefined} data-next-question={last ? undefined : ""} pending={pending} type="submit">{t(last ? "send" : "next")}</Button>
+						<Button disabled={pending} hierarchy="tertiary" onClick={() => void decline()} style={{ marginInlineStart: "auto" }}>{t("skip")}</Button>
 					</Stack>
-				);
-			})}
-			<Field.Root>
-				<TextArea aria-label={t("reply")} disabled={pending} placeholder={t("reply")} rows={1} value={now.reply ?? ""} onValueChange={(reply) => setDraft({ ...now, reply })} />
-			</Field.Root>
-			<Stack direction="row" gap="small">
-				<Button data-send-answers pending={pending} type="submit">{t("send")}</Button>
-				<Button disabled={pending} hierarchy="tertiary" onClick={() => void decline()}>{t("skip")}</Button>
-			</Stack>
-		</Stack>
+				</Stack>
+			</Tabs.Root>
 		</Form>
 	);
 }
@@ -332,29 +379,6 @@ const CHAT_TYPE = {
 const FILE: Partial<MarkdownComponents> = {
 	...imageLinks,
 	heading: ({ depth, children }: MarkdownHeadingProps) => <Heading level={depth === 1 ? 3 : 4} size={depth === 1 ? 4 : depth === 2 ? 5 : 6}>{children}</Heading>,
-};
-
-const EDGE = "var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary)";
-
-/** Roam's tab in an outline instead of its underline; the one in use covers the line below, open to what it shows. */
-const outlined = (shown: boolean): CSSProperties => ({
-	background: `var(--semantic-color-background-${shown ? "canvas" : "surface"})`,
-	border: EDGE,
-	borderBlockEndColor: shown ? "transparent" : undefined,
-	borderRadius: "var(--semantic-dimension-radius-small) var(--semantic-dimension-radius-small) 0 0",
-	color: shown ? undefined : "var(--semantic-color-text-secondary)",
-	marginBlockEnd: "calc(-1 * var(--semantic-dimension-border-width-default))",
-	marginInline: 0,
-	paddingBlock: "var(--semantic-dimension-space-padding-x-small)",
-	paddingInline: "var(--semantic-dimension-space-padding-large)",
-});
-
-/** What a tab shows, framed as Roam frames the card around it; the line under the tabs is its top edge. */
-const TABBED: CSSProperties = {
-	border: EDGE,
-	borderBlockStart: 0,
-	borderRadius: "0 0 var(--semantic-dimension-radius-small) var(--semantic-dimension-radius-small)",
-	padding: "0 var(--semantic-dimension-space-padding-large) var(--semantic-dimension-space-padding-large)",
 };
 
 /** The CLI's review: a tab per file, where a decision goes on to the next file without one, then a summary to submit. */
@@ -407,7 +431,7 @@ function ReviewForm({ input, draft, setDraft, canAnswer, pending, answer, declin
 			<Stack align="stretch" gap="large">
 				<Tabs.Root onValueChange={(value) => show(Number(value))} value={tab}>
 					{items.length === 1 ? null : (
-						<Tabs.List aria-label={input.title} style={{ flexWrap: "wrap", gap: "var(--semantic-dimension-space-gap-x-small)" }}>
+						<Tabs.List aria-label={input.title} style={TABS}>
 							{items.map((it, index) => (
 								<Tabs.Tab key={index} data-review-tab={index} style={outlined(tab === index)} value={index}>
 									<Stack align="center" direction="row" gap="xxSmall">
