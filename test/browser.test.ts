@@ -341,12 +341,10 @@ describe("resolveBrowserConfig", () => {
     expect(
       resolveBrowserConfig({
         ...ENV,
-        INTROSPECTION_TASK_BROWSER_JEV_MANAGED: "true",
       }),
     ).toEqual({
       cdpUrl: "http://127.0.0.1:9222",
       allowedDomains: ["app.example.com", "*.shop.test"],
-      jevManaged: true,
     });
   });
 
@@ -742,7 +740,6 @@ describe("browser tool", () => {
         ...JEV,
         fallbacks: ["openai/gpt-6-luna"],
       }),
-      { byok: () => true },
     );
     const operation = {
       type: "choice" as const,
@@ -847,33 +844,6 @@ describe("browser tool", () => {
     );
     await expect(pending).rejects.toThrow("cancelled");
     expect(signals).toEqual([aborter.signal, aborter.signal]);
-  });
-
-  it("marks only TypeSafe usage as managed, and only when the platform says the gateway pays", async () => {
-    const byok = async (env: NodeJS.ProcessEnv) => {
-      const agent = agentModule();
-      const pi = createMockExtensionAPI();
-      registerBrowserTool(pi, {
-        env: { ...ENV, ...env },
-        decision: { ...JEV, fallbacks: ["openrouter/typesafe/jev-1.14"] },
-        loadAgent: async () => agent.module,
-      });
-      await exec(
-        pi,
-        { command: "run", goal: "g" },
-        registry(["typesafe", "openrouter"]),
-      );
-      return agent.drivers[0]!.models.map(
-        (model) => model.attributes!()["introspection.byok"],
-      );
-    };
-    expect(
-      await byok({ INTROSPECTION_TASK_BROWSER_JEV_MANAGED: "true" }),
-    ).toEqual([false, true]);
-    expect(
-      await byok({ INTROSPECTION_TASK_BROWSER_JEV_MANAGED: "false" }),
-    ).toEqual([true, true]);
-    expect(await byok({})).toEqual([true, true]);
   });
 
   it("fails calls, not the session, when the task has no browser, and retries loading", async () => {
