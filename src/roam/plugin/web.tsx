@@ -122,12 +122,12 @@ function WhatItBrings({ about }: { readonly about: Static<typeof About> }) {
 		<div data-recipe-about={about.agent}>
 			<RowNote><Strong>{about.agent}</Strong></RowNote>
 			{about.description === "" ? null : <RowNote>{about.description}</RowNote>}
+			{list(t("subagents"), about.subagents)}
 			{list(t("cannotRun"), about.skipped.map((name) => ({ name })))}
 			{list(t("prompts"), about.prompts.map((name) => ({ name })))}
 			{words(t("tools"), about.tools)}
 			{words(t("servers"), about.servers)}
 			{about.skills.length === 0 ? null : <Skills skills={about.skills} />}
-			{list(t("subagents"), about.subagents)}
 		</div>
 	);
 }

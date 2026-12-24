@@ -266,6 +266,7 @@ it("shows what a Recipe brings on its page, or why it does not load", { skip: BR
 		await page.browser.screenshot(`${SHOT}/recipe-page.png`);
 		const text = await page.browser.evaluate(`document.querySelector("[data-recipe-about]").textContent`);
 		for (const shown of ["build", "outline", "reviewer", "Write a one-page brief", "word_count"]) assert.ok(text.includes(shown), `${shown} in ${text}`);
+		assert.ok(text.indexOf("reviewer") < text.indexOf("Write a one-page brief"), "the subagents come right after the agent");
 		assert.ok(!text.includes("build-outline"));
 		await page.browser.evaluate(`[...document.querySelectorAll("[data-recipe-about] button")].find((b) => b.textContent.startsWith("build")).click()`);
 		await page.browser.wait(`document.querySelector("[data-recipe-about]").textContent.includes("build-outline")`);
