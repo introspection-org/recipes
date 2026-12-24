@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { openPage, owner as machineOwner, TEST_MODEL_PROVIDER, SHOTS, BROWSER_SKIP } from "@earendil-works/pi-roam/v1/testing";
-import { callAnswer, fakeCli, FOLDER, Q, request, results, send, setUp } from "./e2e.ts";
+import { callAnswer, fakeCli, FOLDER, openRequest, Q, request, results, send, setUp } from "./e2e.ts";
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const SHOT = SHOTS;
 it("shows phases and the question form, and continues on the answer", { skip: BROWSER_SKIP }, async () => {
@@ -53,8 +53,19 @@ it("shows phases and the question form, and continues on the answer", { skip: BR
 		await page.browser.evaluate(`for (const l of ["Sales","Legal"]) document.querySelector('[data-option="' + l + '"] [role]').click()`);
 		await new Promise((r) => setTimeout(r, 400));
 		await page.browser.screenshot(`${SHOT}/picked.png`);
+		// What was typed is still there after another question arrives, which makes Roam draw this form again.
+		const typed = `[...document.querySelectorAll("textarea")].find((a) => a.closest("[data-typed-answer]") && a.offsetParent !== null)`;
+		await page.browser.evaluate(`(() => { const area = ${typed}; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(area, "The board"); area.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+		const first = await request(server, owner);
+		const other = await setUp(server, owner, [callAnswer("ask_user_question", Q as any)]);
+		send(server, owner, other.session).catch(() => {});
+		await openRequest(server, owner, first);
+		await new Promise((r) => setTimeout(r, 1000));
+		await page.browser.evaluate(`document.querySelector("[data-question-tab='1']").click()`);
+		await new Promise((r) => setTimeout(r, 400));
+		assert.equal(await page.browser.evaluate(`${typed}.value`), "The board");
 		await page.browser.evaluate(`document.querySelector("[data-send-answers]").click()`);
-		assert.deepEqual((await results(server, owner, made.session)).slice(2), ["Scope: Small\nReaders: Sales, Legal", "5 words"]);
+		assert.deepEqual((await results(server, owner, made.session)).slice(2), ["Scope: Small\nReaders: Sales, Legal, The board", "5 words"]);
 		await new Promise((r) => setTimeout(r, 1000));
 		await page.browser.screenshot(`${SHOT}/done.png`);
 	} finally { await page.close(context); }

@@ -248,18 +248,21 @@ function QuestionsForm({ input, draft, setDraft, canAnswer, pending, answer, dec
 	const { questions } = input;
 	const now = draft ?? { answers: {} };
 	const last = tab === questions.length - 1;
-	const pick = (q: (typeof questions)[number], label: string) => {
-		const had = now.answers[q.header] ?? [];
-		const next = q.multiSelect ? (had.includes(label) ? had.filter((l) => l !== label) : [...had, label]) : [label];
-		setDraft({ answers: { ...now.answers, [q.header]: next } });
-		if (!q.multiSelect) setTyped({ ...typed, [q.header]: "" });
-		if (!q.multiSelect && !last && !keys.current) setTab(tab + 1);
+	type Question = (typeof questions)[number];
+	const given = ({ header }: Question) => now.answers[header] ?? [];
+	// The draft holds what was typed too, after the picks, so it is there when the form opens again.
+	const said = (q: Question) => typed[q.header] ?? given(q).find((g) => !q.options.some((o) => o.label === g)) ?? "";
+	const picks = (q: Question) => (said(q).trim() ? given(q).slice(0, -1) : given(q));
+	const save = (q: Question, labels: readonly string[], text: string) => {
+		setTyped({ ...typed, [q.header]: text });
+		setDraft({ answers: { ...now.answers, [q.header]: [...labels, text.trim()].filter(Boolean) } });
 	};
-	const type = (q: (typeof questions)[number], said: string) => {
-		setTyped({ ...typed, [q.header]: said });
-		if (!q.multiSelect && said.trim()) setDraft({ answers: { ...now.answers, [q.header]: [] } });
+	const pick = (q: Question, label: string) => {
+		if (q.multiSelect) return save(q, picks(q).includes(label) ? picks(q).filter((l) => l !== label) : [...picks(q), label], said(q));
+		save(q, [label], "");
+		if (!last && !keys.current) setTab(tab + 1);
 	};
-	const given = ({ header }: (typeof questions)[number]) => [...(now.answers[header] ?? []), typed[header]?.trim() ?? ""].filter(Boolean);
+	const type = (q: Question, text: string) => save(q, q.multiSelect || !text.trim() ? picks(q) : [], text);
 	const send = () => answer({ answers: Object.fromEntries(questions.map((q) => [q.header, given(q)])) });
 	return (
 		<Form onFormSubmit={() => (last ? void send() : setTab(tab + 1))}>
@@ -278,7 +281,7 @@ function QuestionsForm({ input, draft, setDraft, canAnswer, pending, answer, dec
 				)}
 				<Stack align="stretch" gap="large" style={questions.length === 1 ? undefined : TABBED}>
 					{questions.map((q, index) => {
-						const picked = now.answers[q.header] ?? [];
+						const picked = picks(q);
 						const options = q.options.map((o) => (
 							<SelectionControlAndLabel
 								key={o.label}
@@ -323,7 +326,7 @@ function QuestionsForm({ input, draft, setDraft, canAnswer, pending, answer, dec
 										</Radio.Group>
 									)}
 									<Field.Root>
-										<TextArea aria-label={t("reply")} data-typed-answer disabled={pending} placeholder={t("reply")} rows={1} value={typed[q.header] ?? ""} onValueChange={(said) => type(q, said)} />
+										<TextArea aria-label={t("reply")} data-typed-answer disabled={pending} placeholder={t("reply")} rows={1} value={said(q)} onValueChange={(text) => type(q, text)} />
 									</Field.Root>
 								</Stack>
 							</Tabs.Panel>
