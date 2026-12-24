@@ -156,6 +156,9 @@ it("matches file names as Pi's globs do, dotfiles included", () => {
 	assert.deepEqual(found(".*"), [".env", "src/.env"]);
 	assert.deepEqual(found("{.env,a.ts}"), [".env", "a.ts", "src/.env"]);
 	assert.deepEqual(found("*"), files);
+	assert.deepEqual(found("[.]env"), [".env", "src/.env"]);
+	assert.deepEqual(found("[!.]*"), ["env", "a.ts", ".github/ci.yml", "src/b.ts"]);
+	assert.deepEqual(found("a[.]ts"), ["a.ts"]);
 	assert.deepEqual(found("**/*.yml"), [".github/ci.yml"]);
 	assert.deepEqual(found("./src/**/*.ts"), ["src/b.ts"]);
 });

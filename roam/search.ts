@@ -40,8 +40,10 @@ export function matches(file: string, glob: string): boolean {
 	const pattern = glob.replace(/^(?:\.\/)+/, "");
 	// Node's globs skip dotfiles, so a name's leading dot becomes a character `*` matches, on both sides.
 	const marked = (value: string, before: RegExp) => value.replace(before, "$1\u{E000}");
+	// A set that lists a dot, such as `[.]` or `[!.]`, lists that character too.
+	const sets = pattern.replace(/(?<!\\)\[([!^]?)([^\]/]*\.[^\]/]*)\]/g, "[$1\u{E000}$2]");
 	const name = pattern.includes("/") ? file : path.posix.basename(file);
-	return path.posix.matchesGlob(marked(name, /(^|\/)\.(?!\.?(?:\/|$))/g), marked(pattern, /(^|[/{,])\.(?!\.?(?:\/|$))/g));
+	return path.posix.matchesGlob(marked(name, /(^|\/)\.(?!\.?(?:\/|$))/g), marked(sets, /(^|[/{,])\.(?!\.?(?:\/|$))/g));
 }
 
 /** The files below `at` that git doesn't ignore, or `at` itself. */
