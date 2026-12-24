@@ -1,0 +1,134 @@
+[
+  {
+    "method": "POST",
+    "status": 200,
+    "url": "/browsers",
+    "body": {
+      "headless": false,
+      "timeout_seconds": 60,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "network": {
+        "allowed_hosts": ["example.com", "*.example.com"]
+      }
+    },
+    "response": {
+      "base_url": "example",
+      "browser_live_view_url": "example",
+      "captcha_solver": {
+        "enabled": false
+      },
+      "cdp_ws_url": "example",
+      "challenge_handling": {
+        "enabled": false
+      },
+      "created_at": "example",
+      "gpu": false,
+      "headless": false,
+      "kiosk_mode": false,
+      "location": {
+        "locale": "example",
+        "locale_source": "example",
+        "timezone": "example",
+        "timezone_source": "example"
+      },
+      "memory": "example",
+      "network": {
+        "allowed_hosts": ["example", "example"]
+      },
+      "platform": {
+        "os": "example"
+      },
+      "proxy": {
+        "mode": "example"
+      },
+      "region": "example",
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "stealth": false,
+      "timeout_seconds": 0,
+      "viewport": {
+        "height": 0,
+        "refresh_rate": 0,
+        "width": 0
+      },
+      "webdriver_ws_url": "example"
+    }
+  },
+  {
+    "method": "GET",
+    "status": 200,
+    "url": "/browsers/00000000-0000-4000-8000-000000000001",
+    "response": {
+      "base_url": "example",
+      "browser_live_view_url": "example",
+      "captcha_solver": {
+        "enabled": false
+      },
+      "cdp_ws_url": "example",
+      "challenge_handling": {
+        "enabled": false
+      },
+      "created_at": "example",
+      "gpu": false,
+      "headless": false,
+      "kiosk_mode": false,
+      "location": {
+        "locale": "example",
+        "locale_source": "example",
+        "timezone": "example",
+        "timezone_source": "example"
+      },
+      "memory": "example",
+      "network": {
+        "allowed_hosts": ["example", "example"],
+        "allowlist_state": {
+          "revision": "example"
+        }
+      },
+      "platform": {
+        "os": "example"
+      },
+      "proxy": {
+        "mode": "example"
+      },
+      "region": "example",
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "stealth": false,
+      "telemetry": {
+        "export": {
+          "otlp": {
+            "enabled": false
+          }
+        }
+      },
+      "timeout_seconds": 0,
+      "usage": {
+        "current_memory_bytes": 0,
+        "peak_memory_bytes": 0,
+        "uptime_ms": 0
+      },
+      "viewport": {
+        "height": 0,
+        "refresh_rate": 0,
+        "width": 0
+      },
+      "webdriver_ws_url": "example"
+    }
+  },
+  {
+    "method": "DELETE",
+    "status": 204,
+    "url": "/browsers/00000000-0000-4000-8000-000000000001"
+  },
+  {
+    "method": "GET",
+    "status": 404,
+    "url": "/browsers/00000000-0000-4000-8000-000000000001",
+    "response": {
+      "code": "example",
+      "message": "example"
+    }
+  }
+]

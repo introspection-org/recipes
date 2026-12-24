@@ -1,7 +1,7 @@
 import type { BrowserProviderSession } from "./index.js";
 
 /** Ours, or one the project bound in its place. */
-export type BrowserProviderName = "introspection" | "browserbase";
+export type BrowserProviderName = "introspection" | "browserbase" | "kernel";
 
 /**
  * Starts a browser when the agent first needs one, and stops it. What bills by

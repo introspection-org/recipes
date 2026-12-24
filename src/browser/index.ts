@@ -19,6 +19,7 @@ import {
 } from "./decision.js";
 import { hostAllowed, intersectDomains, normalizeDomain } from "./domains.js";
 import { IntrospectionBrowser } from "./introspection.js";
+import { Kernel } from "./kernel.js";
 import type { BrowserProvider, BrowserProviderName } from "./provider.js";
 import { writeRecordingChunk } from "./recording.js";
 
@@ -61,6 +62,7 @@ export interface BrowserConfig {
 const PROVIDERS = {
   introspection: IntrospectionBrowser,
   browserbase: Browserbase,
+  kernel: Kernel,
 } satisfies Record<
   BrowserProviderName,
   new (env: NodeJS.ProcessEnv, fetchImpl?: typeof fetch) => BrowserProvider

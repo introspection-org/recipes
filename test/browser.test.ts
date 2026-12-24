@@ -28,6 +28,7 @@ import {
 } from "../src/browser/decision.js";
 import { IntrospectionBrowser } from "../src/browser/introspection.js";
 import { loadRecipeBrowser } from "../src/browser/module.js";
+import { Kernel } from "../src/browser/kernel.js";
 import { browserRecordingsDir } from "../src/browser/recording.js";
 import { loadRecipeConnectors } from "../src/connector-tools.js";
 import {
@@ -886,6 +887,101 @@ describe("browser tool", () => {
     const installed = createMockExtensionAPI();
     createBrowserExtension({ tools: ["browser"], env: ENV })(installed);
     expect(installed.tools.has("browser")).toBe(true);
+  });
+});
+
+describe("a project's Kernel browser", () => {
+  const HOSTED = {
+    INTROSPECTION_TASK_BROWSER_PROVIDER: "kernel",
+    INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS: "app.example.com,*.shop.test",
+    INTROSPECTION_EGRESS_URL: "http://egress.test",
+    INTROSPECTION_TOKEN: "locator-1",
+  };
+  const CONNECT_URL = "wss://a.kernel.sh/browser/cdp?jwt=s3cret";
+
+  it("starts with the first command and is stopped until it is gone", async () => {
+    const calls: Array<{ call: string; key: string | null; body?: unknown }> =
+      [];
+    let deletes = 0;
+    const impl = (async (url: string, init: RequestInit) => {
+      calls.push({
+        call: `${init.method} ${new URL(url).pathname}`,
+        key: new Headers(init.headers).get("authorization"),
+        ...(init.body ? { body: JSON.parse(init.body as string) } : {}),
+      });
+      if (init.method === "POST")
+        return Response.json({ session_id: "k-1", cdp_ws_url: CONNECT_URL });
+      if (init.method === "DELETE") {
+        deletes += 1;
+        return new Response(null, { status: 204 });
+      }
+      return deletes < 2
+        ? Response.json({ session_id: "k-1" })
+        : new Response("gone", { status: 404 });
+    }) as unknown as typeof fetch;
+    const agent = agentModule();
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, {
+      env: HOSTED,
+      loadAgent: async () => agent.module,
+      fetch: impl,
+    });
+
+    const result = await exec(pi, { command: "tabs" });
+    expect(result.details).toMatchObject({
+      browser: { provider: "kernel", id: "k-1" },
+    });
+    expect(agent.connects[0]!.endpoint).toBe(CONNECT_URL);
+    await pi.emitExtensionEvent({ type: "session_shutdown" } as never, {});
+
+    expect(calls[0]).toEqual({
+      call: "POST /browsers",
+      key: "Bearer locator-1",
+      body: {
+        headless: false,
+        timeout_seconds: 60,
+        viewport: { width: 1280, height: 800 },
+        network: { allowed_hosts: ["app.example.com", "*.shop.test"] },
+      },
+    });
+    expect(calls.slice(1).map(({ call }) => call)).toEqual([
+      "DELETE /browsers/k-1",
+      "GET /browsers/k-1",
+      "DELETE /browsers/k-1",
+      "GET /browsers/k-1",
+    ]);
+  });
+
+  // Recorded by scripts/record-kernel-browser.mjs.
+  it("creates, reads and deletes a browser as Kernel really answers", async () => {
+    const left = JSON.parse(
+      readFileSync(
+        join(import.meta.dirname, "recordings/kernel-browser.json"),
+        "utf8",
+      ),
+    ) as Exchange[];
+    const { session_id: id } = left[0]!.response as { session_id: string };
+    const kernel = new Kernel(
+      HOSTED,
+      (async (input: string, init: RequestInit) => {
+        const { status, response, ...sent } = left.shift()!;
+        expect({
+          method: init.method,
+          url: new URL(input).pathname,
+          ...(init.body ? { body: JSON.parse(init.body as string) } : {}),
+        }).toEqual(sent);
+        return new Response(response ? JSON.stringify(response) : null, {
+          status,
+        });
+      }) as unknown as typeof fetch,
+      0,
+    );
+    await expect(
+      kernel.start({ allowedDomains: ["example.com", "*.example.com"] }),
+    ).resolves.toMatchObject({ id });
+    await expect(kernel.ended(id)).resolves.toBe(false);
+    await kernel.stop(id);
+    expect(left).toEqual([]);
   });
 });
 
