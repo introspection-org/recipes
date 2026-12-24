@@ -93,7 +93,7 @@ export function openTool(answerTo: AnswerTo, withdraw: (request: RequestId) => v
 			if (end !== undefined) return text(`Answer: ${end.error === undefined ? introspectionOpenDone(target) : introspectionOpenFailed(end.error)}`);
 			if (asked.status === "resolved") return text(`Answer: ${introspectionOpenDone(target)}`);
 			if (asked.status === "declined") return text("User declined. Proceed without it.");
-			return text("Nobody opened it. Don't assume it is connected.");
+			return text("This ended without an answer: the user may or may not have finished it. Check the state before relying on it.");
 		},
 	};
 }
