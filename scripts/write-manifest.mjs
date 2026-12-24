@@ -8,7 +8,12 @@ const COMPANION_PREFIX = "@introspection-ai/recipe-";
 
 const manifest = {
   version: pkg.version,
-  peerDependencies: pkg.peerDependencies ?? {},
+  // Not the optional ones: a host provides Pi Roam only when it is Roam.
+  peerDependencies: Object.fromEntries(
+    Object.entries(pkg.peerDependencies ?? {}).filter(
+      ([name]) => !pkg.peerDependenciesMeta?.[name]?.optional,
+    ),
+  ),
   companions: Object.fromEntries(
     Object.entries(pkg.optionalDependencies ?? {})
       .filter(([name]) => name.startsWith(COMPANION_PREFIX))
