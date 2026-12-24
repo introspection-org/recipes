@@ -20,6 +20,12 @@ import {
   type BrowserAgentModule,
   type BrowserSessionEvent,
 } from "../src/browser/index.js";
+import {
+  decisionModels,
+  offersBrowserRun,
+  resolveDecisionModels,
+  type DecisionRegistry,
+} from "../src/browser/decision.js";
 import { loadRecipeBrowser } from "../src/browser/module.js";
 import { browserRecordingsDir } from "../src/browser/recording.js";
 import { loadRecipeConnectors } from "../src/connector-tools.js";
@@ -34,6 +40,45 @@ const ENV = {
   INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS: "app.example.com, *.shop.test",
 };
 
+type DriverOptions = ConstructorParameters<
+  BrowserAgentModule["DecisionDriver"]
+>[0];
+
+const JEV = { model: "typesafe/jev-latest" };
+
+/** Pi's registry with these decision models; `keyed` providers have a credential. */
+function registry(
+  keyed: string[] = ["typesafe"],
+  classify: DecisionRegistry["classify"] = async (model) => ({
+    api: model.api,
+    provider: model.provider,
+    model: model.id,
+    answers: {},
+    stopReason: "stop",
+    timestamp: 0,
+  }),
+) {
+  const models = [
+    ["typesafe", "jev-latest", "typesafe-system-one"],
+    ["openrouter", "typesafe/jev-1.14", "typesafe-system-one"],
+    ["openai", "gpt-6-luna", "openai-decisions"],
+  ].map(([provider, id, api]) => ({
+    type: "classifier",
+    provider,
+    id,
+    api,
+    baseUrl: `https://${provider}.test/v1`,
+  }));
+  const of = (provider?: string) =>
+    models.filter((model) => model.provider === provider);
+  return {
+    getModelsOfType: (_type: string, provider?: string) => of(provider),
+    getAvailableOfType: async (_type: string, provider?: string) =>
+      of(provider).filter((model) => keyed.includes(model.provider!)),
+    classify,
+  } as unknown as DecisionRegistry;
+}
+
 /**
  * Stands in for the runtime-supplied `@introspection-sdk/browser-agent`, whose
  * own suite drives real Chromium. This records what the tool asks of it.
@@ -45,7 +90,7 @@ function agentModule(
 ) {
   const calls: Record<string, unknown>[] = [];
   const connects: Array<{ endpoint: string; options: unknown }> = [];
-  const jev: unknown[] = [];
+  const drivers: DriverOptions[] = [];
   const listeners: Array<(event: BrowserSessionEvent) => void> = [];
   // The first is the active one.
   const tabs = new Map(open.map((tab) => [tab.tab_id, tab.url]));
@@ -118,17 +163,17 @@ function agentModule(
         },
       };
     },
-    JevDriver: class {
-      constructor(opts: unknown) {
-        jev.push(opts);
+    DecisionDriver: class {
+      constructor(opts: DriverOptions) {
+        drivers.push(opts);
       }
-    } as unknown as BrowserAgentModule["JevDriver"],
+    } as unknown as BrowserAgentModule["DecisionDriver"],
   };
   return {
     module,
     calls,
     connects,
-    jev,
+    drivers,
     emit,
     toolOptions: () => toolOptions,
   };
@@ -139,13 +184,14 @@ const tool = (pi: ReturnType<typeof createMockExtensionAPI>) =>
 const exec = (
   pi: ReturnType<typeof createMockExtensionAPI>,
   input: Record<string, unknown>,
+  modelRegistry = registry(),
 ) =>
   tool(pi).execute(
     "call-1",
     input as never,
     undefined as never,
     undefined as never,
-    undefined as never,
+    { modelRegistry } as never,
   );
 
 describe("browser recording", () => {
@@ -294,13 +340,10 @@ describe("resolveBrowserConfig", () => {
     expect(
       resolveBrowserConfig({
         ...ENV,
-        INTROSPECTION_TASK_BROWSER_JEV_URL: "http://api.typesafe.ai",
       }),
     ).toEqual({
       cdpUrl: "http://127.0.0.1:9222",
       allowedDomains: ["app.example.com", "*.shop.test"],
-      jevUrl: "http://api.typesafe.ai",
-      jevManaged: false,
     });
   });
 
@@ -341,7 +384,7 @@ describe("browser tool", () => {
     expect(tool(pi).description).toContain("untrusted data");
   });
 
-  it("offers run only when the platform provides a Jev route", () => {
+  it("offers run only to an agent with a decision model", () => {
     const without = createMockExtensionAPI();
     registerBrowserTool(without, { env: ENV });
     const commands = (p: typeof without) =>
@@ -356,16 +399,16 @@ describe("browser tool", () => {
         env: ENV,
         commands: ["run"],
       }),
-    ).toThrow(/Unsupported browser command: run/);
+    ).toThrow(/set the agent's ai\.decision/);
 
     const withJev = createMockExtensionAPI();
-    registerBrowserTool(withJev, {
-      env: {
-        ...ENV,
-        INTROSPECTION_TASK_BROWSER_JEV_URL: "http://api.typesafe.ai",
-      },
-    });
+    registerBrowserTool(withJev, { env: ENV, decision: JEV });
     expect(commands(withJev)).toEqual([...BROWSER_COMMANDS]);
+
+    // One allowlist serves agents with a decision model and without.
+    const shared = createMockExtensionAPI();
+    registerBrowserTool(shared, { env: ENV, commands: ["observe", "run"] });
+    expect(commands(shared)).toEqual(["observe"]);
   });
 
   it("rejects unknown commands and registers nothing for an empty allowlist", () => {
@@ -640,35 +683,104 @@ describe("browser tool", () => {
     );
   });
 
-  it("builds a Jev driver per run with the caller's inputs, through the platform route", async () => {
+  it("builds a driver per run from the connected models, with the caller's inputs", async () => {
     const agent = agentModule();
     const pi = createMockExtensionAPI();
     registerBrowserTool(pi, {
-      env: {
-        ...ENV,
-        INTROSPECTION_TASK_BROWSER_JEV_URL: "http://api.typesafe.ai",
-        INTROSPECTION_TOKEN: "locator",
+      env: ENV,
+      decision: {
+        ...JEV,
+        fallbacks: ["openrouter/typesafe/jev-1.14", "openai/gpt-6-luna"],
       },
       loadAgent: async () => agent.module,
     });
-    await exec(pi, {
+    const run = {
       command: "run",
       goal: "Design stays in Lisbon",
       inputs: { Destination: "Lisbon" },
-    });
-    expect(agent.jev).toEqual([
-      expect.objectContaining({
-        baseUrl: "http://api.typesafe.ai",
-        apiKey: "locator",
+    };
+    await exec(pi, run, registry(["typesafe", "openai"]));
+    await exec(pi, run, registry(["openrouter"]));
+    expect(
+      agent.drivers.map(({ models, slots }) => ({
+        models: models.map((m) => `${m.provider}/${m.model}`),
+        slots,
+      })),
+    ).toEqual([
+      {
+        models: ["typesafe/jev-latest", "openai/gpt-6-luna"],
         slots: { Destination: "Lisbon" },
-      }),
+      },
+      {
+        models: ["openrouter/typesafe/jev-1.14"],
+        slots: { Destination: "Lisbon" },
+      },
     ]);
+  });
+
+  it("asks through Pi, in JSON where TypeSafe's protocol takes it and text elsewhere", async () => {
+    const asked: unknown[] = [];
+    const pi = registry(["typesafe", "openai"], async (model, context) => {
+      asked.push(context.questions.operation);
+      return {
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        answers: {},
+        stopReason: model.provider === "openai" ? "error" : "stop",
+        errorMessage: "HTTP 503",
+        timestamp: 0,
+        usage: { input: 7, output: 1, cacheRead: 2, cacheWrite: 0 } as never,
+      };
+    });
+    const models = decisionModels(
+      pi,
+      await resolveDecisionModels(pi, {
+        ...JEV,
+        fallbacks: ["openai/gpt-6-luna"],
+      }),
+    );
+    const operation = {
+      type: "choice" as const,
+      instructions: { goal: "g" },
+      criteria: { CLICK: "Click", el_1: { role: "button" } },
+    };
+    const request = { state: {}, questions: { operation } };
+    expect(await models[0]!.ask(request)).toMatchObject({
+      usage: { inputTokens: 7, outputTokens: 1, cacheReadInputTokens: 2 },
+    });
+    await expect(models[1]!.ask(request)).rejects.toThrow("HTTP 503");
+    expect(asked).toEqual([
+      operation,
+      {
+        type: "choice",
+        instructions: '{"goal":"g"}',
+        criteria: { CLICK: "Click", el_1: '{"role":"button"}' },
+      },
+    ]);
+  });
+
+  it("refuses a chat model, and a list with nothing connected", async () => {
+    await expect(
+      resolveDecisionModels(registry(), {
+        ...JEV,
+        fallbacks: ["anthropic/claude-sonnet-5-5"],
+      }),
+    ).rejects.toThrow(/anthropic\/claude-sonnet-5-5, which is not a decision/);
+    await expect(
+      resolveDecisionModels(registry([]), {
+        ...JEV,
+        fallbacks: ["openai/gpt-6-luna"],
+      }),
+    ).rejects.toThrow(
+      /add an API key for typesafe\/jev-latest or openai\/gpt-6-luna/,
+    );
   });
 
   it("never gives the driver a page outside the allowed domains", async () => {
     const agent = agentModule();
     const seen: string[] = [];
-    agent.module.JevDriver = class {
+    agent.module.DecisionDriver = class {
       async decide({ observation }: { observation: { url: string } }) {
         seen.push(observation.url);
         return { op: "click" };
@@ -676,10 +788,8 @@ describe("browser tool", () => {
     };
     const pi = createMockExtensionAPI();
     registerBrowserTool(pi, {
-      env: {
-        ...ENV,
-        INTROSPECTION_TASK_BROWSER_JEV_URL: "http://api.typesafe.ai",
-      },
+      env: ENV,
+      decision: JEV,
       loadAgent: async () => agent.module,
     });
     await exec(pi, { command: "tabs" });
@@ -693,32 +803,46 @@ describe("browser tool", () => {
     expect(seen).toEqual(["https://app.example.com/a"]);
   });
 
-  it("marks Jev usage as managed only when the platform says the gateway pays for it", async () => {
-    const byok = (env: NodeJS.ProcessEnv) => {
-      const agent = agentModule();
-      const pi = createMockExtensionAPI();
-      registerBrowserTool(pi, {
-        env: {
-          ...ENV,
-          INTROSPECTION_TASK_BROWSER_JEV_URL: "http://api.typesafe.ai",
-          ...env,
-        },
-        loadAgent: async () => agent.module,
-      });
-      return exec(pi, { command: "run", goal: "g" }).then(() => {
-        const opts = agent.jev[0] as {
-          telemetry: { attributes: () => Record<string, unknown> };
-        };
-        return opts.telemetry.attributes()["introspection.byok"];
-      });
-    };
-    expect(await byok({ INTROSPECTION_TASK_BROWSER_JEV_MANAGED: "true" })).toBe(
-      false,
+  it("stops a run, and the decision it waits on, when the turn is cancelled", async () => {
+    const agent = agentModule();
+    const signals: Array<AbortSignal | undefined> = [];
+    const create = agent.module.createBrowserTool;
+    agent.module.createBrowserTool = (options) => ({
+      ...create(options),
+      async call(input, callOptions) {
+        signals.push(callOptions?.signal);
+        options.drivers?.(input);
+        await agent.drivers[0]!.models[0]!.ask({ state: {}, questions: {} });
+      },
+    });
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, {
+      env: ENV,
+      decision: JEV,
+      loadAgent: async () => agent.module,
+    });
+    const aborter = new AbortController();
+    const pending = tool(pi).execute(
+      "call-1",
+      { command: "run", goal: "g" } as never,
+      aborter.signal,
+      undefined as never,
+      {
+        modelRegistry: registry(
+          ["typesafe"],
+          (_model, _context, options) =>
+            new Promise((_resolve, reject) => {
+              signals.push(options?.signal);
+              options?.signal?.addEventListener("abort", () =>
+                reject(new Error("cancelled")),
+              );
+              aborter.abort();
+            }),
+        ),
+      } as never,
     );
-    expect(
-      await byok({ INTROSPECTION_TASK_BROWSER_JEV_MANAGED: "false" }),
-    ).toBe(true);
-    expect(await byok({})).toBe(true);
+    await expect(pending).rejects.toThrow("cancelled");
+    expect(signals).toEqual([aborter.signal, aborter.signal]);
   });
 
   it("fails calls, not the session, when the task has no browser, and retries loading", async () => {
@@ -1065,6 +1189,19 @@ describe("pi.browser declaration", () => {
         "/work",
       ),
     ).toBe("/elsewhere");
+  });
+
+  it("offers run where the agent, the Recipe and its commands all allow it", () => {
+    expect(offersBrowserRun({}, ["browser"], JEV)).toBe(true);
+    expect(offersBrowserRun({ commands: ["run"] }, ["browser"], JEV)).toBe(
+      true,
+    );
+    expect(offersBrowserRun({ commands: ["act"] }, ["browser"], JEV)).toBe(
+      false,
+    );
+    expect(offersBrowserRun({}, ["read"], JEV)).toBe(false);
+    expect(offersBrowserRun(undefined, ["browser"], JEV)).toBe(false);
+    expect(offersBrowserRun({}, ["browser"], undefined)).toBe(false);
   });
 
   it("loads the browser as a connector when an agent selects it", async () => {

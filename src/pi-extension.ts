@@ -181,6 +181,7 @@ import {
   isApiBindingFetchInstalled,
   type LocalApiBinding,
 } from "./api-bindings.js";
+import { assertBrowserDecision } from "./browser/decision.js";
 import { loadRecipeConnectors } from "./connector-tools.js";
 import { createRecipeSuggestionPicker } from "./suggestion-picker.js";
 import {
@@ -1323,6 +1324,7 @@ export function createRecipesExtension(
           ...(launchState.resolved.wildcardTools
             ? { wildcardTools: launchState.resolved.wildcardTools }
             : {}),
+          decision: launchState.resolved.modelConfig?.decision,
         },
       );
       // Bound hosts must be in front of the fetch before any factory runs: a
@@ -1519,6 +1521,8 @@ export function createRecipesExtension(
           : failure,
       );
     }
+
+    await assertBrowserDecision(ctx.modelRegistry, launchState.resolved);
 
     if (launchState.resolved.thinkingLevel) {
       pi.setThinkingLevel(launchState.resolved.thinkingLevel);

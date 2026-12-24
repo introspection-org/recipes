@@ -75,6 +75,21 @@ const AiConfigSchema = Type.Object(
     model: Type.Optional(Type.String()),
     /** Models tried in order when `model` fails, each `<provider>/<model_id>`. */
     fallbacks: Type.Optional(Type.Array(Type.String({ pattern: MODEL_SPEC }))),
+    /**
+     * The decision model that drives the browser's `run`. It scores choices and
+     * cannot chat, so it never falls back to `model`, nor `model` to it.
+     */
+    decision: Type.Optional(
+      Type.Object(
+        {
+          model: Type.String({ pattern: MODEL_SPEC }),
+          fallbacks: Type.Optional(
+            Type.Array(Type.String({ pattern: MODEL_SPEC })),
+          ),
+        },
+        strict,
+      ),
+    ),
     thinking_level: Type.Optional(Type.Enum([...THINKING_LEVELS])),
     /** Pi request options, in snake_case; host-owned ones are refused. */
     options: Type.Optional(
@@ -226,10 +241,18 @@ interface RecipeAgentModelGoogleOptions {
   thinkingConfig?: Record<string, unknown>;
 }
 
+/** An agent's `ai.decision`, each model `<provider>/<model_id>`. */
+export interface RecipeAgentDecisionConfig {
+  model: string;
+  /** Tried in order when the model before fails or has no credential. */
+  fallbacks?: string[];
+}
+
 export interface RecipeAgentModelConfig {
   name?: string;
   /** Models to move to, in order, when `name` has no credential or a request to it fails and Pi retries. */
   fallbacks?: string[];
+  decision?: RecipeAgentDecisionConfig;
   thinkingLevel?: ThinkingLevel;
   streamOptions?: RecipeAgentModelStreamOptions;
   openrouter?: OpenRouterRouting;
@@ -371,6 +394,16 @@ function toModelConfig(ai: AiConfig): RecipeAgentModelConfig {
   return {
     ...(name ? { name } : {}),
     ...(fallbacks?.length ? { fallbacks } : {}),
+    ...(ai.decision
+      ? {
+          decision: {
+            model: ai.decision.model.trim(),
+            ...(ai.decision.fallbacks?.length
+              ? { fallbacks: ai.decision.fallbacks.map((spec) => spec.trim()) }
+              : {}),
+          },
+        }
+      : {}),
     ...(ai.thinking_level
       ? { thinkingLevel: ai.thinking_level as ThinkingLevel }
       : {}),
@@ -492,7 +525,10 @@ export function mergeRecipeAgentModelConfig(
   if (!base) return overlay;
   if (!overlay) return base;
   if (overlay.name !== undefined) {
-    return overlay;
+    // The rest belongs to the model it was written for; the decision model does not.
+    return base.decision && !overlay.decision
+      ? { ...overlay, decision: base.decision }
+      : overlay;
   }
   const streamOptions = {
     ...(base.streamOptions ?? {}),
