@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.41.0](https://github.com/introspection-org/recipes/compare/introspection-recipe-check-v0.40.0...introspection-recipe-check-v0.41.0) (2026-12-24)
+
+
+### Features
+
+* **browser:** add the browser tool and drive a project's Browserbase browser ([#713](https://github.com/introspection-org/recipes/issues/713)) ([d2679b3](https://github.com/introspection-org/recipes/commit/d2679b3710f1a69b8ce0d73c9d5d2b1850a27c2f))
+* **browser:** let an agent choose the decision model behind run ([#716](https://github.com/introspection-org/recipes/issues/716)) ([a7ed05f](https://github.com/introspection-org/recipes/commit/a7ed05fb30a0ae1cdc85981bebde9ab4fb83498e))
+* **browser:** record the task's browser for a host that keeps it ([#714](https://github.com/introspection-org/recipes/issues/714)) ([0c4b67f](https://github.com/introspection-org/recipes/commit/0c4b67fe7d849e60c0b065ae3434ea8cfee2db91))
+* let an agent name itself in Pi's footer with brand ([#710](https://github.com/introspection-org/recipes/issues/710)) ([8691784](https://github.com/introspection-org/recipes/commit/8691784e497da08887430dcbe6368c2cbdb9cbe8))
+* run Recipes in Pi Roam, Pi's browser app, with a plugin bundled in the package (alpha) ([1a96ab8](https://github.com/introspection-org/recipes/commit/1a96ab80b91c745a5851a5362762f8a3db0fb137))
+
 ## [0.40.0](https://github.com/introspection-org/recipes/compare/introspection-recipe-check-v0.39.0...introspection-recipe-check-v0.40.0) (2026-12-20)
 
 
