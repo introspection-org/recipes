@@ -238,6 +238,7 @@ class RecipeChildAgentSessionRunner implements RecipeChildAgentRunner {
     } = await resolveRecipeAgentModels({
       modelSpec: resolved.modelSpec,
       fallbacks: resolved.modelConfig?.fallbacks,
+      decision: resolved.modelConfig?.decision,
       env: this.opts.env ?? process.env,
       ...(this.opts.credentials ? { credentials: this.opts.credentials } : {}),
       ...(this.opts.modelRegistry

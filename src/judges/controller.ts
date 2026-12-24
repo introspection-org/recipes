@@ -241,6 +241,9 @@ export function createJudgeRunController(
               ...(agent.modelConfig?.fallbacks
                 ? { fallbacks: agent.modelConfig.fallbacks }
                 : {}),
+              ...(agent.modelConfig?.decision
+                ? { decision: agent.modelConfig.decision }
+                : {}),
               env: session.env ?? process.env,
               modelRegistry: registry,
             });
