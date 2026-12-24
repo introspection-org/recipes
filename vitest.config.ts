@@ -5,8 +5,13 @@ import { configDefaults, defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     // examples/ runs its own tests on the vitest its eval packages support,
-    // and self-hosting/ its own with node:test.
-    exclude: [...configDefaults.exclude, "examples/**", "self-hosting/**"],
+    // and self-hosting/ and src/roam/plugin/ their own with node:test.
+    exclude: [
+      ...configDefaults.exclude,
+      "examples/**",
+      "src/roam/plugin/**",
+      "self-hosting/**",
+    ],
     env: {
       // The judges read their definitions through recipe-check's native
       // validator, which `pnpm test` builds.

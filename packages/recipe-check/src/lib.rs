@@ -7785,6 +7785,8 @@ mod tests {
             .expect("peerDependencies must be an object")
             .keys()
             .map(String::as_str)
+            // A host may leave an optional peer out, so a Recipe can't count on it.
+            .filter(|name| manifest["peerDependenciesMeta"][name]["optional"] != json!(true))
             .collect();
         declared.insert(manifest["name"].as_str().expect("name"));
         assert_eq!(

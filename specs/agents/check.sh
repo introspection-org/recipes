@@ -21,7 +21,10 @@ rows=()
 while IFS=$'\t' read -r group name spec config mode expected distinct depthWant; do
   [[ -z "$group" || "$group" == \#* || "$groups" != *" $group "* ]] && continue
   log="$logs/$name.log" timing="$logs/$name.time"
-  args=(-deadlock -workers auto -metadir "$logs/$name.states" -config "$here/$config")
+  # With several workers, TLC can report a depth one higher than the graph has.
+  workers=auto
+  [ "$depthWant" = - ] || workers=1
+  args=(-deadlock -workers "$workers" -metadir "$logs/$name.states" -config "$here/$config")
   [ "$mode" = simulate ] && args+=(-simulate "num=$traces" -depth "$depth")
   start=$SECONDS
   if [ -n "$gnu_time" ]; then
