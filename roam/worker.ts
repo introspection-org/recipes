@@ -1,6 +1,6 @@
 import { contribute, defineFacet, method, type Static, until, withTicks } from "@earendil-works/pi-roam/v1";
 import {
-	admitBySessionAccess, chord, createMcpToolName, GenerationTask, hook, raiseAsAgents, RequestSettled, ToolTask, UsageDoc, withRequestInvocation, WorkerRuntime,
+	admitBySessionAccess, chord, createMcpToolName, GenerationTask, hook, raiseAsAgents, RequestSettled, ToolTask, UsageDoc, withRequestInvocation, WorkerBusy, WorkerRuntime,
 } from "@earendil-works/pi-roam/v1/worker";
 import { againAll, againWhen, SessionHarness, SessionSettings, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { AskQuestions, Questions, RecipeKind, ReviewArtifacts, RecipeStep, StepValue } from "./contract.ts";
@@ -65,7 +65,9 @@ export default defineFacet((host) => {
 			// One answered meanwhile has nothing left to withdraw.
 			for (const request of requests) await writes.withdraw({ request }, ctx).catch(() => {});
 		});
-		const open = openTool(answerTo, (request) => over.set([request]));
+		const waiting = self.writable(0);
+		self.contribute(WorkerBusy, waiting);
+		const open = openTool(answerTo, (request) => over.set([request]), (runs) => waiting.set(runs));
 		const show = showTool(async (conversation, context) => harness.value?.location(conversationKey(conversation), context));
 		thingHarness(self, RecipeKind, (things) => {
 			const read = things.map(({ ref }) => withTicks(ref, "read")).findLast((ref) => ref !== undefined);

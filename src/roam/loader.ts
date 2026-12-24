@@ -111,14 +111,14 @@ function hasAgent(folder: string, name: string): boolean {
 
 /**
  * `folder` or `folder#agent`. A folder's own path may hold a `#`: it is read as
- * an agent's only where there is one, and a `#` at the end says there is none.
+ * an agent's only where there is one. A `#` at the end always says there is none.
  */
 function split(source: string): { folder: string; name: string } {
   const at = source.lastIndexOf("#");
   if (at < 0) return { folder: source, name: "" };
   const folder = source.slice(0, at);
   const name = source.slice(at + 1);
-  return existsSync(source) && !hasAgent(folder, name)
+  return name && existsSync(source) && !hasAgent(folder, name)
     ? { folder: source, name: "" }
     : { folder, name };
 }

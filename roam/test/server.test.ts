@@ -317,7 +317,9 @@ it("opens an Introspection page: a link to carry on with, or a wait the page or 
 		const second = await openRequest(t, owner, first.request);
 		assert.equal(second.input.url, undefined, "the CLI has no page for this one");
 		await request(t, owner, {});
-		const page = await openRequest(t, owner, second.request);
+		let page = await openRequest(t, owner, second.request);
+		// The run that fails shows its link too, until it ends.
+		if (page.input.url.includes("state=once")) page = await openRequest(t, owner, page.request);
 		await fetch(page.input.url);
 		const left = await openRequest(t, owner, page.request);
 		await request(t, owner, {});

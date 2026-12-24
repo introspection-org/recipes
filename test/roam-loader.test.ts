@@ -56,7 +56,8 @@ it("loads a Recipe from a folder with a # in its path, with or without an agent"
 it("tells a Recipe's agent from a folder named like it", async () => {
   folder = mkdtempSync(join(tmpdir(), "roam-loader-"));
   const recipe = join(folder, "demo");
-  for (const copy of [recipe, `${recipe}#reviewer`, `${recipe}#1`]) {
+  const named = `${recipe}#reviewer`;
+  for (const copy of [recipe, named, `${named}#`, `${recipe}#1`]) {
     cpSync(join(import.meta.dirname, "../roam/test/demo-recipe"), copy, {
       recursive: true,
     });
@@ -66,11 +67,10 @@ it("tells a Recipe's agent from a folder named like it", async () => {
     const { agent } = await loadRecipe(source);
     return [agent.name, agent.recipeDir];
   };
-  expect(await loaded(`${recipe}#reviewer`)).toEqual(["reviewer", recipe]);
-  expect(await loaded(`${recipe}#reviewer#`)).toEqual([
-    "agent",
-    `${recipe}#reviewer`,
-  ]);
+  expect(await loaded(named)).toEqual(["reviewer", recipe]);
+  expect(await loaded(`${named}#`)).toEqual(["agent", named]);
+  expect(await loaded(`${named}##`)).toEqual(["agent", `${named}#`]);
+  expect(await loaded(`${named}##reviewer`)).toEqual(["reviewer", `${named}#`]);
   expect(await loaded(`${recipe}#1`)).toEqual(["agent", `${recipe}#1`]);
 });
 
