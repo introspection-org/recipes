@@ -32,6 +32,7 @@ Open the link that `pi-roam` prints and sign in to a model provider. Then:
    Recipe's full path and choose **Save**. Install that Recipe's own dependencies first. For a Recipe with several agents,
    add the agent's name: `/path/to/introspection-operator#build`. If the path itself has a `#` and you want no agent, end
    it with one.
+   The Recipe's page then shows Roam's owner its skills, starting prompts, tools and subagents, or why it does not load.
 3. Start a session in the project: select the project, choose a model and send a message.
    The Recipe's prompts marked `suggest` are offered under the message box, to Roam's owner; one picked goes into the box.
 

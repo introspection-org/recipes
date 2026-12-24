@@ -3,21 +3,21 @@ import { Button, ButtonLink, Checkbox, Field, FileCard, Form, Heading, Input, No
 import { defineFacet, idOf, type SessionId, type Static, Translations, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { CheckIcon, DescriptionIcon, EditIcon, ErrorLine, navigate, pageHold, SmartToyIcon, requestForm, type RequestFormProps, thingPage, type ThingSettingsProps, useAction, useHeld, useMessages, usePageSlot, useRegistry, useThing, useThings, plugin } from "@earendil-works/pi-roam/v1/web";
+import { CheckIcon, DescriptionIcon, EditIcon, ErrorLine, navigate, pageHold, RowHeading, RowList, RowNote, SmartToyIcon, requestForm, type RequestFormProps, thingPage, type ThingSettingsProps, useAction, useHeld, useMessages, usePageSlot, useRegistry, useThing, useThings, ValueRow, plugin } from "@earendil-works/pi-roam/v1/web";
 import { HostKeepsSignIn } from "@earendil-works/pi-roam/v1/web/chrome";
 import { FilePane } from "@earendil-works/pi-roam/v1/web/files";
 import { type ComposerButtonProps, composerPart, type ItemCall, toolCard, useOpenConversation, useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ArtifactReview, tabName } from "../../../dist/review.js";
 import { createPortal } from "react-dom";
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
-import { AskQuestions, OpenPage, RecipeKind, RecipeLaunch, RecipePrompts, RecipeStep, ReviewArtifacts, type StepValue } from "./contract.ts";
+import { About, AskQuestions, OpenPage, RecipeAbout, RecipeKind, RecipeLaunch, RecipePrompts, RecipeStep, ReviewArtifacts, type StepValue } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { recipesPlugin } from "./plugin.ts";
 
 type Props = RequestFormProps<Static<typeof AskQuestions.input>, Static<typeof AskQuestions.answer>>;
 
 export default defineFacet((_host, self) => {
-	thingPage(self, RecipeKind, { title: messages.message("kindTitle"), icon: IntrospectionMark, views: [], configuration: true, settings: { component: FolderSetting, read: ["folder"] } });
+	thingPage(self, RecipeKind, { title: messages.message("kindTitle"), icon: IntrospectionMark, views: [], configuration: true, settings: { component: RecipeSettings, read: ["folder"] } });
 	requestForm(self, AskQuestions, QuestionsForm);
 	requestForm(self, ReviewArtifacts, ReviewForm);
 	toolCard(self, "show_artifact", {
@@ -84,6 +84,73 @@ function Prompts({ workspace, insert, focus }: ComposerButtonProps & { readonly 
 	return hold.held.data.prompts.map(({ name, title, text }) => (
 		<Button key={name} data-recipe-prompt={name} hierarchy="secondary" onClick={() => { insert(text); focus(); }}>{title}</Button>
 	));
+}
+
+/** What the Recipe brings, then where it is. */
+function RecipeSettings(props: ThingSettingsProps<typeof RecipeKind, readonly ["folder"]>) {
+	const { t } = useMessages(messages);
+	const { folder } = props.held.data;
+	const hold = useHeld(RecipeAbout, folder === "" ? undefined : { recipe: folder }, ["about"]);
+	const about = hold.kind === "ready" ? hold.held.data.about : undefined;
+	return (
+		<>
+			{about === undefined ? null : "error" in about ? <Notice.Root live={false} data-recipe-error=""><Notice.Icon /><Notice.Title>{t("notLoaded")}</Notice.Title></Notice.Root> : <WhatItBrings about={about} />}
+			{about !== undefined && "error" in about ? <RowNote>{about.error}</RowNote> : null}
+			<RowHeading>{t("source")}</RowHeading>
+			<FolderSetting {...props} />
+		</>
+	);
+}
+
+function WhatItBrings({ about }: { readonly about: Static<typeof About> }) {
+	const { t } = useMessages(messages);
+	const list = (title: string, rows: readonly { readonly name: string; readonly description?: string }[]) =>
+		rows.length === 0 ? null : (
+			<>
+				<RowHeading>{`${title} (${rows.length})`}</RowHeading>
+				<RowList>{rows.map(({ name, description }) => <ValueRow key={name} label={name} description={description} />)}</RowList>
+			</>
+		);
+	const words = (title: string, names: readonly string[]) =>
+		names.length === 0 ? null : (
+			<>
+				<RowHeading>{title}</RowHeading>
+				<RowNote>{names.join(" · ")}</RowNote>
+			</>
+		);
+	return (
+		<div data-recipe-about={about.agent}>
+			<RowNote><Strong>{about.agent}</Strong></RowNote>
+			{about.description === "" ? null : <RowNote>{about.description}</RowNote>}
+			{list(t("cannotRun"), about.skipped.map((name) => ({ name })))}
+			{list(t("prompts"), about.prompts.map((name) => ({ name })))}
+			{words(t("tools"), about.tools)}
+			{words(t("servers"), about.servers)}
+			{about.skills.length === 0 ? null : <Skills skills={about.skills} />}
+			{list(t("subagents"), about.subagents)}
+		</div>
+	);
+}
+
+/** One row for the skills that share a first word (`build-draft`, `build-review`), which opens to show each. */
+function Skills({ skills }: { readonly skills: Static<typeof About>["skills"] }) {
+	const { t } = useMessages(messages);
+	const [open, setOpen] = useState<string>();
+	const groups = Map.groupBy(skills, ({ name }) => name.split("-")[0]!);
+	return (
+		<>
+			<RowHeading>{`${t("skills")} (${skills.length})`}</RowHeading>
+			<RowList>
+				{[...groups].flatMap(([phase, of]) => {
+					const each = of.map(({ name, description }) => <ValueRow key={name} label={name} description={description} />);
+					if (of.length === 1) return each;
+					const steps = of.map(({ name }) => name.slice(phase.length + 1) || name).join(" · ");
+					const row = <ValueRow key={phase} label={phase} description={steps} value={of.length} onChoose={() => setOpen(open === phase ? undefined : phase)} />;
+					return open === phase ? [row, ...each] : [row];
+				})}
+			</RowList>
+		</>
+	);
 }
 
 function FolderSetting({ held, readOnly }: ThingSettingsProps<typeof RecipeKind, readonly ["folder"]>) {

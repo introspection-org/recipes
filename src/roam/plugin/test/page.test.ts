@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { openPage, owner as machineOwner, TEST_MODEL_PROVIDER, SHOTS, BROWSER_SKIP } from "@earendil-works/pi-roam/v1/testing";
-import { callAnswer, fakeCli, FOLDER, openRequest, Q, request, results, send, setUp } from "./e2e.ts";
+import { callAnswer, fakeCli, FOLDER, openRequest, Q, request, results, send, setFolder, setUp } from "./e2e.ts";
 
 /** Leaves the conversation for its folder and comes back, which must keep a form as it was. */
 async function awayAndBack(browser: any) {
@@ -243,6 +243,35 @@ it("offers the Recipe's prompts for a new conversation, and puts the one picked 
 		await page.open(`/w/${made.path.join("/")}?app=pi.coding.app`);
 		await page.browser.wait(`document.querySelector("[data-coding-session] [data-composer-field]") !== null`);
 		assert.deepEqual(await page.browser.evaluate(prompts), [], "a conversation already begun offers none");
+	} finally {
+		await page.close(context);
+	}
+});
+
+it("shows what a Recipe brings on its page, or why it does not load", { skip: BROWSER_SKIP }, async () => {
+	let made: any, server: any, owner: any;
+	const page: any = await openPage({
+		plugins: [ROOT, TEST_MODEL_PROVIDER],
+		viewport: { width: 1280, height: 1100, phone: false },
+		as: async (s: any) => {
+			server = s;
+			owner = await machineOwner(s, context);
+			made = await setUp(s, owner, ["Done."]);
+			return { ...owner, name: "Anna" };
+		},
+	} as any, context);
+	try {
+		await page.open(`/w/${made.path.slice(0, 2).join("/")}/t/${made.recipe.thing}?app=pi.coding.app`);
+		await page.browser.wait(`document.querySelector("[data-recipe-about]") !== null`);
+		await page.browser.screenshot(`${SHOT}/recipe-page.png`);
+		const text = await page.browser.evaluate(`document.querySelector("[data-recipe-about]").textContent`);
+		for (const shown of ["build", "outline", "reviewer", "Write a one-page brief", "word_count"]) assert.ok(text.includes(shown), `${shown} in ${text}`);
+		assert.ok(!text.includes("build-outline"));
+		await page.browser.evaluate(`[...document.querySelectorAll("[data-recipe-about] button")].find((b) => b.textContent.startsWith("build")).click()`);
+		await page.browser.wait(`document.querySelector("[data-recipe-about]").textContent.includes("build-outline")`);
+		await setFolder(server, owner, made.recipe, "/not/there");
+		await page.browser.wait(`document.querySelector("[data-recipe-error]") !== null`);
+		await page.browser.screenshot(`${SHOT}/recipe-error.png`);
 	} finally {
 		await page.close(context);
 	}

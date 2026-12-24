@@ -157,6 +157,42 @@ export function recipePrompts(
   );
 }
 
+export type RecipeAbout = {
+  agent: string;
+  description: string;
+  skills: { name: string; description: string }[];
+  prompts: string[];
+  subagents: { name: string; description: string }[];
+  tools: string[];
+  servers: string[];
+  /** The MCP servers Roam cannot connect, and why. */
+  skipped: string[];
+};
+
+/** What the Recipe at `source` is, without running any of its code. */
+export function aboutRecipe(source: string): RecipeAbout {
+  const { folder, agent, children } = select(source);
+  const mcp = recipeMcp(source);
+  const line = (text: unknown) =>
+    typeof text === "string" ? text.trim().replace(/\s+/g, " ") : "";
+  return {
+    agent: agent.name,
+    description: line(agent.definition.description),
+    skills: agent.skillPaths.map((path) => ({
+      name: skillName(path, folder),
+      description: line(skillFrontmatter(path).description),
+    })),
+    prompts: recipePrompts(source).map(({ title }) => title),
+    subagents: children.map(({ name, definition }) => ({
+      name,
+      description: line(definition.description),
+    })),
+    tools: [...agent.tools],
+    servers: [...mcp.servers.keys()],
+    skipped: mcp.skipped,
+  };
+}
+
 /** The MCP servers of the Recipe at `source`, without running any of its code. */
 export function recipeMcp(source: string): RecipeMcp {
   const { folder, agent, children } = select(source);
