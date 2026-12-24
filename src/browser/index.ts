@@ -550,6 +550,11 @@ export function registerBrowserTool(
           "act takes an element or x and y, not both; follow the command schema.",
         );
       }
+      // Before a browser is started only to refuse it.
+      if (input.command === "navigate" && !admitted(input.url as string))
+        throw new Error(
+          `${input.url as string} is outside this Recipe's allowed domains`,
+        );
       const browser = await ready();
       const session = started;
       const recovering = async (err: unknown): Promise<never> => {

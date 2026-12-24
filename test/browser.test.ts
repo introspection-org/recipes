@@ -1247,6 +1247,14 @@ describe("a project's Browserbase browser", () => {
       ]);
     });
 
+    it("starts none for a site the Recipe does not allow", async () => {
+      const { pi, dp } = onDemand();
+      await expect(
+        exec(pi, { command: "navigate", url: "https://elsewhere.test/" }),
+      ).rejects.toThrow("outside this Recipe's allowed domains");
+      expect(dp.requests).toEqual([]);
+    });
+
     it("says why a browser did not start", async () => {
       const dp = platform({ status: "failed", error: "Browserbase is full" });
       dp.state.up = false;
