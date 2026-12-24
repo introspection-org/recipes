@@ -7,6 +7,7 @@
  * may use top-level await. Node caches a Recipe's tools, so an edited one needs
  * `pi-roam restart`.
  */
+import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 import type {
@@ -30,6 +31,7 @@ import { footerSkills } from "../skill-progress.js";
 
 export {
   createIntrospectionOpenTool,
+  introspectionCliError,
   introspectionOpenCliArgs,
 } from "../introspection-open.js";
 export { introspectionOpenIsPage } from "../open.js";
@@ -98,8 +100,31 @@ function skillLines(paths: readonly string[], folder: string): string[] {
   });
 }
 
+/** Whether `folder` is a Recipe with an agent of that name. */
+function hasAgent(folder: string, name: string): boolean {
+  try {
+    return resolveRecipe({ recipeDir: folder }).agents.has(name);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `folder` or `folder#agent`. A folder's own path may hold a `#`: it is read as
+ * an agent's only where there is one. A `#` at the end always says there is none.
+ */
+function split(source: string): { folder: string; name: string } {
+  const at = source.lastIndexOf("#");
+  if (at < 0) return { folder: source, name: "" };
+  const folder = source.slice(0, at);
+  const name = source.slice(at + 1);
+  return name && existsSync(source) && !hasAgent(folder, name)
+    ? { folder: source, name: "" }
+    : { folder, name };
+}
+
 function select(source: string) {
-  const [folder = "", name] = source.split("#");
+  const { folder, name } = split(source);
   const recipe = resolveRecipe({ recipeDir: folder });
   const only =
     recipe.agents.size === 1 ? [...recipe.agents.values()][0] : undefined;

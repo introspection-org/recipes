@@ -30,7 +30,8 @@ Open the link that `pi-roam` prints and sign in to a model provider. Then:
 1. Make a project: **•••** beside **New** in the sidebar, then **New project…**.
 2. Add a Recipe to it: **•••** on the project's row, **New…**, then **Recipe**, near the end of the list. Enter the
    Recipe's full path and choose **Save**. Install that Recipe's own dependencies first. For a Recipe with several agents,
-   add the agent's name: `/path/to/introspection-operator#build`.
+   add the agent's name: `/path/to/introspection-operator#build`. If the path itself has a `#` and you want no agent, end
+   it with one.
 3. Start a session in the project: select the project, choose a model and send a message.
 
 The Introspection CLI does all of this in one step for the Recipe or the folder you are in: `introspection local --roam`,

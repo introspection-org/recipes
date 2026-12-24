@@ -414,14 +414,16 @@ const FILE: Partial<MarkdownComponents> = {
 	heading: ({ depth, children }: MarkdownHeadingProps) => <Heading level={depth === 1 ? 3 : 4} size={depth === 1 ? 4 : depth === 2 ? 5 : 6}>{children}</Heading>,
 };
 
-type Reviewed = { readonly tab: number; readonly reviews?: Static<typeof ReviewArtifacts.answer>["reviews"]; readonly writing?: { decision: Decision; comment: string; checked?: boolean } };
+type Writing = { decision: Decision; comment: string; checked?: boolean };
+type Reviewed = { readonly tab: number; readonly reviews?: Static<typeof ReviewArtifacts.answer>["reviews"]; readonly written?: { readonly [tab: number]: Writing | undefined } };
 const ReviewDraft = web.pageSlot<Reviewed>("review-draft", { initial: { tab: 0 } });
 
 /** The CLI's review: a tab per file, where a decision goes on to the next file without one, then a summary to submit. */
 function ReviewForm({ request, input, mine, canAnswer, pending, answer, decline }: ReviewProps) {
 	const { t } = useMessages(messages);
-	const [{ tab, writing, ...draft }, setDraft] = usePageSlot(ReviewDraft, request);
-	const setWriting = (writing: Reviewed["writing"]) => setDraft((now) => ({ ...now, writing }));
+	const [{ tab, written, ...draft }, setDraft] = usePageSlot(ReviewDraft, request);
+	const writing = written?.[tab];
+	const setWriting = (writing: Writing | undefined) => setDraft((now) => ({ ...now, written: { ...now.written, [tab]: writing } }));
 	const { items } = input;
 	if (!canAnswer) {
 		return mine ? (
@@ -436,17 +438,22 @@ function ReviewForm({ request, input, mine, canAnswer, pending, answer, decline 
 	}
 	const reviews: readonly ArtifactReview[] =
 		draft.reviews ?? items.map(({ path }, index) => ({ path, decision: "not_reviewed", opened: index === 0 }));
-	const show = (at: number, now = reviews) => setDraft({ tab: at, reviews: now.map((it, i) => (i === at ? { ...it, opened: true } : it)) });
-	const submit = (now = reviews) => void answer({ reviews: [...now] });
+	const show = (at: number, now = reviews, kept = written) => setDraft({ tab: at, written: kept, reviews: now.map((it, i) => (i === at ? { ...it, opened: true } : it)) });
+	const submit = (now: readonly ArtifactReview[]) => void answer({ reviews: [...now] });
+	/** With what was written on a file and not saved yet, which the summary shows and submits too. */
+	const given = reviews.map((it, i) => {
+		const comment = written?.[i]?.comment.trim();
+		return comment ? { ...it, decision: written![i]!.decision, comment } : it;
+	});
 	const decide = (decision: Decision, comment?: string) => {
 		const now = reviews.map((it, i) => (i === tab ? { path: it.path, opened: true, decision, ...(comment ? { comment } : {}) } : it));
 		if (items.length === 1) return submit(now);
 		const next = items.map((_, i) => (tab + 1 + i) % items.length).find((at) => now[at]!.decision === "not_reviewed");
-		show(next ?? items.length, now);
+		show(next ?? items.length, now, { ...written, [tab]: undefined });
 	};
 	const item = items[tab];
 	const at = reviews[tab];
-	const left = reviews.filter((it, i) => it.decision === "not_reviewed" && !items[i]!.truncated).length;
+	const left = given.filter((it, i) => it.decision === "not_reviewed" && !items[i]!.truncated).length;
 	const comment = writing?.comment.trim();
 	const wrong = writing?.checked === true && !comment;
 	const save = () => {
@@ -507,7 +514,7 @@ function ReviewForm({ request, input, mine, canAnswer, pending, answer, decline 
 						<Tabs.Panel value={items.length}>
 							<Stack align="stretch" data-review-summary="" gap="medium">
 								{items.map((it, index) => {
-									const { decision, comment: said } = reviews[index]!;
+									const { decision, comment: said } = given[index]!;
 									return (
 										<Stack key={index} align="stretch" gap="xxSmall">
 											<Stack direction="row" gap="medium" style={{ justifyContent: "space-between" }}>
@@ -522,13 +529,13 @@ function ReviewForm({ request, input, mine, canAnswer, pending, answer, decline 
 						</Tabs.Panel>
 						{item === undefined ? (
 							<Stack direction="row" gap="small">
-								<Button data-submit-review pending={pending} onClick={() => submit()}>{t("submit")}</Button>
+								<Button data-submit-review pending={pending} onClick={() => submit(given)}>{t("submit")}</Button>
 								{left === 0 ? null : (
 									<Button
 										data-approve-rest
 										disabled={pending}
 										hierarchy="secondary"
-										onClick={() => submit(reviews.map((it, i) => (it.decision === "not_reviewed" && !items[i]!.truncated ? { ...it, decision: "approved" } : it)))}
+										onClick={() => submit(given.map((it, i) => (it.decision === "not_reviewed" && !items[i]!.truncated ? { ...it, decision: "approved" } : it)))}
 									>
 										{t("approveRest")}
 									</Button>

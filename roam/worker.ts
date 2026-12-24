@@ -1,6 +1,6 @@
 import { contribute, defineFacet, method, type Static, until, withTicks } from "@earendil-works/pi-roam/v1";
 import {
-	admitBySessionAccess, chord, createMcpToolName, GenerationTask, hook, raiseAsAgents, RequestSettled, ToolTask, UsageDoc, withRequestInvocation, WorkerRuntime,
+	admitBySessionAccess, chord, createMcpToolName, GenerationTask, hook, raiseAsAgents, RequestSettled, ToolTask, UsageDoc, withRequestInvocation, WorkerBusy, WorkerRuntime,
 } from "@earendil-works/pi-roam/v1/worker";
 import { againAll, againWhen, SessionHarness, SessionSettings, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { AskQuestions, Questions, RecipeKind, ReviewArtifacts, RecipeStep, StepValue } from "./contract.ts";
@@ -65,7 +65,9 @@ export default defineFacet((host) => {
 			// One answered meanwhile has nothing left to withdraw.
 			for (const request of requests) await writes.withdraw({ request }, ctx).catch(() => {});
 		});
-		const open = openTool(answerTo, (request) => over.set([request]));
+		const waiting = self.writable(0);
+		self.contribute(WorkerBusy, waiting);
+		const open = openTool(answerTo, (request) => over.set([request]), (runs) => waiting.set(runs));
 		const show = showTool(async (conversation, context) => harness.value?.location(conversationKey(conversation), context));
 		thingHarness(self, RecipeKind, (things) => {
 			const read = things.map(({ ref }) => withTicks(ref, "read")).findLast((ref) => ref !== undefined);
@@ -169,6 +171,18 @@ const ownSkillsOnly = hook(GenerationTask, {
 	}),
 });
 
+/** Answers are kept by header, so a repeated one is numbered. */
+function distinct(questions: Static<typeof Questions>): Static<typeof Questions> {
+	const taken = new Set(questions.map(({ header }) => header));
+	const seen = new Set<string>();
+	return questions.map((question) => {
+		let { header } = question;
+		for (let n = 2; seen.has(header) || (header !== question.header && taken.has(header)); n++) header = `${question.header} (${n})`;
+		seen.add(header);
+		return { ...question, header };
+	});
+}
+
 /** `ask_user_question`: raises once, parks, and answers as its own result. */
 const ask = {
 	name: "ask_user_question",
@@ -179,7 +193,7 @@ const ask = {
 	replay: "safe" as const,
 	executionMode: "sequential" as const,
 	async execute(args: { questions: Static<typeof Questions> }, api: any, context: any) {
-		const { questions } = args;
+		const questions = distinct(args.questions);
 		const asked = await answerTo(AskQuestions, { questions }, "The agent needs a decision.", api, context);
 		if ("parked" in asked) return asked.parked;
 		const { status, result } = asked;

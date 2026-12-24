@@ -72,7 +72,7 @@ export const openRequest = (server: any, owner: any, after?: string) => as(serve
 	}
 	throw new Error("no request");
 });
-/** Stands in for the Introspection CLI: prints its link, and with `--wait` ends when the link is opened. */
+/** Stands in for the Introspection CLI: prints its link, and with `--wait` ends when the link is opened. `broken` fails after longer than Roam keeps an idle worker here. */
 export async function fakeCli() {
 	const folder = await mkdtemp(join(tmpdir(), "cli-"));
 	const path = join(folder, "introspection.mjs");
@@ -82,7 +82,7 @@ import { createServer } from "node:http";
 // Like npm's launcher: the CLI is a process of its own, and a signal to the launcher doesn't reach it.
 if (!process.env.FAKE_CLI) process.exit(spawnSync(process.execPath, process.argv.slice(1), { stdio: "inherit", env: { ...process.env, FAKE_CLI: "1" } }).status ?? 1);
 const args = process.argv.slice(2);
-if (args.includes("broken")) { console.error("Error: You are not logged in"); process.exit(1); }
+if (args.includes("broken")) { console.error("Opening http://127.0.0.1:1/connect?state=once\\nWaiting\\nError: You are not logged in: http://127.0.0.1:1/login?state=once"); setTimeout(() => process.exit(1), 800); await new Promise(() => {}); }
 if (!args.includes("--wait")) { console.log("http://127.0.0.1:1/open?" + args[1] + "=" + args[2]); process.exit(0); }
 const server = createServer((_, response) => { response.end("ok"); server.close(); setTimeout(() => process.exit(0), 50); });
 server.listen(0, "127.0.0.1", () => console.error("Opening http://127.0.0.1:" + server.address().port + "/open"));

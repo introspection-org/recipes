@@ -1,7 +1,7 @@
 // `introspection_open`: the Introspection CLI makes the link and, with `wait`, listens for the page's Return to agent.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import type { RequestId } from "@earendil-works/pi-roam/v1";
-import { createIntrospectionOpenTool, introspectionOpenCliArgs } from "@introspection-ai/recipes/roam";
+import { createIntrospectionOpenTool, introspectionCliError, introspectionOpenCliArgs } from "@introspection-ai/recipes/roam";
 import { introspectionOpenAction, introspectionOpenDone, introspectionOpenFailed, parseIntrospectionOpenTarget } from "../dist/review.js";
 import { OpenPage } from "./contract.ts";
 
@@ -25,10 +25,11 @@ function stop({ pid, exitCode, signalCode }: ChildProcess) {
 function runCli(args: readonly string[]) {
 	const child: ChildProcess = spawn(process.env.INTROSPECTION_CLI?.trim() || "introspection", args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: !WINDOWS });
 	let said = "";
+	let problem = "";
 	const ended = new Promise<{ error?: string }>((resolve) => {
 		child.once("error", (error: NodeJS.ErrnoException) =>
 			resolve({ error: error.code === "ENOENT" ? "the Introspection CLI is not installed on the computer running Roam" : error.message }));
-		child.once("close", (code) => resolve(code === 0 ? {} : { error: said.trim().split("\n")[0]?.replace(/^error:\s*/i, "") || `exit code ${code}` }));
+		child.once("close", (code) => resolve(code === 0 ? {} : { error: introspectionCliError(problem) || `exit code ${code}` }));
 	});
 	const url = new Promise<string | undefined>((resolve) => {
 		const read = (chunk: Buffer) => {
@@ -38,7 +39,10 @@ function runCli(args: readonly string[]) {
 			if (link) resolve(link);
 		};
 		child.stdout?.on("data", read);
-		child.stderr?.on("data", read);
+		child.stderr?.on("data", (chunk: Buffer) => {
+			problem = (problem + chunk.toString("utf8")).slice(-8192);
+			read(chunk);
+		});
 		void ended.then(() => resolve(said.match(LINK)?.[0]));
 	});
 	return { url, ended, stop: () => stop(child) };
@@ -46,8 +50,11 @@ function runCli(args: readonly string[]) {
 
 type AnswerTo = (type: typeof OpenPage, input: { action: string; url?: string }, why: string, api: any, context: any) => Promise<{ parked: any } | { status: string }>;
 
-/** `answerTo` raises a request and parks on it; `withdraw` takes one back, which wakes the call parked on it. */
-export function openTool(answerTo: AnswerTo, withdraw: (request: RequestId) => void) {
+/**
+ * `answerTo` raises a request and parks on it; `withdraw` takes one back, which wakes the call parked on it. `waiting` is
+ * told how many CLI runs wait: Roam stops a worker whose calls are all parked, and the end of a run would go unheard.
+ */
+export function openTool(answerTo: AnswerTo, withdraw: (request: RequestId) => void, waiting: (runs: number) => void) {
 	const { description, parameters } = createIntrospectionOpenTool();
 	/** The CLI runs still waiting for their page, and what those that ended said, by request. */
 	const running = new Map<string, ReturnType<typeof runCli>>();
@@ -87,8 +94,10 @@ export function openTool(answerTo: AnswerTo, withdraw: (request: RequestId) => v
 				const raised: RequestId = await api.memo("asked", context);
 				if (run !== undefined) {
 					running.set(raised, run);
+					waiting(running.size);
 					void run.ended.then((end) => {
 						if (!running.delete(raised)) return;
+						waiting(running.size);
 						came.set(raised, end);
 						withdraw(raised);
 					});
@@ -99,7 +108,7 @@ export function openTool(answerTo: AnswerTo, withdraw: (request: RequestId) => v
 			const asked = await answerTo(OpenPage, await api.memo("input", context), reason, api, context);
 			if ("parked" in asked) return asked.parked;
 			const run = running.get(request);
-			running.delete(request);
+			if (running.delete(request)) waiting(running.size);
 			run?.stop();
 			const end = came.get(request);
 			came.delete(request);
