@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.78.0](https://github.com/introspection-org/recipes/compare/v0.77.0...v0.78.0) (2026-12-24)
+
+
+### Features
+
+* run Recipes in Pi Roam, Pi's browser app, with a plugin bundled in the package (alpha) ([1a96ab8](https://github.com/introspection-org/recipes/commit/1a96ab80b91c745a5851a5362762f8a3db0fb137))
+
 ## [0.77.0](https://github.com/introspection-org/recipes/compare/v0.76.0...v0.77.0) (2026-12-22)
 
 
