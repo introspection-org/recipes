@@ -565,7 +565,8 @@ the host binds the browser when it starts a task.
 `commands` restricts the tool for every agent (omitted: all supported; empty:
 no tool). `allowedDomains` narrows the browser to the hosts both it and the
 platform allow; `*.example.com` admits subdomains only. `profile` is `none`
-(default), `optional` or `required`. An agent lists
+(default), `optional` or `required`. `recording` is `none` (default), `full` or
+`masked`: whether the host may record what the pages show. An agent lists
 `browser` in its `tools`; the host fails when an agent names it and the Recipe
 does not declare `pi.browser`. See [Browser tool](browser/README.md).
 

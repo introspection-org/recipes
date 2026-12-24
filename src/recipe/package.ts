@@ -139,6 +139,8 @@ export interface RecipePackageBrowser {
   allowedDomains?: string[];
   /** Whether a task may name a browser profile; no host stores one yet. */
   profile?: "none" | "optional";
+  /** Whether the host may record what the pages show; `masked` hides their text. */
+  recording?: "none" | "full" | "masked";
 }
 
 const BROWSER_COMMAND_NAMES = [
@@ -152,6 +154,7 @@ const BROWSER_COMMAND_NAMES = [
   "run",
 ];
 const BROWSER_PROFILE_MODES = ["none", "optional"];
+const BROWSER_RECORDING_MODES = ["none", "full", "masked"];
 
 export function recipeChannelPackageName(provider: string): string {
   return `@introspection-ai/recipe-channel-${provider}`;
@@ -538,7 +541,8 @@ function browserSourceShapeFindings(
   const browser = value as Record<string, unknown>;
   const findings: RecipeValidationFinding[] = [];
   const unknown = Object.keys(browser).filter(
-    (key) => !["commands", "allowedDomains", "profile"].includes(key),
+    (key) =>
+      !["commands", "allowedDomains", "profile", "recording"].includes(key),
   );
   if (unknown.length > 0) {
     findings.push(
@@ -607,6 +611,16 @@ function browserSourceShapeFindings(
     findings.push(
       invalid(
         `package.json#pi.browser.profile must be one of: ${BROWSER_PROFILE_MODES.join(", ")}`,
+      ),
+    );
+  }
+  if (
+    browser.recording !== undefined &&
+    !BROWSER_RECORDING_MODES.includes(browser.recording as string)
+  ) {
+    findings.push(
+      invalid(
+        `package.json#pi.browser.recording must be one of: ${BROWSER_RECORDING_MODES.join(", ")}`,
       ),
     );
   }
@@ -1724,6 +1738,7 @@ function parseBrowser(value: unknown): RecipePackageBrowser | undefined {
     return undefined;
   const browser = asRecord(value);
   const profile = stringValue(browser.profile);
+  const recording = stringValue(browser.recording);
   return {
     ...(Array.isArray(browser.commands)
       ? { commands: stringArray(browser.commands) }
@@ -1741,6 +1756,9 @@ function parseBrowser(value: unknown): RecipePackageBrowser | undefined {
       : {}),
     ...(profile && BROWSER_PROFILE_MODES.includes(profile)
       ? { profile: profile as RecipePackageBrowser["profile"] }
+      : {}),
+    ...(recording && BROWSER_RECORDING_MODES.includes(recording)
+      ? { recording: recording as RecipePackageBrowser["recording"] }
       : {}),
   };
 }

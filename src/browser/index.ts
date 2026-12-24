@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Check } from "typebox/value";
 
@@ -9,6 +11,7 @@ import {
 import { BROWSER_ARGUMENTS } from "./arguments.generated.js";
 import { Browserbase, type BrowserbaseSession } from "./browserbase.js";
 import { hostAllowed, intersectDomains, normalizeDomain } from "./domains.js";
+import { writeRecordingChunk } from "./recording.js";
 
 export { hostAllowed, intersectDomains } from "./domains.js";
 
@@ -85,6 +88,29 @@ export type BrowserSessionEvent =
 export interface BrowserSessionHandle {
   onEvent?(listener: (event: BrowserSessionEvent) => void): () => void;
   tabList?(): Promise<Array<{ tab_id: string; url: string; active: boolean }>>;
+  record?(options: {
+    onChunk: (chunk: BrowserAgentRecordingChunk) => Promise<void>;
+    onError?: (error: Error) => void;
+    maskText?: boolean;
+  }): Promise<BrowserAgentRecording>;
+  /** Detaches from the browser, which keeps running. */
+  close?(): void;
+}
+
+export interface BrowserAgentRecording {
+  /** Hands over what was captured so far. */
+  flush(): Promise<void>;
+  /** Stops capturing and hands over what is left. */
+  stop(): Promise<void>;
+}
+
+/** What browser-agent hands over: gzipped JSON lines of rrweb events. */
+export interface BrowserAgentRecordingChunk {
+  seq: number;
+  started_at: number;
+  ended_at: number;
+  events: number;
+  data: Uint8Array;
 }
 
 /** Picks each step of a `run`. A driver sends the page it is given to a model. */
@@ -135,6 +161,12 @@ export interface RegisterBrowserToolOptions {
   /** Recipe-declared hosts, intersected with the platform's. */
   allowedDomains?: readonly string[];
   env?: NodeJS.ProcessEnv;
+  /**
+   * Records the task's own browser into files under `dir`, one each time the
+   * agent settles. A hosted browser is never recorded: its provider keeps its
+   * own recording.
+   */
+  recording?: { dir: string; maskText?: boolean };
   /** Injected in tests; the runtime-supplied package otherwise. */
   loadAgent?: () => Promise<BrowserAgentModule>;
   /** Injected in tests; reaches a hosted browser's API. */
@@ -292,20 +324,57 @@ export function registerBrowserTool(
       );
     }
   };
+  let connected: BrowserSessionHandle | undefined;
+  let recorded: ({ id: string } & BrowserAgentRecording) | undefined;
+  const recordingFailed = (err: unknown) =>
+    console.warn(
+      `[browser] recording: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  const record = async (session: BrowserSessionHandle) => {
+    if (!options.recording || browserbase) return;
+    const { dir, maskText } = options.recording;
+    const id = randomUUID();
+    try {
+      if (!session.record)
+        throw new Error("the runtime's browser-agent cannot record");
+      const recording = await session.record({
+        onChunk: (chunk) => writeRecordingChunk(dir, id, chunk),
+        onError: recordingFailed,
+        ...(maskText ? { maskText } : {}),
+      });
+      recorded = {
+        id,
+        flush: () => recording.flush(),
+        stop: () => recording.stop(),
+      };
+    } catch (err) {
+      recordingFailed(err);
+    }
+  };
   const release = async () => {
     const session = hosted;
     forget();
     if (session) await browserbase?.release(session.id);
   };
-  if (browserbase)
+  if (options.recording)
+    // The host hears of the settled turn only after this, so a sync then finds the file.
     pi.on?.(
-      "session_shutdown" as never,
+      "agent_settled" as never,
       (async () => {
-        // A connection that failed was reported to its call, and released there.
-        await tool?.catch(() => undefined);
-        await release();
+        await recorded?.flush().catch(recordingFailed);
       }) as never,
     );
+  pi.on?.(
+    "session_shutdown" as never,
+    (async () => {
+      // A connection that failed was reported to its call, and released there.
+      await tool?.catch(() => undefined);
+      await recorded?.stop().catch(recordingFailed);
+      // Left open, the connection keeps the process from exiting.
+      connected?.close?.();
+      await release();
+    }) as never,
+  );
   const ready = () =>
     (tool ??= (async () => {
       if (!config) {
@@ -320,6 +389,7 @@ export function registerBrowserTool(
       }
       const agent = await loadAgent();
       const session = await connect(agent);
+      connected = session;
       if (domains) {
         if (!session.onEvent || !session.tabList) {
           throw new Error(
@@ -339,6 +409,7 @@ export function registerBrowserTool(
           }
         });
       }
+      await record(session);
       return agent.createBrowserTool({
         session,
         commands: selected,
@@ -444,7 +515,17 @@ export function registerBrowserTool(
       const result = await browser.call(params).catch(recovering);
       const [left] = leaving;
       if (left) throw fenced(...left);
-      return toolResult(result);
+      const shown = toolResult(result);
+      // For the host's player, which finds the recording by it; not for the model.
+      return recorded
+        ? {
+            ...shown,
+            details: {
+              ...(shown.details as object),
+              browser_session: recorded.id,
+            },
+          }
+        : shown;
     },
   } as never);
 }

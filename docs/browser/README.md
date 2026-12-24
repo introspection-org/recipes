@@ -27,6 +27,7 @@ An agent selects it with `tools: [browser]`. The host fails when an agent names
 | `commands`       | Allowlist of commands for every agent in the Recipe. Omitted: every supported command. An empty list registers no tool.                                                                                                                                                                                                                         |
 | `allowedDomains` | Hosts the browser may reach, matched case-insensitively. The platform admits them on the task's egress; the tool works only within the hosts both this list and the platform's allow. `*.example.com` admits subdomains only; list `example.com` too for the apex. Omitted: only the platform's default egress hosts. An empty list is invalid. |
 | `profile`        | `none` (the default) or `optional`: whether a task may name a stored browser profile (signed-in cookies). Reserved: no profile can be stored yet, so both start signed out, and `required` is refused.                                                                                                                                          |
+| `recording`      | `none`, `full` or `masked`: whether to record what the pages show, [to disk](#recordings); `masked` hides their text. Form fields are always masked. Defaults to `none`.                                                                                                                                                                        |
 
 The session is configured with the hosts both lists allow, and `navigate`
 refuses any other. A link, form, redirect or `run` that lands outside them is
@@ -108,3 +109,24 @@ supplies; the Recipe does not depend on it. Hosts register the tool with
 `@introspection-ai/recipes/browser`. Outside a Recipe, the same commands are
 `introspection browser observe|act|navigate|scroll|tabs|screenshot` in the
 `introspection` CLI.
+
+## Recordings
+
+With `pi.browser.recording` set and `INTROSPECTION_TASK_BROWSER_RECORDING=true`
+in its environment, the tool records the task's own browser to disk, with or
+without a platform. The Recipe asks and whoever runs it agrees: without the
+variable nothing is written. It records every tab of the browser it connects
+to, so do not point it at a Chrome with your own tabs open. Files go to `recordings/` in the session's working
+directory, or `INTROSPECTION_RUNTIME_RECORDINGS_DIR`. It writes one file each
+time the agent settles with something new to keep, more when a turn's pages are
+large, and the last one when the session ends:
+
+    recordings/<browser session>/<seq>-<started>-<ended>.jsonl.gz
+
+Each is gzipped JSON lines, `{"tab_id", "event"}`, where `event` is an
+[rrweb](https://github.com/rrweb-io/rrweb) event; read a session's files in
+order and play each tab as its own stream. Each result's
+`details.browser_session` names the folder. That folder ignores itself in git,
+and its files are not encrypted or removed for you. A chunk that
+cannot be written is lost, and never fails the agent's call. A Browserbase
+session is not recorded.

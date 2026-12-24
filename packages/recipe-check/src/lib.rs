@@ -1893,7 +1893,8 @@ const BROWSER_COMMANDS: [&str; 8] = [
     "screenshot",
     "run",
 ];
-const BROWSER_PROFILE_MODES: [&str; 2] = ["none", "optional"];
+const BROWSER_PROFILE_MODES: &[&str] = &["none", "optional"];
+const BROWSER_RECORDING_MODES: &[&str] = &["none", "full", "masked"];
 
 /// A `pi.browser.allowedDomains` entry as the tool matches it: trimmed,
 /// lowercase, without a trailing dot (`src/browser/domains.ts`).
@@ -1922,19 +1923,21 @@ fn validate_browser_config(value: &JsonValue, ctx: &mut CheckContext) {
             "pi.browser_invalid",
             PACKAGE_JSON,
             "package.json#pi.browser must be an object",
-            Some("use an object with optional commands, allowedDomains and profile"),
+            Some("use an object with optional commands, allowedDomains, profile and recording"),
         );
         return;
     };
-    for key in browser
-        .keys()
-        .filter(|key| !matches!(key.as_str(), "commands" | "allowedDomains" | "profile"))
-    {
+    for key in browser.keys().filter(|key| {
+        !matches!(
+            key.as_str(),
+            "commands" | "allowedDomains" | "profile" | "recording"
+        )
+    }) {
         ctx.error(
             "pi.browser_invalid",
             PACKAGE_JSON,
             format!("package.json#pi.browser contains unknown field '{key}'"),
-            Some("use optional commands, allowedDomains and profile"),
+            Some("use optional commands, allowedDomains, profile and recording"),
         );
     }
     let unique_strings = |value: &JsonValue| {
@@ -2014,20 +2017,24 @@ fn validate_browser_config(value: &JsonValue, ctx: &mut CheckContext) {
             }
         }
     }
-    if browser.get("profile").is_some_and(|value| {
-        !value
-            .as_str()
-            .is_some_and(|mode| BROWSER_PROFILE_MODES.contains(&mode))
-    }) {
-        ctx.error(
-            "pi.browser_invalid",
-            PACKAGE_JSON,
-            format!(
-                "package.json#pi.browser.profile must be one of: {}",
-                BROWSER_PROFILE_MODES.join(", ")
-            ),
-            None::<String>,
-        );
+    for (key, modes) in [
+        ("profile", BROWSER_PROFILE_MODES),
+        ("recording", BROWSER_RECORDING_MODES),
+    ] {
+        if browser
+            .get(key)
+            .is_some_and(|value| !value.as_str().is_some_and(|mode| modes.contains(&mode)))
+        {
+            ctx.error(
+                "pi.browser_invalid",
+                PACKAGE_JSON,
+                format!(
+                    "package.json#pi.browser.{key} must be one of: {}",
+                    modes.join(", ")
+                ),
+                None::<String>,
+            );
+        }
     }
 }
 
@@ -7820,6 +7827,9 @@ mod tests {
             (json!({ "allowedDomains": [] }), false),
             (json!({ "profile": "sometimes" }), false),
             (json!({ "profile": "required" }), false),
+            (json!({ "recording": "full" }), true),
+            (json!({ "recording": "masked" }), true),
+            (json!({ "recording": "video" }), false),
             (json!({ "backend": "sidecar" }), false),
         ] {
             let mut files = connector_recipe(&["browser"]);

@@ -266,6 +266,7 @@ export async function loadRecipeConnectors(
         });
   const browser = loadRecipeBrowser(manifest.browser, agentTools, {
     ...(options.env ? { env: options.env } : {}),
+    ...(options.cwd ? { cwd: options.cwd } : {}),
   });
   stripApiBoundHeaders(
     Object.values(search).map(
