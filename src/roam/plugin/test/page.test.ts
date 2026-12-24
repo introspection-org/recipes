@@ -250,7 +250,7 @@ it("offers the Recipe's prompts for a new conversation, and puts the one picked 
 	}
 });
 
-/** The demo Recipe with 11 skills and 11 subagents, one more of each than its page lists in full. */
+/** The demo Recipe with a check on tool calls, and 11 skills and 11 subagents, one more than its page lists in full. */
 function longRecipe() {
 	const folder = mkdtempSync(join(tmpdir(), "long-recipe-"));
 	cpSync(FOLDER, folder, { recursive: true });
@@ -261,6 +261,9 @@ function longRecipe() {
 	}
 	const reviewer = readFileSync(join(folder, "agents/reviewer.yaml"), "utf8");
 	for (const name of names("helper", 10)) writeFileSync(join(folder, "agents", `${name}.yaml`), reviewer.replace("name: reviewer", `name: ${name}`));
+	writeFileSync(join(folder, "extensions/gate.mjs"), `export default (pi) => pi.on("tool_call", () => {});\n`);
+	const manifest = readFileSync(join(folder, "package.json"), "utf8");
+	writeFileSync(join(folder, "package.json"), manifest.replace('"extensions/word-count.ts"', '"extensions/word-count.ts", "extensions/gate.mjs"'));
 	const items = (of: string[]) => of.map((name) => `  - ${name}\n`).join("");
 	const agent = readFileSync(join(folder, "agents/agent.yaml"), "utf8");
 	writeFileSync(join(folder, "agents/agent.yaml"), agent.replace("  - build-draft\n", `  - build-draft\n${items(names("scan", 9))}`).replace("  - reviewer\n", `  - reviewer\n${items(names("helper", 10))}`));
@@ -287,11 +290,12 @@ it("shows what a Recipe brings on its page, or why it does not load", { skip: BR
 		const text = await page.browser.evaluate(`document.querySelector("[data-recipe-about]").textContent`);
 		for (const shown of ["build-outline", "build-draft", "reviewer", "Write a one-page brief", "word_count"]) assert.ok(text.includes(shown), `${shown} in ${text}`);
 		assert.ok(text.indexOf("reviewer") < text.indexOf("Write a one-page brief"), "the subagents come right after the agent");
-		assert.ok(text.startsWith("Agentagent"), text);
+		assert.ok(text.startsWith("Agentagent"), `no warning: ${text}`);
 		const shows = (text: string) => page.browser.wait(`document.querySelector("[data-recipe-about]")?.textContent.includes("${text}")`);
 		const choose = (label: string) => page.browser.evaluate(`[...document.querySelectorAll("[data-recipe-about] button")].find((b) => b.textContent.startsWith("${label}")).click()`);
 		await setFolder(server, owner, made.recipe, long);
 		await shows("Skills (11)");
+		await shows("gate.mjs");
 		await page.browser.screenshot(`${SHOT}/recipe-long.png`);
 		const short = await page.browser.evaluate(`document.querySelector("[data-recipe-about]").textContent`);
 		for (const hidden of ["build-outline", "scan-1", "helper-10"]) assert.ok(!short.includes(hidden), `${hidden} in ${short}`);

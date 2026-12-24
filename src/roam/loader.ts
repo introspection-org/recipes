@@ -7,8 +7,9 @@
  * may use top-level await. Node caches a Recipe's tools, so an edited one needs
  * `pi-roam restart`.
  */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
+import { relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import type {
@@ -167,7 +168,12 @@ export type RecipeAbout = {
   servers: string[];
   /** The MCP servers Roam cannot connect, and why. */
   skipped: string[];
+  /** The extensions that check the agent's tool calls, which Roam does not run. */
+  unchecked: string[];
 };
+
+/** An extension that handles `tool_call`, read from its text, so one that asks for it another way is missed. */
+const CHECKS_TOOL_CALLS = /\.on\(\s*["'`]tool_call["'`]/;
 
 /** What the Recipe at `source` is, without running any of its code. */
 export function aboutRecipe(source: string): RecipeAbout {
@@ -190,6 +196,9 @@ export function aboutRecipe(source: string): RecipeAbout {
     tools: [...agent.tools],
     servers: [...mcp.servers.keys()],
     skipped: mcp.skipped,
+    unchecked: agent.extensionPaths
+      .filter((path) => CHECKS_TOOL_CALLS.test(readFileSync(path, "utf8")))
+      .map((path) => relative(agent.recipeDir, path)),
   };
 }
 

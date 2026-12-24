@@ -113,6 +113,12 @@ function WhatItBrings({ about }: { readonly about: Static<typeof About> }) {
 		);
 	return (
 		<div data-recipe-about={about.agent}>
+			{about.unchecked.length === 0 ? null : (
+				<>
+					<Notice.Root live={false} semantic="warning" data-recipe-unchecked=""><Notice.Icon /><Notice.Title>{t("unchecked")}</Notice.Title></Notice.Root>
+					<RowNote>{`${t("uncheckedNote")} ${about.unchecked.join(", ")}`}</RowNote>
+				</>
+			)}
 			<RowHeading>{t("agent")}</RowHeading>
 			<RowList><ValueRow label={about.agent} description={about.description === "" ? undefined : about.description} /></RowList>
 			<Listed title={t("subagents")} rows={about.subagents} />
