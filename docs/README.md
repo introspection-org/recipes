@@ -35,11 +35,11 @@ at run time.
 | Define portable evaluation judges                              | [Recipe judges](recipe-judges.md)            |
 | Run a Recipe's judges over conversations                       | [Running judges](judges.md)                  |
 
-## Design proposals
+## Design
 
-Not built yet, and not part of the contract:
+How an alpha feature works. It may change, and is not part of the contract:
 
-- [Recipes in Pi Roam](design/pi-roam.md)
+- [Recipes in Pi Roam](design/pi-roam.md) (alpha)
 
 ## Boundary
 

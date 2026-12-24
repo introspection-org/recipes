@@ -17,7 +17,7 @@ there with:
 - `ask_user_question`, as a form that waits for the answer;
 - `review_artifacts`, with a tab per file, and `show_artifact`, in Roam's File pane;
 - `introspection_open`, as a card with a link that waits for the person;
-- the phases line, beside the model.
+- the phases line, above the message box.
 
 Two parts of a Recipe do not run yet: its extensions' hooks, which include the
 Operator's block on destructive git commands; and `documents`.
@@ -27,11 +27,11 @@ until someone installs it in Roam, and then only in projects with a Recipe. Noth
 changes in how we host Recipes. Serving Roam sessions over AG-UI is possible but
 separate.
 
-## What the trial showed
+## What the alpha showed
 
 | Question                            | Answer                                                                                                                         |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Is it light?                        | Yes for this much: about 800 lines. A supported version also needs the shared core and the gaps below.                         |
+| Is it light?                        | Yes for this much: a thin plugin over our existing code. Dropping the alpha label also needs the gaps below.                   |
 | Does it change how we host Recipes? | No. The Recipe, its tool and our hosts are untouched. Roam is one more place to run a Recipe, with its own server and runtime. |
 | Is the experience like the CLI's?   | Close. Questions, reviews, file previews and the phases line work. `@` mentions of skills are not followed.                    |
 
@@ -39,8 +39,10 @@ What ran, each in an automated test:
 
 - A question form with two questions, answered in the browser. The answer came
   back as the call's own result.
-- The same question still open after a server restart, then answered with a
-  typed reply.
+- The same question still open after a server restart, then answered with typed
+  text.
+- Answers and review decisions kept when the person leaves the conversation and
+  comes back. Reloading the page clears them.
 - An unmodified Recipe tool.
 - A Recipe subagent as its own conversation, with its answer returned to the
   call.
@@ -61,8 +63,12 @@ What ran, each in an automated test:
 31 seconds and needed no restart. That version is not on npm yet. With a real model, the demo Recipe wrote a brief and
 opened its preview, for $0.02.
 
-**Not shown:** a customer Recipe, MCP servers, several people in one session, or
-a session that works on another machine.
+In Roam's Mac app, with the Operator and a real model, a person answered questions,
+reviewed three files, and opened a Runtime's page and came back with **Return to
+agent**.
+
+**Not shown:** a customer Recipe, several people in one session, or a session that
+works on another machine.
 
 ### Our Operator, with a real model
 
@@ -91,10 +97,10 @@ The runs also found gaps the small Recipe could not:
 
 | Gap                                                                                     | Effect in the run                                                                                             |
 | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `introspection_open` and `documents` are missing                                        | The build stayed local, so neither was needed.                                                                |
+| `documents` is missing, as `introspection_open` then was                                | The build stayed local, so neither was needed.                                                                |
 | Extensions that ask Recipes for their session get none, and do nothing without an error | No workspace note, and no guard against destructive git commands. We supplied the note as an `AGENTS.md`.     |
 | The CLI has its own model sign-in                                                       | `pi --list-models` did not list the provider Roam was using, so one offered model came from another provider. |
-| Roam had no way to pick an agent                                                        | Fixed in the trial: `#build` after the folder.                                                                |
+| Roam had no way to pick an agent                                                        | Fixed: `#build` after the folder.                                                                             |
 
 Deployment of a real build is untested.
 
@@ -109,14 +115,19 @@ Deployment of a real build is untested.
 - **Recipe tools are loaded the same way**, and Node caches them. From Roam's
   documentation, a changed tool needs a server restart.
 - **Roam's header slot is not drawn in its coding app**, only where another app
-  embeds a session. The phases line sits right of the model instead. Roam's footer
-  slot is left of the model, so the plugin replaces the footer view and draws the
-  line in the space left over. Only one plugin can replace that view.
+  embeds a session, and no slot is above the message box. The plugin takes a part in
+  the footer slot and draws its line in the row above the box, where Roam shows
+  running subagents. That row is not an official slot, so a Roam release can move it.
+- **Roam records the shape of each request's input and answer.** A changed shape
+  under the same version turns that request off, so a change needs a new version and
+  a migration. Tests that start from an empty Roam do not catch this.
+- **Roam drops a form's draft when the person leaves the conversation**, so our forms
+  keep theirs in a page slot.
 - **Roam opens a file by itself only if the page saw the call running.** Ours ends
   in milliseconds and was sometimes missed, so it waits half a second.
 - **The form uses only Roam's design kit** (`elanor-react`, `elanor-markdown`),
-  with only a few inline styles for size and position. Roam's Mac app shows the same page in a web view, so
-  the form should look the same there. We have not run that app.
+  with only a few inline styles for size and position. Roam's Mac app shows the same page in a web view, and
+  the forms look the same there.
 - **A fresh npm install of Roam 1.11.0 shows bold and italics as raw asterisks.**
   Its Markdown package accepts `marked-cjk-friendly` 0.1.4, which breaks them;
   Roam was built with 0.1.3. This is for Pi to fix.
@@ -164,12 +175,12 @@ flowchart TB
     questions["Questions: schema, result text"]
   end
 
-  subgraph cli["Pi extension, today"]
+  subgraph cli["Pi extension"]
     footer["Footer status"]
     dialog["Terminal dialog"]
   end
 
-  subgraph plugin["Roam plugin, new"]
+  subgraph plugin["Roam plugin"]
     worker["Worker: ask tool, step tracker"]
     server["Server: request type, phase settings"]
     page["Page: phases line, question form"]
@@ -247,7 +258,7 @@ conversation itself.
 
 ### Display
 
-The line right of the model shows `build ✓ brainstorm ▸ draft ◦ review`.
+The line above the message box, on the left, is led by the agent's brand and shows `build ✓ brainstorm ▸ draft ◦ review`.
 A phase can have five or more steps, so on every host:
 
 - It stays on one row and never makes the message box taller.
@@ -255,7 +266,7 @@ A phase can have five or more steps, so on every host:
   view.
 
 Our managed app needs the same line, built from its own components. The step
-rules stay in the shared core, so only the drawing differs. The trial covers Roam
+rules stay in the shared core, so only the drawing differs. The alpha covers Roam
 only.
 
 Running and finished subagents show in Roam's own list above the message box. Its
@@ -332,7 +343,7 @@ hosts is only how the wait is held, and the model never sees that:
 | Our pause/resume hosts                   | The run pauses on a placeholder result                 | The host rewrites that result |
 | Claude Code, and its SDK callback        | The process holds the call open                        | The call's result             |
 | Claude Code with `-p` and a `defer` hook | The process exits; `--resume` continues the call later | The call's result             |
-| Roam, proposed                           | The call parks; no process is held                     | The call's result             |
+| Roam                                     | The call parks; no process is held                     | The call's result             |
 
 So the wait is asynchronous for the host and blocking for the model. This is the
 same model as Claude Code's
@@ -345,12 +356,11 @@ as a message. Claude's documentation describes no such mode for its question
 tool, and it would make the same tool mean two things. In Roam, an agent that
 wants that uses Roam's `ask`.
 
-Two details follow Claude more closely than our CLI does today:
+Two details of the form:
 
-- **A typed reply is an answer.** Claude's SDK lets a person dismiss the card and
-  type a general reply, which the model reads as "The user responded: …". In
-  Roam this matters more, because a chat message sent during a parked call waits
-  until the call ends. The form therefore has its own reply box.
+- **A typed answer counts.** Each question has a text box, as the CLI's list has a
+  row to type in. In Roam this matters more, because a chat message sent during a
+  parked call waits until the call ends.
 - **An optional time limit.** Claude Code can submit what is selected after a set
   time and tell the model the person may be away. We leave this out of the first
   version; parking already supports a deadline.
@@ -389,19 +399,17 @@ sequenceDiagram
 
 The text the model reads comes from the shared core.
 
-| What happened                      | What the model reads                                                        |
-| ---------------------------------- | --------------------------------------------------------------------------- |
-| Answered                           | One line per question: `<header>: <answer>`                                 |
-| Some questions skipped             | `<header>: (no answer)`, then the instruction to use its judgment for those |
-| Declined                           | "User declined to answer. Proceed with your best judgment."                 |
-| Typed a reply instead              | "The user responded: …", and the run continues                              |
-| Expired, or closed by someone else | New text: nobody answered; don't assume an answer                           |
-| Stop pressed                       | Nothing. The run ends.                                                      |
+| What happened                      | What the model reads                                        |
+| ---------------------------------- | ----------------------------------------------------------- |
+| Answered                           | One line per question: `<header>: <answer>`                 |
+| Some questions skipped             | `<header>: (no answer)` for each of those                   |
+| Declined                           | "User declined to answer. Proceed with your best judgment." |
+| Typed an answer                    | `<header>: <what they typed>`, after any options picked     |
+| Expired, or closed by someone else | New text: nobody answered; don't assume an answer           |
+| Stop pressed                       | Nothing. The run ends.                                      |
 
-The typed reply replaces the CLI's Esc, which ends the turn and waits for a chat
-message. Here the person has already typed it, so the run can go on. It is an
-answer value of its own, because a decline carries no text back to the call. We
-should bring the same reply box to the CLI, so both read alike.
+The form shows one question at a time, as the CLI does. Picking a single-select
+option goes on to the next question, and a tab goes back to one.
 
 Expiry gets new text because the existing "unavailable" text says nothing was
 shown, which would be untrue. Requests last seven days by default in Roam, and
@@ -423,9 +431,9 @@ So we keep our `agent` tool, and give each run its own Durable conversation:
 | Roam                 | Our tool starts one of Roam's subagents and parks on it |
 | Durable without Roam | Our tool creates the child conversation and parks on it |
 
-The trial did the Roam row. Going through Roam's subagents also gives us
+The plugin does the Roam row. Going through Roam's subagents also gives us
 its subagent list and tabs. Roam's spawn takes no
-separate system prompt, so the trial puts the Recipe agent's instructions at the
+separate system prompt, so the plugin puts the Recipe agent's instructions at the
 start of the task. Creating the conversation ourselves would avoid that, at the
 cost of Roam's display.
 
@@ -508,12 +516,11 @@ Four things need work for an AG-UI route in Roam:
 The phases bar needs none of this. An AG-UI host already gets the same data
 through `onRecipeStep`.
 
-## Later
+## The rest of a Recipe
 
 ### Reviews and `introspection_open`
 
-`review_artifacts` is the same pattern with a different form, and runs in the
-trial. It does not yet show what changed since the last review, as the CLI does.
+`review_artifacts` is the same pattern with a different form. It does not yet show what changed since the last review, as the CLI does.
 `show_artifact` there shows the file as it is now, without `ref` or `diff`. `introspection_open` is a request
 card with a link. Roam runs the Introspection CLI, as Pi's terminal does, for the link and
 to hear **Return to agent**, which then closes the card. That return needs the browser on
@@ -540,8 +547,8 @@ with an OAuth flow or an HTTP/1 fetch needs. Removing mcporter is separate work.
 
 ### A Recipe kind
 
-`--recipe` is the largest gap. In Roam it would be a "Recipe" you add to a
-workspace. Roam's extension points can carry most of a Recipe:
+In Roam, `--recipe` is a "Recipe" you add to a project. Roam's extension points carry
+most of it:
 
 | Part of a Recipe   | Route into Roam                                                                                                      | State                                                                                |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
@@ -570,7 +577,7 @@ Recipe isolation rule. It is good for trying a Recipe's skills, not for shipping
 one. A skill that relies on one of our tools also needs that tool.
 
 The Recipe's files must be on the machine the session works on, which may not be
-the server's. The full kind needs its own design document.
+the server's. The plugin does not handle that case yet.
 
 ### Ideas to bring back to the CLI and our platform
 
@@ -621,7 +628,7 @@ Each step ships on its own.
 - **Parity:** one set of recorded conversations gives the same steps and result
   text in the CLI and the plugin.
 - **Plugin:** Roam's test server with its scripted model. Cover answer, skip,
-  decline, typed reply, expiry, Stop, and a server restart while a question is
+  decline, typed answer, expiry, Stop, and a server restart while a question is
   open.
 
 ## Risks
@@ -631,7 +638,7 @@ Each step ships on its own.
   release to fix.
 - **Two question tools may confuse the model.** We compare which one it picks
   before release. If it picks badly, a workspace can switch Roam's `ask` off.
-- **The space under the message box is shared.** Other plugins add to it too.
+- **The row above the message box is shared** with Roam's subagents and Share.
 
 ## Open questions
 

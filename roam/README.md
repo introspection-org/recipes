@@ -54,7 +54,7 @@ Roam's config folder (`pi-roam paths`), and the plugin makes it, once:
 deleted until `asked` changes. Taking an entry out of the file removes nothing.
 
 **In the Mac app** (Apple silicon, macOS 26.2 or later): start `pi-roam` as above, then open the app. It uses the Pi
-that is already running, with its plugins. We have not tried this. There is no Linux app.
+that is already running, with its plugins. There is no Linux app.
 
 After changing a Recipe's tools, run `pi-roam restart`. To remove the plugin:
 
