@@ -492,12 +492,23 @@ export function registerBrowserTool(
         );
       }
       const browser = await ready();
+      const session = hosted;
+      const recovering = async (err: unknown): Promise<never> => {
+        if (session && (await browserbase!.ended(session.id))) {
+          if (hosted === session) forget();
+          throw new Error(
+            "The hosted browser's session ended, and its pages with it; navigate to start a new one.",
+            { cause: err },
+          );
+        }
+        throw err;
+      };
       const fenced = (tab: string, url: string) =>
         new Error(
           `Tab ${tab} is outside this Recipe's allowed domains, at ${url}; navigate it to an allowed URL before using it.`,
         );
       if (input.command !== "navigate" && input.command !== "tabs") {
-        const tab = (await tabList?.())?.find((t) =>
+        const tab = (await tabList?.().catch(recovering))?.find((t) =>
           input.tab_id === undefined ? t.active : t.tab_id === input.tab_id,
         );
         if (tab && !admitted(tab.url)) throw fenced(tab.tab_id, tab.url);
@@ -516,17 +527,7 @@ export function registerBrowserTool(
         );
       }
       leaving.clear();
-      const session = hosted;
-      const result = await browser.call(params).catch(async (err) => {
-        if (session && (await browserbase!.ended(session.id))) {
-          if (hosted === session) forget();
-          throw new Error(
-            "The hosted browser's session ended, and its pages with it; navigate to start a new one.",
-            { cause: err },
-          );
-        }
-        throw err;
-      });
+      const result = await browser.call(params).catch(recovering);
       const [left] = leaving;
       if (left) throw fenced(...left);
       const shown = toolResult(result);
