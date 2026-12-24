@@ -7,7 +7,7 @@ import { AskQuestions, Questions, RecipeKind, ReviewArtifacts, RecipeStep, StepV
 import { openTool } from "./open.ts";
 import { recipesPlugin } from "./plugin.ts";
 import { searchTools } from "./search.ts";
-import { advance, elapsed, type LoadedRecipe, loadRecipe, mcpAllows, positionOf, SKILL_READ_TOOLS, stepState, usageParts, wholeSkillRead } from "@introspection-ai/recipes/roam";
+import { advance, DEFAULT_BRAND, elapsed, type LoadedRecipe, loadRecipe, mcpAllows, positionOf, SKILL_READ_TOOLS, stepState, usageParts, wholeSkillRead } from "@introspection-ai/recipes/roam";
 import { arr, obj, opt, type RequestId, SessionRequestWrites, str } from "@earendil-works/pi-roam/v1";
 import { conversationId, conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
@@ -51,7 +51,7 @@ export default defineFacet((host) => {
 				const { main }: any = await until(settings, (value: any) => value?.known === true, ctx);
 				const conversation = await open.durable.conversation(conversationId(main), ctx);
 				const at = conversation && (await position(conversation, recipe, ctx));
-				if (at?.step) step = stepValue(at, recipe);
+				step = stepValue(at || {}, recipe);
 			}
 			if (active.value === folder) await now.move(step, ctx);
 		});
@@ -367,7 +367,7 @@ async function position(conversation: { entries(...args: any[]): Promise<any> },
 
 function stepValue(at: ReturnType<typeof positionOf>, recipe: LoadedRecipe): Static<typeof StepValue> {
 	const { phase, steps } = stepState(at, recipe.steps);
-	return { ...(phase ? { phase } : {}), steps };
+	return { brand: recipe.steps.brand ?? DEFAULT_BRAND, ...(phase ? { phase } : {}), steps };
 }
 
 /** Moves the step on each whole read of a skill, by the CLI's own rules. */

@@ -1,14 +1,14 @@
-import { imageLinks, Markdown, type MarkdownComponents, type MarkdownParagraphProps } from "@earendil-works/elanor-markdown/react";
-import { Button, ButtonLink, Checkbox, Field, FileCard, Form, Input, Notice, Radio, ScrollArea, SelectionControlAndLabel, Stack, Strong, Tabs, Text, TextArea } from "@earendil-works/elanor-react";
+import { imageLinks, Markdown, type MarkdownComponents, type MarkdownHeadingProps, type MarkdownParagraphProps } from "@earendil-works/elanor-markdown/react";
+import { Button, ButtonLink, Checkbox, Field, FileCard, Form, Heading, Input, Notice, Radio, ScrollArea, SelectionControlAndLabel, Stack, Strong, Tabs, Text, TextArea } from "@earendil-works/elanor-react";
 import { defineFacet, type SessionId, type Static, Translations } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { AddIcon, DescriptionIcon, Components, componentOf, SmartToyIcon, ErrorLine, requestForm, type RequestFormProps, thingPage, type ThingSettingsProps, useAction, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { CheckIcon, DescriptionIcon, EditIcon, ErrorLine, PlugConnectIcon, SmartToyIcon, requestForm, type RequestFormProps, thingPage, type ThingSettingsProps, useAction, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { FilePane } from "@earendil-works/pi-roam/v1/web/files";
-import { type ComposerButtonProps, ComposerFooterView, type ComposerFooterViewProps, composerPart, type ItemCall, toolCard, useOpenConversation, useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
+import { type ComposerButtonProps, composerPart, type ItemCall, toolCard, useOpenConversation, useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ArtifactReview, tabName } from "../dist/review.js";
 import { createPortal } from "react-dom";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { AskQuestions, OpenPage, RecipeKind, RecipeStep, ReviewArtifacts, type StepValue } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { recipesPlugin } from "./plugin.ts";
@@ -16,7 +16,7 @@ import { recipesPlugin } from "./plugin.ts";
 type Props = RequestFormProps<Static<typeof AskQuestions.input>, Static<typeof AskQuestions.answer>>;
 
 export default defineFacet((_host, self) => {
-	thingPage(self, RecipeKind, { title: messages.message("kindTitle"), icon: AddIcon, views: [], configuration: true, settings: { component: FolderSetting, read: ["folder"] } });
+	thingPage(self, RecipeKind, { title: messages.message("kindTitle"), icon: PlugConnectIcon, views: [], configuration: true, settings: { component: FolderSetting, read: ["folder"] } });
 	requestForm(self, AskQuestions, QuestionsForm);
 	requestForm(self, ReviewArtifacts, ReviewForm);
 	toolCard(self, "show_artifact", {
@@ -42,7 +42,6 @@ export default defineFacet((_host, self) => {
 		standalone: true,
 		item: RanAgent,
 	});
-	self.contribute(Components, [componentOf(ComposerFooterView, FooterWithPhases, { replaces: true })]);
 	composerPart(self, { slot: "footer", part: recipesPlugin.id("phases"), component: PhasesPart });
 	self.contribute(Translations, messages.translations);
 });
@@ -64,15 +63,29 @@ function FolderSetting({ held, readOnly }: ThingSettingsProps<typeof RecipeKind,
 
 const MARK = { done: "✓", current: "▸", todo: "◦" };
 
+/**
+ * The phases at the start of the row above the message box, where Roam shows subagents and Share: it has room, and adds
+ * no height. Roam has no slot there, so a part in the footer draws into it, and shows nothing if the row is not found.
+ */
 function PhasesPart({ where }: ComposerButtonProps) {
 	const mark = useRef<HTMLSpanElement>(null);
-	const [spot, setSpot] = useState<Element | null>(null);
-	useEffect(() => setSpot(mark.current?.closest("[data-composer-footer]")?.querySelector("[data-phases-spot]") ?? null), []);
+	const [row, setRow] = useState<Element | null>(null);
+	useEffect(() => {
+		const composer = mark.current?.closest("[data-composer]");
+		const dock = composer?.parentElement;
+		if (!composer || !dock) return;
+		const find = () => setRow(composer.previousElementSibling);
+		find();
+		// Roam draws the row once the session has loaded, which may be later.
+		const changes = new MutationObserver(find);
+		changes.observe(dock, { childList: true });
+		return () => changes.disconnect();
+	}, []);
 	if (where?.session === undefined) return null;
 	return (
 		<>
 			<span ref={mark} hidden />
-			{spot && createPortal(<Phases session={where.session} />, spot)}
+			{row && createPortal(<Phases session={where.session} />, row)}
 		</>
 	);
 }
@@ -103,30 +116,18 @@ function PhaseLine({ step }: { readonly step: NonNullable<Static<typeof StepValu
 		return () => follow.disconnect();
 	}, [at, step.steps.length]);
 	return (
-		<ScrollArea.Root style={{ minWidth: 0 }}>
-			<ScrollArea.Viewport ref={view} aria-label={step.phase} data-recipe-step fade>
+		// Roam hides the row unless it holds this mark or Share.
+		<ScrollArea.Root data-subagents-bar="" style={{ order: -1, flex: "1 1 8rem", minWidth: 0 }}>
+			<ScrollArea.Viewport ref={view} aria-label={step.phase ?? step.brand} data-recipe-step fade>
 				<ScrollArea.Content style={{ padding: 0 }}>
 					<Text style={{ font: "var(--semantic-typography-ui-secondary)", whiteSpace: "nowrap" }}>
-						{step.phase}
+						<span style={{ color: "var(--semantic-color-text-secondary)" }}>{step.brand}</span>
+						{step.phase ? ` ${step.phase}` : null}
 						{step.steps.map((s) => <span key={s.name} data-current={s.state === "current" ? "" : undefined}>{` ${MARK[s.state]} ${s.name}`}</span>)}
 					</Text>
 				</ScrollArea.Content>
 			</ScrollArea.Viewport>
 		</ScrollArea.Root>
-	);
-}
-
-/**
- * Roam's footer with a spot right of the model that takes only the room left, so the phases never add a line. A footer
- * part of ours knows the session but would sit left of the model at its full width, so it draws into this spot.
- */
-function FooterWithPhases({ BuiltIn, pickers, ...rest }: ComposerFooterViewProps) {
-	return (
-		<>
-			<Stack direction="row" style={{ order: -2 }}>{pickers}</Stack>
-			<div data-phases-spot="" style={{ order: -1, flex: "1 1 0", minWidth: 0 }} />
-			<BuiltIn {...rest} BuiltIn={BuiltIn} pickers={null} />
-		</>
 	);
 }
 
@@ -291,96 +292,171 @@ function ShownFile({ call }: { readonly call: ItemCall }) {
 
 type ReviewProps = RequestFormProps<Static<typeof ReviewArtifacts.input>, Static<typeof ReviewArtifacts.answer>>;
 
-const DECISIONS = [["approved", "approve"], ["changes_requested", "change"]] as const;
-const TAB_MARK = { approved: " ✓", changes_requested: " ✎", not_reviewed: "" };
+type Decision = Exclude<ArtifactReview["decision"], "not_reviewed">;
 
-/** A tab per file with its Markdown and decision, and one submit, as the CLI's review. */
+const DECIDED = {
+	approved: { icon: <CheckIcon />, text: "approved" },
+	changes_requested: { icon: <EditIcon />, text: "changesRequested" },
+	not_reviewed: { icon: null, text: "notReviewed" },
+} as const;
+
+/** The file in the chat's own type and sizes, as Roam draws an answer; its Markdown otherwise takes a document's. */
+const CHAT_TYPE = {
+	"--semantic-typography-prose-primary-font-family": "var(--semantic-typography-ui-primary-font-family)",
+	"--semantic-typography-prose-secondary-font-family": "var(--semantic-typography-ui-secondary-font-family)",
+	background: "var(--semantic-color-background-fill-secondary)",
+	borderRadius: "var(--semantic-dimension-radius-small)",
+} as CSSProperties;
+
+const FILE: Partial<MarkdownComponents> = {
+	...imageLinks,
+	heading: ({ depth, children }: MarkdownHeadingProps) => <Heading level={depth === 1 ? 3 : 4} size={depth === 1 ? 4 : depth === 2 ? 5 : 6}>{children}</Heading>,
+};
+
+/** The CLI's review: a tab per file, where a decision goes on to the next file without one, then a summary to submit. */
 function ReviewForm({ input, draft, setDraft, canAnswer, pending, answer, decline }: ReviewProps) {
 	const { t } = useMessages(messages);
 	const [tab, setTab] = useState(0);
-	const [checked, setChecked] = useState(false);
+	const [writing, setWriting] = useState<{ decision: Decision; comment: string; checked?: boolean }>();
 	if (!canAnswer) return null;
+	const { items } = input;
 	const reviews: readonly ArtifactReview[] =
-		draft?.reviews ?? input.items.map(({ path }, index) => ({ path, decision: "not_reviewed", opened: index === 0 }));
-	const change = (at: number, next: Partial<ArtifactReview>) => setDraft({ reviews: reviews.map((it, i) => (i === at ? { ...it, ...next } : it)) });
-	const show = (at: number) => {
+		draft?.reviews ?? items.map(({ path }, index) => ({ path, decision: "not_reviewed", opened: index === 0 }));
+	const show = (at: number, now = reviews) => {
 		setTab(at);
-		change(at, { opened: true });
+		setWriting(undefined);
+		setDraft({ reviews: now.map((it, i) => (i === at ? { ...it, opened: true } : it)) });
 	};
-	const unsaid = (it: ArtifactReview) => it.decision === "changes_requested" && !it.comment?.trim();
-	const submit = () => {
-		const at = reviews.findIndex(unsaid);
-		if (at < 0) return void answer({ reviews: [...reviews] });
-		setChecked(true);
-		show(at);
+	const submit = (now = reviews) => void answer({ reviews: [...now] });
+	const decide = (decision: Decision, comment?: string) => {
+		const now = reviews.map((it, i) => (i === tab ? { path: it.path, opened: true, decision, ...(comment ? { comment } : {}) } : it));
+		if (items.length === 1) return submit(now);
+		const next = items.map((_, i) => (tab + 1 + i) % items.length).find((at) => now[at]!.decision === "not_reviewed");
+		show(next ?? items.length, now);
 	};
+	const item = items[tab];
+	const at = reviews[tab];
+	const left = reviews.filter((it, i) => it.decision === "not_reviewed" && !items[i]!.truncated).length;
+	const comment = writing?.comment.trim();
+	const wrong = writing?.checked === true && !comment;
+	const save = () => {
+		if (!writing) return;
+		if (!comment && writing.decision === "changes_requested") return setWriting({ ...writing, checked: true });
+		decide(writing.decision, comment);
+	};
+	const skip = <Button disabled={pending} hierarchy="tertiary" onClick={() => void decline()} style={{ marginInlineStart: "auto" }}>{t("skip")}</Button>;
+	/** The buttons stay in place from file to file, so a double click must not decide two. */
+	const choice = (name: string, label: "approve" | "approveWith" | "change", chosen: boolean, press: () => void) => (
+		<Button
+			data-decision={name}
+			disabled={pending || (item?.truncated === true && label !== "change")}
+			hierarchy={chosen || (label === "approve" && at?.decision === "not_reviewed") ? "primary" : "secondary"}
+			iconStart={chosen ? <CheckIcon /> : undefined}
+			onClick={(event) => event.detail < 2 && press()}
+		>
+			{t(label)}
+		</Button>
+	);
+	const write = (decision: Decision) => setWriting({ decision, comment: at?.comment ?? "" });
 	return (
-		<Form onFormSubmit={submit}>
+		<Form onFormSubmit={save}>
 			<Stack align="stretch" gap="large">
 				<Tabs.Root onValueChange={(value) => show(Number(value))} value={tab}>
-					<Tabs.List aria-label={input.title}>
-						{input.items.map((item, index) => (
-							<Tabs.Tab key={index} data-review-tab={index} value={index}>
-								{`${tabName(item.label, item.path, index)}${TAB_MARK[reviews[index]!.decision]}`}
-							</Tabs.Tab>
-						))}
-						<Tabs.Indicator />
-					</Tabs.List>
-					{input.items.map((item, index) => {
-						const now = reviews[index]!;
-						const wrong = checked && unsaid(now);
-						return (
-							<Tabs.Panel key={index} value={index}>
-								<Stack align="stretch" gap="medium">
-									<Stack align="stretch" gap="xxSmall">
-										<Strong>{item.label}</Strong>
-										<Text>{item.path}</Text>
+					{items.length === 1 ? null : (
+						<Tabs.List aria-label={input.title}>
+							{items.map((it, index) => (
+								<Tabs.Tab key={index} data-review-tab={index} value={index}>
+									<Stack align="center" direction="row" gap="xxSmall">
+										{tabName(it.label, it.path, index)}
+										{DECIDED[reviews[index]!.decision].icon}
 									</Stack>
-									<ScrollArea.Root>
-										<ScrollArea.Viewport aria-label={item.path} data-review-file fade style={{ maxHeight: "45vh" }}>
-											<ScrollArea.Content>
-												<Markdown components={imageLinks} text={item.content} />
-											</ScrollArea.Content>
-										</ScrollArea.Viewport>
-										<ScrollArea.Scrollbar><ScrollArea.Thumb /></ScrollArea.Scrollbar>
-									</ScrollArea.Root>
-									{item.truncated ? (
-										<Notice.Root live={false}><Notice.Icon /><Notice.Title>{t("tooLong")}</Notice.Title></Notice.Root>
-									) : null}
-									<Radio.Group aria-label={item.label} disabled={pending} onValueChange={(decision) => change(index, { decision: decision as ArtifactReview["decision"] })} value={now.decision}>
-										<Stack direction="row" gap="large">
-											{DECISIONS.map(([decision, label]) => (
-												<SelectionControlAndLabel
-													key={decision}
-													data-decision={decision}
-													control={<Radio.Root disabled={item.truncated && decision === "approved"} value={decision}><Radio.Indicator /></Radio.Root>}
-												>
-													{t(label)}
-												</SelectionControlAndLabel>
-											))}
+								</Tabs.Tab>
+							))}
+							<Tabs.Tab data-review-tab="summary" value={items.length}>{t("summary")}</Tabs.Tab>
+							<Tabs.Indicator />
+						</Tabs.List>
+					)}
+					{items.map((it, index) => (
+						<Tabs.Panel key={index} value={index}>
+							<Stack align="stretch" gap="small">
+								<Text style={{ color: "var(--semantic-color-text-secondary)" }}>{it.path}</Text>
+								<ScrollArea.Root style={CHAT_TYPE}>
+									<ScrollArea.Viewport aria-label={it.path} data-review-file fade style={{ maxHeight: "45vh" }}>
+										<ScrollArea.Content>
+											<Markdown components={FILE} text={it.content} />
+										</ScrollArea.Content>
+									</ScrollArea.Viewport>
+									<ScrollArea.Scrollbar><ScrollArea.Thumb /></ScrollArea.Scrollbar>
+								</ScrollArea.Root>
+								{it.truncated ? (
+									<Notice.Root live={false}><Notice.Icon /><Notice.Title>{t("tooLong")}</Notice.Title></Notice.Root>
+								) : null}
+							</Stack>
+						</Tabs.Panel>
+					))}
+					<Tabs.Panel value={items.length}>
+						<Stack align="stretch" data-review-summary="" gap="medium">
+							{items.map((it, index) => {
+								const { decision, comment: said } = reviews[index]!;
+								return (
+									<Stack key={index} align="stretch" gap="xxSmall">
+										<Stack direction="row" gap="medium" style={{ justifyContent: "space-between" }}>
+											<Strong>{it.label}</Strong>
+											<Stack align="center" direction="row" gap="xxSmall">{DECIDED[decision].icon}<Text>{t(DECIDED[decision].text)}</Text></Stack>
 										</Stack>
-									</Radio.Group>
-									<Field.Root invalid={wrong}>
-										<TextArea
-											aria-label={t(now.decision === "changes_requested" ? "whatChange" : "comment")}
-											data-review-comment
-											disabled={pending}
-											placeholder={t(now.decision === "changes_requested" ? "whatChange" : "comment")}
-											rows={1}
-											value={now.comment ?? ""}
-											onValueChange={(comment) => change(index, { comment })}
-										/>
-										<Field.Error match={wrong}>{t("needsComment")}</Field.Error>
-									</Field.Root>
-								</Stack>
-							</Tabs.Panel>
-						);
-					})}
+										{said ? <Text style={{ color: "var(--semantic-color-text-secondary)" }}>{said}</Text> : null}
+									</Stack>
+								);
+							})}
+						</Stack>
+					</Tabs.Panel>
 				</Tabs.Root>
-				<Stack direction="row" gap="small">
-					<Button data-submit-review pending={pending} type="submit">{t("submit")}</Button>
-					<Button disabled={pending} hierarchy="tertiary" onClick={() => void decline()}>{t("skip")}</Button>
-				</Stack>
+				{item === undefined ? (
+					<Stack direction="row" gap="small">
+						<Button data-submit-review pending={pending} onClick={() => submit()}>{t("submit")}</Button>
+						{left === 0 ? null : (
+							<Button
+								data-approve-rest
+								disabled={pending}
+								hierarchy="secondary"
+								onClick={() => submit(reviews.map((it, i) => (it.decision === "not_reviewed" && !items[i]!.truncated ? { ...it, decision: "approved" } : it)))}
+							>
+								{t("approveRest")}
+							</Button>
+						)}
+						{skip}
+					</Stack>
+				) : writing ? (
+					<Stack align="stretch" gap="small">
+						<Field.Root invalid={wrong}>
+							<TextArea
+								aria-label={t(writing.decision === "approved" ? "comment" : "whatChange")}
+								autoFocus
+								data-review-comment
+								disabled={pending}
+								placeholder={t(writing.decision === "approved" ? "comment" : "whatChange")}
+								rows={2}
+								value={writing.comment}
+								onValueChange={(value) => setWriting({ ...writing, comment: value })}
+							/>
+							<Field.Error match={wrong}>{t("needsComment")}</Field.Error>
+						</Field.Root>
+						<Stack direction="row" gap="small">
+							<Button data-save-decision pending={pending} type="submit">{t(writing.decision === "approved" ? "approve" : "change")}</Button>
+							<Button disabled={pending} hierarchy="tertiary" onClick={() => setWriting(undefined)}>{t("back")}</Button>
+						</Stack>
+					</Stack>
+				) : (
+					<Stack align="stretch" gap="small">
+						{at?.comment ? <Text>{at.comment}</Text> : null}
+						<Stack direction="row" gap="small" style={{ flexWrap: "wrap" }}>
+							{choice("approved", "approve", at?.decision === "approved" && !at.comment, () => decide("approved"))}
+							{choice("approved_with", "approveWith", at?.decision === "approved" && !!at.comment, () => write("approved"))}
+							{choice("changes_requested", "change", at?.decision === "changes_requested", () => write("changes_requested"))}
+							{skip}
+						</Stack>
+					</Stack>
+				)}
 			</Stack>
 		</Form>
 	);

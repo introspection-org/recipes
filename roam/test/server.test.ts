@@ -120,13 +120,14 @@ it("shows the phases line again after a server restart", async () => {
 		assert.deepEqual(after, before);
 	} finally { await t.close(context); }
 });
-it("clears the phases line for another Recipe, and shows it again on return", async () => {
+it("starts the phases line over for another Recipe, and shows it again on return", async () => {
 	const other = await mkdtemp(join(tmpdir(), "recipe-"));
 	await cp(FOLDER, other, { recursive: true });
 	for (const skill of ["build-outline", "build-draft"]) await rename(join(other, "skills", skill), join(other, "skills", skill.replace("build", "plan")));
 	for (const file of ["agents/agent.yaml", "skills/plan-outline/SKILL.md", "skills/plan-draft/SKILL.md"]) {
 		await writeFile(join(other, file), (await readFile(join(other, file), "utf8")).replace(/\bbuild\b/g, "plan"));
 	}
+	await writeFile(join(other, "agents/agent.yaml"), `brand: Acme Briefs\n${await readFile(join(other, "agents/agent.yaml"), "utf8")}`);
 	const { t, owner, session, recipe } = await world([callAnswer("read", { path: `${FOLDER}/skills/build-outline/SKILL.md` }), "Done."]);
 	const becomes = async (wanted: unknown) => {
 		let now = await step(t, owner, session);
@@ -140,9 +141,9 @@ it("clears the phases line for another Recipe, and shows it again on return", as
 		await send(t, owner, session);
 		await entries(t, owner, session);
 		const before = await step(t, owner, session);
-		assert.match(JSON.stringify(before), /current/);
+		assert.match(JSON.stringify(before), /⧈ Introspection.*current/);
 		await setFolder(t, owner, recipe, other);
-		await becomes(null);
+		await becomes({ brand: "Acme Briefs", steps: [] });
 		await setFolder(t, owner, recipe, FOLDER);
 		await becomes(before);
 	} finally { await t.close(context); }

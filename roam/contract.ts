@@ -56,7 +56,8 @@ export const ReviewArtifacts = recipesPlugin.request("review", {
 	workerRaise: true,
 	notice: false,
 	title: messages.message("reviewTitle"),
-	describe: ({ title }) => title,
+	// Roam draws it as plain text.
+	describe: ({ title }) => title.replace(/\*\*|`/g, ""),
 	waiting: "Waiting for a person to review",
 });
 
@@ -76,7 +77,7 @@ export const OpenPage = recipesPlugin.request("open", {
 
 export const StepValue = union([
 	nul(),
-	obj({ phase: opt(str()), steps: arr(obj({ name: str(), state: oneOf("done", "current", "todo") })) }),
+	obj({ brand: str(), phase: opt(str()), steps: arr(obj({ name: str(), state: oneOf("done", "current", "todo") })) }),
 ]);
 
 export const RecipeStep = recipesPlugin.remote("step", {

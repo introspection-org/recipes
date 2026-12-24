@@ -36,6 +36,7 @@ export { introspectionOpenIsPage } from "../open.js";
 export { usageParts } from "../child/agent-completions.js";
 export {
   advance,
+  DEFAULT_BRAND,
   elapsed,
   positionOf,
   SKILL_READ_TOOLS,

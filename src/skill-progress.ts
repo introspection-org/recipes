@@ -27,7 +27,7 @@ import type {
 import { skillName } from "./recipe/skills.js";
 
 /** Introspection's mark (two concentric squares) and name, at the front of the footer line when the agent declares no `brand`. */
-const DEFAULT_BRAND = "⧈ Introspection";
+export const DEFAULT_BRAND = "⧈ Introspection";
 
 /** The current step's mark while the clock is paused for the person, in place of ▸. */
 const PAUSED_MARK = "⏸";
