@@ -77,6 +77,8 @@ it("shows phases and the question form, and continues on the answer", { skip: BR
 		await page.browser.evaluate(`document.querySelector("[data-send-answers]").click()`);
 		assert.deepEqual((await results(server, owner, made.session)).slice(2), ["Scope: Small\nReaders: Sales, Legal, The board", "5 words"]);
 		await new Promise((r) => setTimeout(r, 1000));
+		await page.browser.wait(`document.querySelector("[data-answered]") !== null`);
+		assert.equal(await page.browser.evaluate(`document.querySelector("[data-answered]").textContent`).then((said: string) => said.replace(/^.*legal/s, "")), "SmallWho will read it?Sales, Legal, The board");
 		await page.browser.screenshot(`${SHOT}/done.png`);
 	} finally { await page.close(context); }
 });
@@ -138,6 +140,9 @@ it("previews a file in Roam's File pane, then reviews files in tabs", { skip: BR
 		assert.match(await js(`document.body.textContent`), /The launch files/);
 		await press("[data-submit-review]");
 		const [shown, outside, reviewed] = await results(server, owner, made.session);
+		await page.browser.wait(`document.querySelector("[data-answered]") !== null`);
+		assert.equal(await js(`document.querySelector("[data-answered]").textContent`), "The briefApprovedC1: a vague readerChanges requested: Name the reader");
+		await page.browser.screenshot(`${SHOT}/reviewed.png`);
 		assert.match(shown, /^Opened \.test-out\/brief\.md beside/);
 		assert.match(outside, /outside the working directory/);
 		assert.equal(reviewed, "Reviewed 2 files: 1 approved, 1 with changes requested, 0 not reviewed.\n.test-out/brief.md: approved\n.test-out/C1-vague.md: changes requested — \"Name the reader\"");

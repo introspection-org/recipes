@@ -242,15 +242,36 @@ type Drafted = { readonly tab: number; readonly answers: { readonly [header: str
 /** Each question form so far, by request: Roam drops a form's own `draft` when the person leaves the conversation. */
 const QuestionsDraft = web.pageSlot<Drafted>("questions-draft", { initial: { tab: 0, answers: {}, typed: {} } });
 
+/** Whatever a question's Markdown holds, in the quieter colour. */
+const QUIET = { "--semantic-color-text-primary": "var(--semantic-color-text-secondary)", color: "var(--semantic-color-text-secondary)" } as CSSProperties;
+
+/** An answered card, as Introspection's own chat shows one: each thing asked, with the person's answer under it. */
+function Answered({ rows }: { rows: readonly (readonly [asked: ReactNode, answer: string])[] }) {
+	return (
+		<Stack align="stretch" data-answered="" gap="medium">
+			{rows.map(([asked, answer], index) => (
+				<Stack key={index} align="stretch" gap="xxSmall">
+					<div style={QUIET}><Text render={<div />} style={QUIET}>{asked}</Text></div>
+					<Text>{answer}</Text>
+				</Stack>
+			))}
+		</Stack>
+	);
+}
+
 /** One question at a time, as the CLI asks them: a pick goes on to the next, and a tab goes back to one. */
-function QuestionsForm({ request, input, canAnswer, pending, answer, decline }: Props) {
+function QuestionsForm({ request, input, mine, canAnswer, pending, answer, decline }: Props) {
 	const { t } = useMessages(messages);
 	const [{ tab, answers, typed }, setDraft] = usePageSlot(QuestionsDraft, request);
 	const setTab = (tab: number) => setDraft((now) => ({ ...now, tab }));
 	// Arrow keys pick as they move through the options, so only a press goes on.
 	const keys = useRef(false);
-	if (!canAnswer) return null;
 	const { questions } = input;
+	if (!canAnswer) {
+		return mine ? (
+			<Answered rows={questions.map(({ header, question }) => [<Markdown breaks components={QUESTION} text={question} />, mine.answers[header]?.join(", ") || t("skipped")])} />
+		) : null;
+	}
 	const last = tab === questions.length - 1;
 	const pick = (q: (typeof questions)[number], label: string) => {
 		const had = answers[q.header] ?? [];
@@ -397,12 +418,22 @@ type Reviewed = { readonly tab: number; readonly reviews?: Static<typeof ReviewA
 const ReviewDraft = web.pageSlot<Reviewed>("review-draft", { initial: { tab: 0 } });
 
 /** The CLI's review: a tab per file, where a decision goes on to the next file without one, then a summary to submit. */
-function ReviewForm({ request, input, canAnswer, pending, answer, decline }: ReviewProps) {
+function ReviewForm({ request, input, mine, canAnswer, pending, answer, decline }: ReviewProps) {
 	const { t } = useMessages(messages);
 	const [{ tab, writing, ...draft }, setDraft] = usePageSlot(ReviewDraft, request);
 	const setWriting = (writing: Reviewed["writing"]) => setDraft((now) => ({ ...now, writing }));
-	if (!canAnswer) return null;
 	const { items } = input;
+	if (!canAnswer) {
+		return mine ? (
+			<Answered
+				rows={items.map(({ label }, index) => {
+					const { decision, comment } = mine.reviews[index] ?? { decision: "not_reviewed" };
+					const said = decision === "approved" && comment ? "approvedWith" : decision === "not_reviewed" ? "unreviewed" : DECIDED[decision].text;
+					return [label, comment ? `${t(said)}: ${comment}` : t(said)];
+				})}
+			/>
+		) : null;
+	}
 	const reviews: readonly ArtifactReview[] =
 		draft.reviews ?? items.map(({ path }, index) => ({ path, decision: "not_reviewed", opened: index === 0 }));
 	const show = (at: number, now = reviews) => setDraft({ tab: at, reviews: now.map((it, i) => (i === at ? { ...it, opened: true } : it)) });
