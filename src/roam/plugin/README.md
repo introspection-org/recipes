@@ -119,7 +119,7 @@ pi-roam plugin install "$PWD"
 `git clean` removes only generated files, which the build writes again. One left over from another branch stops the build
 with an error such as `Cannot find module './arguments.js'`.
 
-`roam/test/demo-recipe` is a small Recipe that uses each card once. Add it to a project as above, start
+`src/roam/plugin/test/demo-recipe` is a small Recipe that uses each card once. Add it to a project as above, start
 a session and ask for a one-page brief. Its last card needs the Introspection CLI
 signed in: `introspection login`.
 

@@ -10,7 +10,7 @@ import { ids, owner as machineOwner, TEST_MODEL_PROVIDER, testHarness, testServe
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
 import { RecipeKind } from "../contract.ts";
 
-const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const PLUGINS = join(process.cwd(), "node_modules/@earendil-works/pi-roam/plugins");
 const FOLDER = new URL("demo-recipe", import.meta.url).pathname;
 let t: any, h: any, owner: any;

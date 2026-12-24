@@ -1,7 +1,7 @@
 # Recipes in Pi Roam
 
 **Status: alpha, in `@introspection-ai/recipes`.** The plugin is in
-[`roam/`](../../roam/README.md). It ran against Roam 1.11.0 and Recipes 0.77.0:
+[`src/roam/plugin/`](../../src/roam/plugin/README.md). It ran against Roam 1.11.0 and Recipes 0.77.0:
 automated tests with a scripted model, and runs of our Operator with a real one.
 Statements about Roam's internals come from Pi's source at
 [`507fc3a`](https://github.com/earendil-works/pi/tree/507fc3a60a2d0f65be3bcb642adbd15883319252).
@@ -214,14 +214,14 @@ export and `review.ts`, and has its own copy of the question's result text.
 The plugin is part of `@introspection-ai/recipes`, so there is one version, and the
 plugin always matches the Recipes code it uses:
 
-| Where            | What                                                                                                  |
-| ---------------- | ----------------------------------------------------------------------------------------------------- |
-| `roam/`          | The plugin, published as source, because Roam builds plugins itself.                                  |
-| `src/roam/`      | The `./roam` export that loads a Recipe.                                                              |
-| `chord` field    | In `package.json`; tells Roam where the plugin is. Pi's CLI ignores it.                               |
-| Optional peer    | `@earendil-works/pi-roam`. Without Roam, nothing more is installed.                                   |
-| `typebox`        | Now a dependency as well as a peer, because Roam installs a plugin without its peers.                 |
-| `pnpm test:roam` | Packs the package, installs it with the flags Roam uses, and tests that. A CI job on Node 26 runs it. |
+| Where              | What                                                                                                  |
+| ------------------ | ----------------------------------------------------------------------------------------------------- |
+| `src/roam/plugin/` | The plugin, published as source, because Roam builds plugins itself.                                  |
+| `src/roam/`        | The `./roam` export that loads a Recipe.                                                              |
+| `chord` field      | In `package.json`; tells Roam where the plugin is. Pi's CLI ignores it.                               |
+| Optional peer      | `@earendil-works/pi-roam`. Without Roam, nothing more is installed.                                   |
+| `typebox`          | Now a dependency as well as a peer, because Roam installs a plugin without its peers.                 |
+| `pnpm test:roam`   | Packs the package, installs it with the flags Roam uses, and tests that. A CI job on Node 26 runs it. |
 
 Recipes still supports Node 24. Only Roam needs Node 26.15.1 or later. The plugin's
 name is `introspection.recipes`; Roam reserves the `pi.` and `earendil.` prefixes.

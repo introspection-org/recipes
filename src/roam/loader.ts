@@ -1,5 +1,5 @@
 /**
- * Loads a Recipe for the Pi Roam plugin in `roam/` (alpha).
+ * Loads a Recipe for the Pi Roam plugin in `plugin/` (alpha).
  *
  * The plugin reaches this through the package's name, not its own bundle:
  * Roam's plugin build refuses `import.meta.url`, and refuses importing a

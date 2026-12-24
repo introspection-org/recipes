@@ -9,7 +9,7 @@ import { ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { owner as machineOwner, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { RecipeKind, RecipeLaunch } from "../contract.ts";
 import { as, FOLDER, setFolder } from "./e2e.ts";
-const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 
 it("makes the project the file asks for once, and again only when asked again", async () => {
 	let t = await testServer({ plugins: [ROOT] }, context);

@@ -9,5 +9,5 @@ const rects = (path: string) =>
 
 it("draws the package's icon in the Pi Roam plugin", () => {
   expect(rects("../icon.svg")).toHaveLength(2);
-  expect(rects("../roam/web.tsx")).toEqual(rects("../icon.svg"));
+  expect(rects("../src/roam/plugin/web.tsx")).toEqual(rects("../icon.svg"));
 });

@@ -7,7 +7,7 @@ import { CheckIcon, DescriptionIcon, EditIcon, ErrorLine, navigate, pageHold, Sm
 import { HostKeepsSignIn } from "@earendil-works/pi-roam/v1/web/chrome";
 import { FilePane } from "@earendil-works/pi-roam/v1/web/files";
 import { type ComposerButtonProps, composerPart, type ItemCall, toolCard, useOpenConversation, useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
-import { type ArtifactReview, tabName } from "../dist/review.js";
+import { type ArtifactReview, tabName } from "../../../dist/review.js";
 import { createPortal } from "react-dom";
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { AskQuestions, OpenPage, RecipeKind, RecipeLaunch, RecipePrompts, RecipeStep, ReviewArtifacts, type StepValue } from "./contract.ts";

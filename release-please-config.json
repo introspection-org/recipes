@@ -17,7 +17,7 @@
         "packages/recipe-check-python"
       ],
       "extra-files": [
-        { "type": "json", "path": "roam/plugin.json", "jsonpath": "$.version" }
+        { "type": "json", "path": "src/roam/plugin/plugin.json", "jsonpath": "$.version" }
       ]
     },
     "packages/channels/slack": {

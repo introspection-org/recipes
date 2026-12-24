@@ -14,7 +14,7 @@ async function awayAndBack(browser: any) {
 	await browser.back();
 	await browser.wait(`${form} !== null`);
 }
-const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const SHOT = SHOTS;
 it("shows phases and the question form, and continues on the answer", { skip: BROWSER_SKIP }, async () => {
 	let server: any, owner: any, made: any;

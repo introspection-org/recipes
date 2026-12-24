@@ -13,9 +13,13 @@ afterEach(() => {
 
 async function skillsWith(outline: string) {
   folder = mkdtempSync(join(tmpdir(), "roam-loader-"));
-  cpSync(join(import.meta.dirname, "../roam/test/demo-recipe"), folder, {
-    recursive: true,
-  });
+  cpSync(
+    join(import.meta.dirname, "../src/roam/plugin/test/demo-recipe"),
+    folder,
+    {
+      recursive: true,
+    },
+  );
   writeFileSync(
     join(folder, "skills/build-outline/SKILL.md"),
     `---\nname: build-outline\n${outline}\n---\n\n# Outline\n`,
@@ -46,9 +50,13 @@ it("leaves out a skill the model may not start itself", async () => {
 
 it("loads a Recipe from a folder with a # in its path, with or without an agent", async () => {
   folder = mkdtempSync(join(tmpdir(), "roam-loader-#1-"));
-  cpSync(join(import.meta.dirname, "../roam/test/demo-recipe"), folder, {
-    recursive: true,
-  });
+  cpSync(
+    join(import.meta.dirname, "../src/roam/plugin/test/demo-recipe"),
+    folder,
+    {
+      recursive: true,
+    },
+  );
   expect((await loadRecipe(folder)).agent.name).toBe("agent");
   expect((await loadRecipe(`${folder}#reviewer`)).agent.name).toBe("reviewer");
 });
@@ -58,9 +66,13 @@ it("tells a Recipe's agent from a folder named like it", async () => {
   const recipe = join(folder, "demo");
   const named = `${recipe}#reviewer`;
   for (const copy of [recipe, named, `${named}#`, `${recipe}#1`]) {
-    cpSync(join(import.meta.dirname, "../roam/test/demo-recipe"), copy, {
-      recursive: true,
-    });
+    cpSync(
+      join(import.meta.dirname, "../src/roam/plugin/test/demo-recipe"),
+      copy,
+      {
+        recursive: true,
+      },
+    );
     writeFileSync(join(copy, "SYSTEM.md"), `In ${copy}.`);
   }
   const loaded = async (source: string) => {
