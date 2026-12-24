@@ -1216,6 +1216,24 @@ describe("a project's Browserbase browser", () => {
       return { pi, dp, agent, module };
     }
 
+    it("names the recording a browser task makes of itself", async () => {
+      const pi = createMockExtensionAPI();
+      const agent = agentModule();
+      registerBrowserTool(pi, {
+        env: ON_DEMAND,
+        loadAgent: async () => ({
+          ...agent.module,
+          RemoteBrowserSession: agent.module.BrowserSession,
+        }),
+        fetch: platform().impl,
+        recording: { dir: "/unused" },
+      });
+      const result = (await exec(pi, { command: "observe" })) as {
+        details: { browser_session: string };
+      };
+      expect(result.details.browser_session).toBe("b-1");
+    });
+
     it("starts on the first command, names itself to the host, and is archived at the end", async () => {
       const { pi, dp, agent } = onDemand();
       expect(dp.requests).toEqual([]);

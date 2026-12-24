@@ -598,8 +598,12 @@ export function registerBrowserTool(
       if (left) throw fenced(...left);
       const shown = toolResult(result);
       // For the host, not the model: which recording, and which browser, a viewer shows.
+      // A browser task records itself, under its own id.
+      const recording =
+        recorded?.id ??
+        (options.recording && config?.onDemand ? session?.id : undefined);
       const host = {
-        ...(recorded ? { browser_session: recorded.id } : {}),
+        ...(recording ? { browser_session: recording } : {}),
         ...(session
           ? { browser: { provider: provider!.name, id: session.id } }
           : {}),
