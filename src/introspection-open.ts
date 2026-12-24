@@ -125,10 +125,16 @@ export function introspectionOpenCliArgs(
   }
 }
 
-function lastLine(text: string): string {
+/** Why the CLI failed, from what it printed, for the model: without links, since one can sign a person in. */
+export function introspectionCliError(text: string): string {
   const lines = text
     .split("\n")
-    .map((line) => line.replace(/^error:\s*/i, "").trim())
+    .map((line) =>
+      line
+        .replace(/^error:\s*/i, "")
+        .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, "<link>")
+        .trim(),
+    )
     .filter(Boolean);
   return lines.at(-1) ?? "";
 }
@@ -204,7 +210,8 @@ async function runLoopback(
   return {
     type: "answered",
     answer: introspectionOpenFailed(
-      lastLine(result.stderr) || `exit code ${result.code ?? "unknown"}`,
+      introspectionCliError(result.stderr) ||
+        `exit code ${result.code ?? "unknown"}`,
     ),
   };
 }

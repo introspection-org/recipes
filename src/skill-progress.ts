@@ -27,7 +27,7 @@ import type {
 import { skillName } from "./recipe/skills.js";
 
 /** Introspection's mark (two concentric squares) and name, at the front of the footer line when the agent declares no `brand`. */
-const DEFAULT_BRAND = "⧈ Introspection";
+export const DEFAULT_BRAND = "⧈ Introspection";
 
 /** The current step's mark while the clock is paused for the person, in place of ▸. */
 const PAUSED_MARK = "⏸";
@@ -40,7 +40,7 @@ const PERSON_IN_THE_LOOP = new Set([
 ]);
 
 /** Tools that read a skill; a write or edit of a `SKILL.md` isn't a step. */
-const SKILL_READ_TOOLS = new Set(["read", "bash"]);
+export const SKILL_READ_TOOLS: ReadonlySet<string> = new Set(["read", "bash"]);
 
 /** The footer status the step shows under. */
 const STEP_STATUS_KEY = "recipe-step";
@@ -443,6 +443,17 @@ export function lastSkillRead(
   skills: RecipeSkills,
 ): string | undefined {
   return skillReads(entries, skills).at(-1);
+}
+
+/** Where the agent is, from the session's messages. */
+export function positionOf(
+  entries: readonly unknown[],
+  skills: RecipeSkills,
+): Position {
+  return skillReads(entries, skills).reduce<Position>(
+    (at, skill) => advance(at, skill, skills),
+    {},
+  );
 }
 
 /** The agent's skills the session read, in order. */

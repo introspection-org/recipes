@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.79.0](https://github.com/introspection-org/recipes/compare/v0.78.0...v0.79.0) (2026-12-24)
+
+
+### Features
+
+* **roam:** offer a Recipe's prompts in a new conversation ([#720](https://github.com/introspection-org/recipes/issues/720)) ([568f92b](https://github.com/introspection-org/recipes/commit/568f92b00987a7331bd10e9ebe17a80850430478))
+* **roam:** show what a Recipe brings on its page ([#722](https://github.com/introspection-org/recipes/issues/722)) ([e332fb5](https://github.com/introspection-org/recipes/commit/e332fb50cb8c56f7b01bb585b52e55bbd28dc10d))
+
+
+### Bug Fixes
+
+* **roam:** keep sign-in links from the model, and open the Recipe that was asked for ([#719](https://github.com/introspection-org/recipes/issues/719)) ([83533be](https://github.com/introspection-org/recipes/commit/83533be64a8fb5c80bddb7e13a2973f9bb589f5f))
+
+## [0.78.0](https://github.com/introspection-org/recipes/compare/v0.77.0...v0.78.0) (2026-12-24)
+
+
+### Features
+
+* run Recipes in Pi Roam, Pi's browser app, with a plugin bundled in the package (alpha) ([1a96ab8](https://github.com/introspection-org/recipes/commit/1a96ab80b91c745a5851a5362762f8a3db0fb137))
+
 ## [0.77.0](https://github.com/introspection-org/recipes/compare/v0.76.0...v0.77.0) (2026-12-22)
 
 

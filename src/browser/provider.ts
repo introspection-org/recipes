@@ -12,8 +12,10 @@ export interface BrowserProvider {
   readonly name: BrowserProviderName;
   /** Named to the agent, in errors. */
   readonly label: string;
+  /** `signal` gives up on a browser still starting, and stops it. */
   start(options: {
     allowedDomains: readonly string[];
+    signal?: AbortSignal;
   }): Promise<BrowserProviderSession>;
   stop(id: string): Promise<void>;
   /** Whether a browser that failed a command is over, and its pages with it. */

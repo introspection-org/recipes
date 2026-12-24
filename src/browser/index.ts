@@ -370,13 +370,19 @@ export function registerBrowserTool(
       ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
     };
   };
-  const connect = async (agent: BrowserAgentModule) => {
+  const connect = async (
+    agent: BrowserAgentModule,
+    signal: AbortSignal | undefined,
+  ) => {
     const allowed = { allowedDomains: domains ?? [] };
     if (config?.serviceUrl && !agent.RemoteBrowserSession)
       throw new Error(
         "The runtime's browser-agent cannot use this task's browser service.",
       );
-    started = await provider?.start(allowed);
+    started = await provider?.start({
+      ...allowed,
+      ...(signal ? { signal } : {}),
+    });
     const { endpoint, commandsOnly, headers } = started ?? running();
     const session = commandsOnly
       ? agent.RemoteBrowserSession!
@@ -447,7 +453,7 @@ export function registerBrowserTool(
       await release();
     }) as never,
   );
-  const ready = () =>
+  const ready = (signal: AbortSignal | undefined) =>
     (tool ??= (async () => {
       if (!config) {
         throw new Error(
@@ -460,7 +466,7 @@ export function registerBrowserTool(
         );
       }
       const agent = await loadAgent();
-      const session = await connect(agent);
+      const session = await connect(agent, signal);
       connected = session;
       if (domains) {
         if (!session.onEvent || !session.tabList) {
@@ -565,7 +571,7 @@ export function registerBrowserTool(
         throw new Error(
           `${input.url as string} is outside this Recipe's allowed domains`,
         );
-      const browser = await ready();
+      const browser = await ready(signal);
       const session = started;
       const recovering = async (err: unknown): Promise<never> => {
         if (session && (await provider!.ended(session.id))) {

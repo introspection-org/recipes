@@ -1,9 +1,17 @@
+import { setTimeout } from "node:timers/promises";
+
 import type { BrowserProvider } from "./provider.js";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const START_TIMEOUT_MS = 120_000;
 const START_POLL_MS = 1_000;
 const ENDED_STATUSES = ["completed", "failed", "cancelled", "cancelling"];
+
+const withTimeout = (signal: AbortSignal | undefined) =>
+  AbortSignal.any([
+    AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    ...(signal ? [signal] : []),
+  ]);
 
 interface BrowserTask {
   id: string;
@@ -25,8 +33,6 @@ export class IntrospectionBrowser implements BrowserProvider {
     private readonly env: NodeJS.ProcessEnv,
     private readonly fetchImpl: typeof fetch = (...args) =>
       globalThis.fetch(...args),
-    private readonly wait: (ms: number) => Promise<void> = (ms) =>
-      new Promise((resolve) => setTimeout(resolve, ms)),
   ) {
     const url = env.INTROSPECTION_TASK_BROWSER_SERVICE_URL?.trim();
     if (!url)
@@ -35,7 +41,9 @@ export class IntrospectionBrowser implements BrowserProvider {
   }
 
   /** The platform holds the browser to the allowed sites, from the Recipe it runs. */
-  async start() {
+  async start({ signal }: { signal?: AbortSignal } = {}) {
+    signal?.throwIfAborted();
+    // Not cancelled itself: a browser whose id never arrives could not be stopped.
     const { task } = await this.request<{ task: BrowserTask }>("", {
       kind: "browser",
     });
@@ -43,8 +51,8 @@ export class IntrospectionBrowser implements BrowserProvider {
     const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
     const deadline = Date.now() + START_TIMEOUT_MS;
     try {
-      while (!(await this.answers(headers))) {
-        const { status, metadata } = await this.read(task.id);
+      while (!(await this.answers(headers, signal))) {
+        const { status, metadata } = await this.read(task.id, signal);
         if (ENDED_STATUSES.includes(status))
           throw new Error(
             typeof metadata?.error === "string"
@@ -55,8 +63,9 @@ export class IntrospectionBrowser implements BrowserProvider {
           throw new Error(
             "The browser is taking too long to start; try again.",
           );
-        await this.wait(START_POLL_MS);
+        await setTimeout(START_POLL_MS, undefined, signal ? { signal } : {});
       }
+      signal?.throwIfAborted();
     } catch (err) {
       await this.stop(task.id).catch(() => undefined);
       throw err;
@@ -77,20 +86,25 @@ export class IntrospectionBrowser implements BrowserProvider {
     return ENDED_STATUSES.includes((await this.read(id)).status);
   }
 
-  private read(id: string): Promise<BrowserTask> {
-    return this.request<BrowserTask>(`/${encodeURIComponent(id)}`);
+  private read(id: string, signal?: AbortSignal): Promise<BrowserTask> {
+    return this.request<BrowserTask>(
+      `/${encodeURIComponent(id)}`,
+      undefined,
+      signal,
+    );
   }
 
   /** Until the browser is up nothing answers for it, or the egress says there is none. */
   private async answers(
     headers: Record<string, string> | undefined,
+    signal?: AbortSignal,
   ): Promise<boolean> {
     try {
       const response = await this.fetchImpl(this.serviceUrl, {
         method: "POST",
         headers: { ...headers, "content-type": "application/json" },
         body: JSON.stringify({ command: "tabs", args: {} }),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: withTimeout(signal),
       });
       await response.body?.cancel();
       return response.ok;
@@ -99,7 +113,11 @@ export class IntrospectionBrowser implements BrowserProvider {
     }
   }
 
-  private async request<T>(path: string, body?: unknown): Promise<T> {
+  private async request<T>(
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal,
+  ): Promise<T> {
     const base = this.env.INTROSPECTION_BASE_API_URL?.trim();
     const token = this.env.INTROSPECTION_TOKEN?.trim();
     if (!base || !token)
@@ -115,7 +133,7 @@ export class IntrospectionBrowser implements BrowserProvider {
           ...(body === undefined ? {} : { "content-type": "application/json" }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: withTimeout(signal),
       },
     );
     if (!response.ok) {

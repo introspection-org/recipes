@@ -1,6 +1,6 @@
 {
   "name": "@introspection-ai/recipes",
-  "version": "0.77.0",
+  "version": "0.79.0",
   "description": "The open format for vertical agents, built on Pi.",
   "license": "Apache-2.0",
   "type": "module",
@@ -11,6 +11,11 @@
   "files": [
     "dist",
     "skills",
+    "icon.svg",
+    "src/roam/plugin/*.ts",
+    "src/roam/plugin/*.tsx",
+    "src/roam/plugin/plugin.json",
+    "src/roam/plugin/README.md",
     "python/shared/pyproject.toml",
     "python/shared/uv.lock",
     "docs",
@@ -135,11 +140,25 @@
     "./suggestions": {
       "types": "./dist/recipe/suggestions.d.ts",
       "import": "./dist/recipe/suggestions.js"
+    },
+    "./icon.svg": "./icon.svg",
+    "./roam": {
+      "types": "./dist/roam/loader.d.ts",
+      "import": "./dist/roam/loader.js",
+      "default": "./dist/roam/loader.js"
     }
   },
   "pi": {
     "extensions": [
       "./dist/pi-extension.js"
+    ]
+  },
+  "chord": {
+    "plugins": [
+      "src/roam/plugin"
+    ],
+    "external": [
+      "@introspection-ai/recipes"
     ]
   },
   "scripts": {
@@ -157,6 +176,7 @@
     "format:check": "prettier --check \"{src,test,packages,examples}/**/*.{ts,mjs,md}\" \"*.{ts,mjs}\"",
     "knip": "pnpm manifest && pnpm schemas && knip --no-gitignore",
     "test": "pnpm build:ts && cargo test -p pi-mcp-client -p introspection-recipe-check && cargo build -p pi-mcp-client -p introspection-recipe-check && MCP_CLIENT_BIN=target/debug/mcp-client node scripts/package-mcp-client.mjs && vitest run && pnpm --filter './examples' test",
+    "test:roam": "pi-roam plugin check . && tsc -p src/roam/plugin --noEmit && node scripts/test-roam.mjs",
     "pack:check": "pnpm pack --dry-run --json | node scripts/check-npm-pack.mjs && pnpm --filter './packages/**' pack:check",
     "clean": "rm -rf dist .turbo node_modules target vendor/mcp-client",
     "report:tool-modes": "node scripts/tool-modes-report.mjs && prettier --write test/recordings/tool-modes/report.md"
@@ -169,6 +189,7 @@
     "mcporter": "0.17.1",
     "minimatch": "^11.0.8",
     "semver": "^7.8.5",
+    "typebox": ">=1.0.56",
     "yaml": "^2.9.0"
   },
   "optionalDependencies": {
@@ -188,15 +209,22 @@
     "@earendil-works/pi-agent-core": ">=1.1.0 <2.0.0",
     "@earendil-works/pi-ai": ">=1.1.0 <2.0.0",
     "@earendil-works/pi-coding-agent": ">=1.1.0 <2.0.0",
+    "@earendil-works/pi-roam": ">=1.11.0 <2.0.0",
     "@earendil-works/pi-tui": ">=1.1.0 <2.0.0",
     "@opentelemetry/api": ">=1.9.0 <2.0.0",
     "typebox": "*"
   },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-roam": {
+      "optional": true
+    }
+  },
   "devDependencies": {
-    "@earendil-works/pi-agent-core": ">=1.10.0 <2.0.0",
-    "@earendil-works/pi-ai": ">=1.10.0 <2.0.0",
-    "@earendil-works/pi-coding-agent": ">=1.10.0 <2.0.0",
-    "@earendil-works/pi-tui": ">=1.10.0 <2.0.0",
+    "@earendil-works/pi-agent-core": ">=1.11.0 <2.0.0",
+    "@earendil-works/pi-ai": ">=1.11.0 <2.0.0",
+    "@earendil-works/pi-coding-agent": ">=1.11.0 <2.0.0",
+    "@earendil-works/pi-roam": ">=1.11.0 <2.0.0",
+    "@earendil-works/pi-tui": ">=1.11.0 <2.0.0",
     "@eslint/js": "10.0.1",
     "@opentelemetry/api": "^1.10.0",
     "@pollyjs/adapter-fetch": "^6.0.7",
@@ -213,7 +241,6 @@
     "knip": "6.51.0",
     "prettier": "3.10.3",
     "ts-json-schema-generator": "^2.9.0",
-    "typebox": "^1.0.56",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-eslint": "8.74.0",
     "vitest": "^5.0.1"

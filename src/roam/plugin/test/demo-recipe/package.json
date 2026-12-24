@@ -1,0 +1,1 @@
+{ "name": "demo-recipe", "version": "0.1.0", "type": "module", "pi": { "extensions": ["extensions/word-count.ts"] } }

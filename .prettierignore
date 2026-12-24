@@ -9,3 +9,5 @@ CHANGELOG.md
 # pnpm owns this generated file's canonical formatting.
 pnpm-lock.yaml
 src/recipe/manifest.generated.ts
+# Written in Pi Roam's own style, which its plugin files follow.
+src/roam/plugin
