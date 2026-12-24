@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Runs roam/test against the packed package, installed as Pi Roam installs a
+// Runs src/roam/plugin/test against the packed package, installed as Pi Roam installs a
 // plugin: what a person gets, so a file or dependency the package forgets fails
 // here. It cannot run from the checkout: Roam's plugin build does not follow
 // pnpm's links to its own files. Arguments go to `node --test`.
@@ -63,9 +63,9 @@ try {
   // Roam's own optional packages include its build's native binary.
   run(dir, "npm", ...install.filter((flag) => flag !== "--omit=optional"));
 
-  const tests = join(packageDir, "roam", "test");
+  const tests = join(packageDir, "src/roam/plugin/test");
   mkdirSync(tests, { recursive: true });
-  cpSync(join(root, "roam", "test"), tests, { recursive: true });
+  cpSync(join(root, "src/roam/plugin/test"), tests, { recursive: true });
   const files = readdirSync(tests)
     .filter((name) => name.endsWith(".test.ts"))
     .map((name) => join(tests, name));

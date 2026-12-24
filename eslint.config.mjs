@@ -73,7 +73,7 @@ export default [
   },
   {
     ignores: [
-      "roam/**",
+      "src/roam/plugin/**",
       "**/dist/**",
       "**/node_modules/**",
       "target/**",

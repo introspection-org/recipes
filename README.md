@@ -79,7 +79,7 @@ pi install npm:@introspection-ai/recipes
 pi --recipe ./path/to/recipe --agent agent
 ```
 
-To run Recipes in [Pi Roam](roam/README.md), Pi's browser app (alpha):
+To run Recipes in [Pi Roam](src/roam/plugin/README.md), Pi's browser app (alpha):
 
 ```bash
 pi-roam plugin install npm:@introspection-ai/recipes
@@ -177,7 +177,7 @@ Recipe that was never checked can start with errors the validator would catch.
 - [Host API](docs/host-api.md)
 - [AG-UI adapter](docs/ag-ui.md)
 - [Pi extension](docs/pi-extension.md)
-- [Pi Roam plugin](roam/README.md) (alpha)
+- [Pi Roam plugin](src/roam/plugin/README.md) (alpha)
 - [Agent composition](docs/agent-composition.md)
 - [Interactions](docs/interactions.md)
 - [MCP configuration](docs/mcp-configuration.md)

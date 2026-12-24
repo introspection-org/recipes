@@ -7,9 +7,9 @@ import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context, type ThingId, ThingsList, until } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { owner as machineOwner, testServer } from "@earendil-works/pi-roam/v1/testing";
-import { RecipeKind } from "../contract.ts";
+import { RecipeKind, RecipeLaunch } from "../contract.ts";
 import { as, FOLDER, setFolder } from "./e2e.ts";
-const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 
 it("makes the project the file asks for once, and again only when asked again", async () => {
 	let t = await testServer({ plugins: [ROOT] }, context);
@@ -55,6 +55,15 @@ it("makes the project the file asks for once, and again only when asked again", 
 		assert.equal(pageOf(await check()), undefined);
 		const again = pageOf(await ask("4"));
 		assert.ok(again !== undefined && again !== pageOf(first));
+		// The Mac app is taken to a launch once, and never to an old one.
+		const take = () => as(t, owner, async (ctx: any) => (await ctx.get(RecipeLaunch, {})).take({}, ctx));
+		assert.equal(await take(), null);
+		const now = new Date().toISOString();
+		assert.equal(pageOf(await ask(now)), again);
+		assert.equal(await take(), again);
+		assert.equal(await take(), null);
+		assert.equal(pageOf(await ask(now)), again);
+		assert.equal(await take(), null, "the same launch read again is no new one");
 	} finally {
 		await t.close(context);
 	}

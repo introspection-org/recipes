@@ -12,7 +12,7 @@ import { arr, obj, opt, type RequestId, SessionRequestWrites, str } from "@earen
 import { conversationId, conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
 	type ArtifactReview, formatReviews, MAX_REVIEW_ITEMS, reviewInterruptItems, type ReviewInterruptItem, reviewSource,
-} from "../dist/review.js";
+} from "../../../dist/review.js";
 import { createHash } from "node:crypto";
 
 const Step = recipesPlugin.local("step-now", {

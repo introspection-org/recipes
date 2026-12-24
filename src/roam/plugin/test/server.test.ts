@@ -11,7 +11,7 @@ import { McpServerKind } from "@earendil-works/pi-roam/v1/mcp";
 import { Things } from "@earendil-works/pi-roam/v1/server";
 import { as as asOwner, callAnswer, entries, fakeCli, FOLDER, openRequest, Q, request, results, send, setFolder, setUp, step, transcript } from "./e2e.ts";
 import { matches } from "../search.ts";
-const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const world = async (script: string[], folder?: string) => {
 	const t = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER] }, context);
 	const owner = await machineOwner(t, context);

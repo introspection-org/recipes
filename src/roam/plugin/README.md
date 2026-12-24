@@ -33,6 +33,7 @@ Open the link that `pi-roam` prints and sign in to a model provider. Then:
    add the agent's name: `/path/to/introspection-operator#build`. If the path itself has a `#` and you want no agent, end
    it with one.
 3. Start a session in the project: select the project, choose a model and send a message.
+   The Recipe's prompts marked `suggest` are offered under the message box, to Roam's owner; one picked goes into the box.
 
 The Introspection CLI does all of this in one step for the Recipe or the folder you are in: `introspection local --roam`,
 or `introspection operator --roam` for the Operator. It writes the project it wants to `introspection.recipes.json` in
@@ -55,7 +56,7 @@ Roam's config folder (`pi-roam paths`), and the plugin makes it, once:
 deleted until `asked` changes. Taking an entry out of the file removes nothing.
 
 **In the Mac app** (Apple silicon, macOS 26.2 or later): start `pi-roam` as above, then open the app. It uses the Pi
-that is already running, with its plugins. There is no Linux app.
+that is already running, with its plugins. The CLI's `--roam` takes it to the project. There is no Linux app.
 
 After changing a Recipe's tools, run `pi-roam restart`. To remove the plugin:
 
@@ -118,7 +119,7 @@ pi-roam plugin install "$PWD"
 `git clean` removes only generated files, which the build writes again. One left over from another branch stops the build
 with an error such as `Cannot find module './arguments.js'`.
 
-`roam/test/demo-recipe` is a small Recipe that uses each card once. Add it to a project as above, start
+`src/roam/plugin/test/demo-recipe` is a small Recipe that uses each card once. Add it to a project as above, start
 a session and ask for a one-page brief. Its last card needs the Introspection CLI
 signed in: `introspection login`.
 

@@ -1,8 +1,8 @@
 import { type Ctx, defineFacet, type IdOf, map, method, obj, type PiRoamPrincipal, str, type ThingId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { McpServerKind } from "@earendil-works/pi-roam/v1/mcp";
-import { ConfigFiles, makeThing, serveRequestTypes, thingServer, Things } from "@earendil-works/pi-roam/v1/server";
-import { recipeMcp } from "@introspection-ai/recipes/roam";
-import { AskQuestions, OpenPage, RecipeKind, ReviewArtifacts } from "./contract.ts";
+import { admitOwner, ConfigFiles, makeThing, serveRequestTypes, thingServer, Things } from "@earendil-works/pi-roam/v1/server";
+import { recipeMcp, recipePrompts } from "@introspection-ai/recipes/roam";
+import { AskQuestions, OpenPage, RecipeKind, RecipePrompts, ReviewArtifacts } from "./contract.ts";
 import { recipesPlugin } from "./plugin.ts";
 import { RecipesFile, serveProjects } from "./projects.ts";
 
@@ -28,6 +28,7 @@ export default defineFacet((host, self) => {
 	serveRequestTypes(self, [AskQuestions, OpenPage, ReviewArtifacts]);
 	self.contribute(ConfigFiles, [RecipesFile]);
 	serveProjects(host);
+	host.serve(RecipePrompts, ({ recipe }, _principal, _admitted, self) => ({ prompts: self.derive([self.writable(recipe)], ([source]) => promptsOf(source)) }), { admit: admitOwner });
 	host.serve(RecipeServers, ({ recipe }, self) => {
 		const thing = recipe as IdOf<typeof RecipeKind>;
 		const [folder, home, servers] = [Folder.at(self, thing), Home.at(self, thing), Servers.at(self, thing)];
@@ -72,6 +73,15 @@ export default defineFacet((host, self) => {
 		deleted: async (thing, ctx) => void (await (await ctx.get(RecipeServers, { recipe: thing })).clear({}, ctx)),
 	});
 });
+
+/** None for a Recipe that does not load: the worker tells the user why. */
+function promptsOf(recipe: string) {
+	try {
+		return recipe === "" ? [] : recipePrompts(recipe);
+	} catch {
+		return [];
+	}
+}
 
 type Kept = Readonly<Record<string, { thing: string; url: string }>>;
 

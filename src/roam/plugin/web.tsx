@@ -1,15 +1,16 @@
 import { imageLinks, Markdown, type MarkdownComponents, type MarkdownHeadingProps, type MarkdownParagraphProps } from "@earendil-works/elanor-markdown/react";
 import { Button, ButtonLink, Checkbox, Field, FileCard, Form, Heading, Input, Notice, Radio, ScrollArea, SelectionControlAndLabel, Stack, Strong, Tabs, Text, TextArea } from "@earendil-works/elanor-react";
-import { defineFacet, type SessionId, type Static, Translations } from "@earendil-works/pi-roam/v1";
+import { defineFacet, idOf, type SessionId, type Static, Translations, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { CheckIcon, DescriptionIcon, EditIcon, ErrorLine, SmartToyIcon, requestForm, type RequestFormProps, thingPage, type ThingSettingsProps, useAction, useHeld, useMessages, usePageSlot, plugin } from "@earendil-works/pi-roam/v1/web";
+import { CheckIcon, DescriptionIcon, EditIcon, ErrorLine, navigate, pageHold, SmartToyIcon, requestForm, type RequestFormProps, thingPage, type ThingSettingsProps, useAction, useHeld, useMessages, usePageSlot, useRegistry, useThing, useThings, plugin } from "@earendil-works/pi-roam/v1/web";
+import { HostKeepsSignIn } from "@earendil-works/pi-roam/v1/web/chrome";
 import { FilePane } from "@earendil-works/pi-roam/v1/web/files";
 import { type ComposerButtonProps, composerPart, type ItemCall, toolCard, useOpenConversation, useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
-import { type ArtifactReview, tabName } from "../dist/review.js";
+import { type ArtifactReview, tabName } from "../../../dist/review.js";
 import { createPortal } from "react-dom";
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
-import { AskQuestions, OpenPage, RecipeKind, RecipeStep, ReviewArtifacts, type StepValue } from "./contract.ts";
+import { AskQuestions, OpenPage, RecipeKind, RecipeLaunch, RecipePrompts, RecipeStep, ReviewArtifacts, type StepValue } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { recipesPlugin } from "./plugin.ts";
 
@@ -43,8 +44,47 @@ export default defineFacet((_host, self) => {
 		item: RanAgent,
 	});
 	composerPart(self, { slot: "footer", part: recipesPlugin.id("phases"), component: PhasesPart });
+	composerPart(self, { slot: "below", part: recipesPlugin.id("prompts"), component: PromptsPart });
+	pageHold(self, LaunchHold);
 	self.contribute(Translations, messages.translations);
 });
+
+/** Takes the Mac app to the project the CLI just opened. A browser is given its address. */
+function LaunchHold() {
+	return useRegistry(HostKeepsSignIn) === true ? <Launched /> : null;
+}
+
+function Launched() {
+	const hold = useHeld(RecipeLaunch, {}, ["asked"]);
+	const held = hold.kind === "ready" ? hold.held : undefined;
+	const asked = held?.data.asked ?? null;
+	const { overlap } = useAction(held);
+	useEffect(() => {
+		if (held === undefined || asked === null) return;
+		void overlap(async (ctx) => {
+			const page = await held.plain.take({}, ctx);
+			if (page !== null) navigate(page);
+		});
+	}, [asked]);
+	return null;
+}
+
+/** The Recipe's own prompts under a new conversation's message box; one picked goes into the box, to edit or send. */
+function PromptsPart(props: ComposerButtonProps) {
+	return props.where.session === undefined ? <Prompts {...props} workspace={props.where.workspace} /> : null;
+}
+
+function Prompts({ workspace, insert, focus }: ComposerButtonProps & { readonly workspace: WorkspaceId }) {
+	const listed = useThings(workspace, { kind: RecipeKind });
+	// The nearest comes last.
+	const row = listed.kind === "ready" ? listed.rows.at(-1) : undefined;
+	const recipe = useThing(RecipeKind, workspace, row && idOf(RecipeKind, row), ["folder"]);
+	const hold = useHeld(RecipePrompts, recipe.kind === "ready" ? { recipe: recipe.held.data.folder } : undefined, ["prompts"]);
+	if (hold.kind !== "ready") return null;
+	return hold.held.data.prompts.map(({ name, title, text }) => (
+		<Button key={name} data-recipe-prompt={name} hierarchy="secondary" onClick={() => { insert(text); focus(); }}>{title}</Button>
+	));
+}
 
 function FolderSetting({ held, readOnly }: ThingSettingsProps<typeof RecipeKind, readonly ["folder"]>) {
 	const { t } = useMessages(messages);

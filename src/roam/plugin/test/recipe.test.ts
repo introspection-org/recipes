@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -8,9 +9,10 @@ import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { makeThing, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { ids, owner as machineOwner, TEST_MODEL_PROVIDER, testHarness, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
+import { loadRecipe } from "@introspection-ai/recipes/roam";
 import { RecipeKind } from "../contract.ts";
 
-const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const PLUGINS = join(process.cwd(), "node_modules/@earendil-works/pi-roam/plugins");
 const FOLDER = new URL("demo-recipe", import.meta.url).pathname;
 let t: any, h: any, owner: any;
@@ -64,4 +66,19 @@ it("shows the model only the Recipe's skills, not one Roam finds itself", async 
 		assert.match(sections.get("recipe_skills"), /build-draft/);
 		assert.equal(sections.get("skills"), undefined);
 	} finally { await session.close(context); }
+});
+
+it("gives a Recipe the packages its host has, and says which others are missing", async () => {
+	const folder = await mkdtemp(join(tmpdir(), "recipes-host-"));
+	await cp(FOLDER, folder, { recursive: true });
+	const tool = (name: string) => `export default (pi) => pi.registerTool({ name: "${name}", label: "", description: "", parameters: Type.Object({}), execute: async () => ({ content: [] }) });`;
+	await writeFile(join(folder, "extensions/word-count.ts"), `import { Type } from "typebox";\nimport "@introspection-ai/recipes/roam";\n${tool("word_count")}`);
+	assert.deepEqual((await loadRecipe(folder)).tools.map(({ name }) => name), ["word_count"]);
+	const other = await mkdtemp(join(tmpdir(), "recipes-host-"));
+	await cp(folder, other, { recursive: true });
+	await writeFile(join(other, "extensions/word-count.ts"), `import { Type } from "not-installed";\n${tool("word_count")}`);
+	const { tools, skipped } = await loadRecipe(other);
+	assert.deepEqual(tools, []);
+	assert.match(skipped.join("\n"), /not-installed/);
+	await Promise.all([folder, other].map((it) => rm(it, { recursive: true })));
 });

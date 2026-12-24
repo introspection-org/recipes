@@ -1,5 +1,5 @@
 import {
-	arr, bool, editor, map, method, nul, obj, oneOf, opt, participant, Session, SessionId, str, union, viewer,
+	arr, bool, editor, map, method, nul, obj, oneOf, opt, participant, Server, Session, SessionId, str, union, viewer,
 } from "@earendil-works/pi-roam/v1";
 import { messages } from "./messages.ts";
 import { recipesPlugin } from "./plugin.ts";
@@ -88,4 +88,24 @@ export const RecipeStep = recipesPlugin.remote("step", {
 	admission: obj({}),
 	state: { step: StepValue },
 	ticks: { read: { gives: ["step"] } },
+});
+
+/** What the Recipe at `recipe`, as its own setting takes it, suggests a conversation starts with. The owner's only: it reads their disk. */
+export const RecipePrompts = recipesPlugin.remote("prompts", {
+	version: 1,
+	params: { recipe: str() },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: { prompts: arr(obj({ name: str(), title: str(), text: str() })) },
+});
+
+/** The CLI's last launch, for the Mac app, which can't be given an address: `asked` until a page takes it. */
+export const RecipeLaunch = recipesPlugin.remote("launch", {
+	version: 1,
+	params: {},
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: { asked: union([nul(), str()]) },
+	/** The page to go to, for the first that asks; null for the others and for an old launch. */
+	methods: { take: method(obj({}), union([nul(), str()])) },
 });

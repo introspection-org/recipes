@@ -2,7 +2,7 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import type { RequestId } from "@earendil-works/pi-roam/v1";
 import { createIntrospectionOpenTool, introspectionCliError, introspectionOpenCliArgs } from "@introspection-ai/recipes/roam";
-import { introspectionOpenAction, introspectionOpenDone, introspectionOpenFailed, parseIntrospectionOpenTarget } from "../dist/review.js";
+import { introspectionOpenAction, introspectionOpenDone, introspectionOpenFailed, parseIntrospectionOpenTarget } from "../../../dist/review.js";
 import { OpenPage } from "./contract.ts";
 
 const text = (value: string) => ({ output: [{ type: "text" as const, text: value }] });

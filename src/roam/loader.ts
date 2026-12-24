@@ -1,5 +1,5 @@
 /**
- * Loads a Recipe for the Pi Roam plugin in `roam/` (alpha).
+ * Loads a Recipe for the Pi Roam plugin in `plugin/` (alpha).
  *
  * The plugin reaches this through the package's name, not its own bundle:
  * Roam's plugin build refuses `import.meta.url`, and refuses importing a
@@ -8,6 +8,7 @@
  * `pi-roam restart`.
  */
 import { existsSync } from "node:fs";
+import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
 
 import type {
@@ -27,6 +28,11 @@ import {
 import type { RecipeMcpToolSelection } from "../recipe/package.js";
 import { type ResolvedRecipeAgent, resolveRecipe } from "../recipe/resolve.js";
 import { skillFrontmatter, skillName } from "../recipe/skills.js";
+import {
+  expandWithoutArguments,
+  fillSuggestion,
+  readRecipeSuggestions,
+} from "../recipe/suggestions.js";
 import { footerSkills } from "../skill-progress.js";
 
 export {
@@ -135,6 +141,22 @@ function select(source: string) {
   return { folder, agent, children };
 }
 
+/** The prompts the Recipe at `source` suggests a conversation starts with. */
+export function recipePrompts(
+  source: string,
+): { name: string; title: string; text: string }[] {
+  const { agent } = select(source);
+  // Swedish writes a date as YYYY-MM-DD.
+  const today = new Date().toLocaleDateString("sv");
+  return readRecipeSuggestions(agent.promptPaths, { agent: agent.name }).map(
+    ({ name, description, text }) => ({
+      name,
+      title: description || `/${name}`,
+      text: fillSuggestion(expandWithoutArguments(text), { today }),
+    }),
+  );
+}
+
 /** The MCP servers of the Recipe at `source`, without running any of its code. */
 export function recipeMcp(source: string): RecipeMcp {
   const { folder, agent, children } = select(source);
@@ -197,12 +219,35 @@ export function mcpAllows(
   return allows(server.package_tools) && server.agent_tools.some(allows);
 }
 
+/** What a Recipe may import without installing it, because its host has it. */
+const HOST_PACKAGE =
+  /^(?:typebox|@sinclair\/typebox|@introspection-ai\/recipes)(?=\/|$)/;
+let hostPackages: ReturnType<typeof registerHooks> | undefined;
+
+/** Lets a Recipe import the host's packages, as Pi in the terminal does. Its own copy wins. */
+function provideHostPackages(): void {
+  hostPackages ??= registerHooks({
+    resolve(specifier, context, next) {
+      try {
+        return next(specifier, context);
+      } catch (error) {
+        if (!HOST_PACKAGE.test(specifier)) throw error;
+        return next(specifier.replace(/^@sinclair\//, ""), {
+          ...context,
+          parentURL: import.meta.url,
+        });
+      }
+    },
+  });
+}
+
 /** `source` is a Recipe's folder, with `#name` after it to pick an agent; else its only one, or `agent`. */
 export async function loadRecipe(source: string): Promise<LoadedRecipe> {
   const { agent, children } = select(source);
   const mcp = recipeMcp(source);
   const tools: ToolDefinition[] = [];
   const skipped = [...mcp.skipped];
+  provideHostPackages();
   for (const path of agent.extensionPaths) {
     // The one call a tool without a UI needs. The rest are taken and reported,
     // so they don't stop the tools.

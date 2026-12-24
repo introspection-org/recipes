@@ -5,11 +5,11 @@ import { configDefaults, defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     // examples/ runs its own tests on the vitest its eval packages support,
-    // and self-hosting/ and roam/ their own with node:test.
+    // and self-hosting/ and src/roam/plugin/ their own with node:test.
     exclude: [
       ...configDefaults.exclude,
       "examples/**",
-      "roam/**",
+      "src/roam/plugin/**",
       "self-hosting/**",
     ],
     env: {

@@ -216,7 +216,7 @@ jobs:
 
       - run: pnpm exec vitest run test/mcp-tools.test.ts test/pi-extension-mcp-tools.test.ts test/child-agent.test.ts
 
-  # The Pi Roam plugin (roam/) runs on the Node that Roam needs, which is newer
+  # The Pi Roam plugin (src/roam/plugin/) runs on the Node that Roam needs, which is newer
   # than the one Recipes supports. Its browser tests are skipped here.
   roam:
     needs: changes
