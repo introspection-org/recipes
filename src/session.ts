@@ -68,7 +68,10 @@ import {
   type ApiLocalConfig,
   type RecipeSessionApiBindings,
 } from "./api-bindings.js";
-import { assertBrowserDecision } from "./browser/decision.js";
+import {
+  assertBrowserDecision,
+  connectBrowserDecision,
+} from "./browser/decision.js";
 import { loadRecipeConnectors } from "./connector-tools.js";
 import {
   activateRecipePython,
@@ -1226,6 +1229,12 @@ async function createSessionForAgent(
     if (!selectedModel) {
       throw new RecipeModelError(modelSpec);
     }
+    await connectBrowserDecision(
+      services.modelRuntime,
+      recipe,
+      env,
+      credentials,
+    );
     await assertBrowserDecision(
       services.modelRuntime,
       recipe,

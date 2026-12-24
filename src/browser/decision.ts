@@ -2,8 +2,13 @@ import type {
   ClassifierApi,
   ClassifierContext,
   ClassifierModel,
+  CredentialStore,
 } from "@earendil-works/pi-ai";
-import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
+import { getEnvApiKey } from "@earendil-works/pi-ai/compat";
+import type {
+  ModelRegistry,
+  ModelRuntime,
+} from "@earendil-works/pi-coding-agent";
 
 import type { McpDiscoveryRequirement } from "../mcp/tools.js";
 import type { RecipeAgentDecisionConfig } from "../recipe/model.js";
@@ -14,6 +19,11 @@ import type { ResolvedRecipeAgent } from "../recipe/resolve.js";
 export type DecisionRegistry = Pick<
   ModelRegistry,
   "getModelsOfType" | "getAvailableOfType" | "classify"
+>;
+
+type DecisionAgent = Pick<
+  ResolvedRecipeAgent,
+  "manifest" | "tools" | "modelConfig"
 >;
 
 /** What browser-agent's `DecisionDriver` asks, and gets back. */
@@ -85,7 +95,7 @@ export async function resolveDecisionModels(
 /** Fails an agent's start when its browser's `run` has no decision model to call. */
 export async function assertBrowserDecision(
   registry: DecisionRegistry,
-  agent: Pick<ResolvedRecipeAgent, "manifest" | "tools" | "modelConfig">,
+  agent: DecisionAgent,
   mcpDiscovery?: McpDiscoveryRequirement,
 ): Promise<void> {
   // An image build's session runs no turn and may hold no key.
@@ -93,6 +103,28 @@ export async function assertBrowserDecision(
   const decision = agent.modelConfig?.decision;
   if (offersBrowserRun(agent.manifest.browser, agent.tools, decision))
     await resolveDecisionModels(registry, decision);
+}
+
+/**
+ * Gives a session the keys its environment holds for its browser's decision
+ * models. The host's own credentials come first, and its store is not changed.
+ */
+export async function connectBrowserDecision(
+  runtime: Pick<ModelRuntime, "setRuntimeApiKey">,
+  agent: DecisionAgent,
+  env: NodeJS.ProcessEnv,
+  credentials: CredentialStore,
+): Promise<void> {
+  const decision = agent.modelConfig?.decision;
+  if (!offersBrowserRun(agent.manifest.browser, agent.tools, decision)) return;
+  const providers = [decision.model, ...(decision.fallbacks ?? [])].map(
+    (spec) => spec.slice(0, spec.indexOf("/")),
+  );
+  for (const provider of new Set(providers)) {
+    const key = getEnvApiKey(provider, env as Record<string, string>);
+    if (key && !(await credentials.read(provider)))
+      await runtime.setRuntimeApiKey(provider, key);
+  }
 }
 
 const text = (value: unknown) =>

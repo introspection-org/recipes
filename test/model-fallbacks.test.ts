@@ -108,6 +108,7 @@ describe("ai.decision", () => {
     const start = async (
       model: string,
       mcpDiscovery: "defer" | "require" = "require",
+      env: NodeJS.ProcessEnv = {},
     ) => {
       writeFileSync(
         join(fixture.recipeDir, "agents", "agent.yaml"),
@@ -132,13 +133,14 @@ describe("ai.decision", () => {
       const handle = await createAgentSession({
         recipe: resolveRecipe({ recipeDir: fixture.recipeDir }),
         cwd: fixture.workspaceDir,
-        env: cleanEnv(),
+        env: { ...cleanEnv(), ...env },
         credentials,
         modelOverride: faux.getModel(),
         extensionFactories: [(pi) => pi.registerProvider(faux.provider)],
         mcpBindings: { servers: [] },
         mcpDiscovery,
       });
+      expect(await credentials.read("typesafe")).toBeUndefined();
       cleanups.push(() => handle.dispose());
       return handle;
     };
@@ -149,6 +151,13 @@ describe("ai.decision", () => {
     );
     // An image build starts the agent without the project's keys.
     await start("typesafe/jev-latest", "defer");
+    // A host that embeds the session passes its keys in `env`.
+    const embedded = await start("typesafe/jev-latest", "require", {
+      TYPESAFE_API_KEY: "embedded",
+    });
+    expect(
+      (await embedded.session.modelRuntime.getAuth("typesafe"))?.auth,
+    ).toMatchObject({ apiKey: "embedded" });
     vi.stubEnv("TYPESAFE_API_KEY", "placeholder");
     await expect(start("openai/gpt-6-sol")).rejects.toThrow(
       /not a decision model/,
