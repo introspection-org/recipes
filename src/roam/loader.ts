@@ -7,6 +7,7 @@
  * may use top-level await. Node caches a Recipe's tools, so an edited one needs
  * `pi-roam restart`.
  */
+import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 import type {
@@ -30,6 +31,7 @@ import { footerSkills } from "../skill-progress.js";
 
 export {
   createIntrospectionOpenTool,
+  introspectionCliError,
   introspectionOpenCliArgs,
 } from "../introspection-open.js";
 export { introspectionOpenIsPage } from "../open.js";
@@ -99,7 +101,10 @@ function skillLines(paths: readonly string[], folder: string): string[] {
 }
 
 function select(source: string) {
-  const [folder = "", name] = source.split("#");
+  // A folder's own path may hold a `#`.
+  const at = existsSync(source) ? -1 : source.lastIndexOf("#");
+  const folder = at < 0 ? source : source.slice(0, at);
+  const name = at < 0 ? "" : source.slice(at + 1);
   const recipe = resolveRecipe({ recipeDir: folder });
   const only =
     recipe.agents.size === 1 ? [...recipe.agents.values()][0] : undefined;

@@ -169,6 +169,18 @@ const ownSkillsOnly = hook(GenerationTask, {
 	}),
 });
 
+/** Answers are kept by header, so a repeated one is numbered. */
+function distinct(questions: Static<typeof Questions>): Static<typeof Questions> {
+	const taken = new Set(questions.map(({ header }) => header));
+	const seen = new Set<string>();
+	return questions.map((question) => {
+		let { header } = question;
+		for (let n = 2; seen.has(header) || (header !== question.header && taken.has(header)); n++) header = `${question.header} (${n})`;
+		seen.add(header);
+		return { ...question, header };
+	});
+}
+
 /** `ask_user_question`: raises once, parks, and answers as its own result. */
 const ask = {
 	name: "ask_user_question",
@@ -179,7 +191,7 @@ const ask = {
 	replay: "safe" as const,
 	executionMode: "sequential" as const,
 	async execute(args: { questions: Static<typeof Questions> }, api: any, context: any) {
-		const { questions } = args;
+		const questions = distinct(args.questions);
 		const asked = await answerTo(AskQuestions, { questions }, "The agent needs a decision.", api, context);
 		if ("parked" in asked) return asked.parked;
 		const { status, result } = asked;

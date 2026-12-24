@@ -1,7 +1,7 @@
 // `introspection_open`: the Introspection CLI makes the link and, with `wait`, listens for the page's Return to agent.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import type { RequestId } from "@earendil-works/pi-roam/v1";
-import { createIntrospectionOpenTool, introspectionOpenCliArgs } from "@introspection-ai/recipes/roam";
+import { createIntrospectionOpenTool, introspectionCliError, introspectionOpenCliArgs } from "@introspection-ai/recipes/roam";
 import { introspectionOpenAction, introspectionOpenDone, introspectionOpenFailed, parseIntrospectionOpenTarget } from "../dist/review.js";
 import { OpenPage } from "./contract.ts";
 
@@ -25,10 +25,11 @@ function stop({ pid, exitCode, signalCode }: ChildProcess) {
 function runCli(args: readonly string[]) {
 	const child: ChildProcess = spawn(process.env.INTROSPECTION_CLI?.trim() || "introspection", args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: !WINDOWS });
 	let said = "";
+	let problem = "";
 	const ended = new Promise<{ error?: string }>((resolve) => {
 		child.once("error", (error: NodeJS.ErrnoException) =>
 			resolve({ error: error.code === "ENOENT" ? "the Introspection CLI is not installed on the computer running Roam" : error.message }));
-		child.once("close", (code) => resolve(code === 0 ? {} : { error: said.trim().split("\n")[0]?.replace(/^error:\s*/i, "") || `exit code ${code}` }));
+		child.once("close", (code) => resolve(code === 0 ? {} : { error: introspectionCliError(problem) || `exit code ${code}` }));
 	});
 	const url = new Promise<string | undefined>((resolve) => {
 		const read = (chunk: Buffer) => {
@@ -38,7 +39,10 @@ function runCli(args: readonly string[]) {
 			if (link) resolve(link);
 		};
 		child.stdout?.on("data", read);
-		child.stderr?.on("data", read);
+		child.stderr?.on("data", (chunk: Buffer) => {
+			problem = (problem + chunk.toString("utf8")).slice(-8192);
+			read(chunk);
+		});
 		void ended.then(() => resolve(said.match(LINK)?.[0]));
 	});
 	return { url, ended, stop: () => stop(child) };

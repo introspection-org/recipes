@@ -414,14 +414,16 @@ const FILE: Partial<MarkdownComponents> = {
 	heading: ({ depth, children }: MarkdownHeadingProps) => <Heading level={depth === 1 ? 3 : 4} size={depth === 1 ? 4 : depth === 2 ? 5 : 6}>{children}</Heading>,
 };
 
-type Reviewed = { readonly tab: number; readonly reviews?: Static<typeof ReviewArtifacts.answer>["reviews"]; readonly writing?: { decision: Decision; comment: string; checked?: boolean } };
+type Writing = { decision: Decision; comment: string; checked?: boolean };
+type Reviewed = { readonly tab: number; readonly reviews?: Static<typeof ReviewArtifacts.answer>["reviews"]; readonly written?: { readonly [tab: number]: Writing | undefined } };
 const ReviewDraft = web.pageSlot<Reviewed>("review-draft", { initial: { tab: 0 } });
 
 /** The CLI's review: a tab per file, where a decision goes on to the next file without one, then a summary to submit. */
 function ReviewForm({ request, input, mine, canAnswer, pending, answer, decline }: ReviewProps) {
 	const { t } = useMessages(messages);
-	const [{ tab, writing, ...draft }, setDraft] = usePageSlot(ReviewDraft, request);
-	const setWriting = (writing: Reviewed["writing"]) => setDraft((now) => ({ ...now, writing }));
+	const [{ tab, written, ...draft }, setDraft] = usePageSlot(ReviewDraft, request);
+	const writing = written?.[tab];
+	const setWriting = (writing: Writing | undefined) => setDraft((now) => ({ ...now, written: { ...now.written, [tab]: writing } }));
 	const { items } = input;
 	if (!canAnswer) {
 		return mine ? (
@@ -436,13 +438,13 @@ function ReviewForm({ request, input, mine, canAnswer, pending, answer, decline 
 	}
 	const reviews: readonly ArtifactReview[] =
 		draft.reviews ?? items.map(({ path }, index) => ({ path, decision: "not_reviewed", opened: index === 0 }));
-	const show = (at: number, now = reviews) => setDraft({ tab: at, reviews: now.map((it, i) => (i === at ? { ...it, opened: true } : it)) });
+	const show = (at: number, now = reviews, kept = written) => setDraft({ tab: at, written: kept, reviews: now.map((it, i) => (i === at ? { ...it, opened: true } : it)) });
 	const submit = (now = reviews) => void answer({ reviews: [...now] });
 	const decide = (decision: Decision, comment?: string) => {
 		const now = reviews.map((it, i) => (i === tab ? { path: it.path, opened: true, decision, ...(comment ? { comment } : {}) } : it));
 		if (items.length === 1) return submit(now);
 		const next = items.map((_, i) => (tab + 1 + i) % items.length).find((at) => now[at]!.decision === "not_reviewed");
-		show(next ?? items.length, now);
+		show(next ?? items.length, now, { ...written, [tab]: undefined });
 	};
 	const item = items[tab];
 	const at = reviews[tab];

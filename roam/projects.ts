@@ -1,7 +1,7 @@
 // The projects `introspection.recipes.json` asks for: `introspection operator --roam` writes it, then reads what became of
 // its entry from `pi-roam config check --json`.
 import {
-	contribute, type Ctx, type FacetHost, map, method, nul, obj, opt, type PiRoamPrincipal, reportError, str, type ThingId, type TypedPath, union,
+	contribute, type Ctx, type FacetHost, type IdOf, map, method, nul, obj, opt, type PiRoamPrincipal, reportError, str, type ThingId, type TypedPath, union, withTicks, type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { type ConfigEntryReport, configFile, defineConfigFile, makeThing, makeWorkspace, shownValue, Things } from "@earendil-works/pi-roam/v1/server";
@@ -54,7 +54,12 @@ export function serveProjects(host: FacetHost<PiRoamPrincipal>): void {
 			const known = made.value[key];
 			if (known !== undefined) {
 				if ((await things.nameOf({ thing: known.recipe as ThingId }, ctx)) !== null) {
-					if (known.asked !== asked) await made.change((draft) => void (draft[key]!.asked = asked), ctx);
+					if (known.asked !== asked) {
+						// Its settings may have been given another Recipe since.
+						const kept = withTicks(await ctx.get(RecipeKind.contract, { workspace: known.project as WorkspaceId, thing: known.recipe as IdOf<typeof RecipeKind> }), "edit");
+						await kept!.setFolder({ folder: recipe }, ctx);
+						await made.change((draft) => void (draft[key]!.asked = asked), ctx);
+					}
 					return page(known.project);
 				}
 				if (known.asked === asked) return null;

@@ -130,6 +130,8 @@ it("previews a file in Roam's File pane, then reviews files in tabs", { skip: BR
 		await page.browser.screenshot(`${SHOT}/review.png`);
 		await js(`(() => { const box = document.querySelector("[data-review-comment]"); const area = box.matches("textarea") ? box : box.querySelector("textarea"); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(area, "Name the reader"); area.dispatchEvent(new Event("input", { bubbles: true })); })()`);
 		await pause(300);
+		await press("[data-review-tab='0']");
+		await press("[data-review-tab='1']");
 		await press("[data-save-decision]");
 		assert.equal(await shows(), "summary");
 		await awayAndBack(page.browser);

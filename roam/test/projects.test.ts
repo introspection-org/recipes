@@ -8,7 +8,7 @@ import { BACKGROUND_CONTEXT as context, type ThingId, ThingsList, until } from "
 import { ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { owner as machineOwner, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { RecipeKind } from "../contract.ts";
-import { as, FOLDER } from "./e2e.ts";
+import { as, FOLDER, setFolder } from "./e2e.ts";
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
 it("makes the project the file asks for once, and again only when asked again", async () => {
@@ -42,6 +42,14 @@ it("makes the project the file asks for once, and again only when asked again", 
 			const { list } = await ctx.get(ThingsList, { workspace: pageOf(first)!.split(/[/?]/)[3], kind: RecipeKind.name, from: "" });
 			return ((await until(list, (it: any) => it.rows.length > 0, ctx)) as any).rows[0].thing as ThingId;
 		});
+		const owner = await machineOwner(t, context);
+		const at = { workspace: pageOf(first)!.split(/[/?]/)[3], thing: recipe };
+		const folderNow = () => as(t, owner, async (ctx: any) => (await ctx.get(RecipeKind.contract, at) as any).folder.value);
+		await setFolder(t, owner, at, folder);
+		await check();
+		assert.equal(await folderNow(), folder, "a change in its settings stays until it is asked for again");
+		assert.equal(pageOf(await ask("3b")), pageOf(first));
+		assert.equal(await folderNow(), FOLDER);
 		await t.host.root(async (ctx) => (await ctx.get(Things, {})).remove({ thing: recipe }, ctx), context);
 		t = await t.restart(context);
 		assert.equal(pageOf(await check()), undefined);

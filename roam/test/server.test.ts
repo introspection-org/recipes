@@ -25,6 +25,16 @@ it("answers two questions as the call's one result", async () => {
 		assert.deepEqual(await results(t, owner, session), ["Scope: Small\nReaders: Sales, Legal"]);
 	} finally { await t.close(context); }
 });
+it("keeps the answers of two questions with one header apart", async () => {
+	const { t, owner, session } = await world([callAnswer("ask_user_question", { questions: Q.questions.map((q) => ({ ...q, header: "Scope" })) } as any), "Done."]);
+	try {
+		send(t, owner, session).catch(() => {});
+		const { input } = await openRequest(t, owner);
+		assert.deepEqual(input.questions.map(({ header }: any) => header), ["Scope", "Scope (2)"]);
+		await request(t, owner, { answers: { Scope: ["Small"], "Scope (2)": ["Sales"] } });
+		assert.deepEqual(await results(t, owner, session), ["Scope: Small\nScope (2): Sales"]);
+	} finally { await t.close(context); }
+});
 it("keeps the question across a server restart, then takes a typed reply", async () => {
 	let { t, owner, session } = await world([callAnswer("ask_user_question", Q as any), "Done."]);
 	try {
@@ -319,5 +329,6 @@ it("opens an Introspection page: a link to carry on with, or a wait the page or 
 		assert.equal(back, "Answer: connected");
 		assert.equal(done, "Answer: connected");
 		assert.match(failed!, /not logged in/);
+		assert.doesNotMatch(failed!, /state=once|Opening/);
 	} finally { await t.close(context); await cli.remove(); }
 });

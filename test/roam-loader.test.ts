@@ -3,10 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 
-import { loadRecipe } from "../src/roam/loader.js";
+import { introspectionCliError, loadRecipe } from "../src/roam/loader.js";
 
-let folder: string;
-afterEach(() => rmSync(folder, { recursive: true, force: true }));
+let folder: string | undefined;
+afterEach(() => {
+  if (folder) rmSync(folder, { recursive: true, force: true });
+  folder = undefined;
+});
 
 async function skillsWith(outline: string) {
   folder = mkdtempSync(join(tmpdir(), "roam-loader-"));
@@ -39,4 +42,24 @@ it("leaves out a skill the model may not start itself", async () => {
   expect(
     await skillsWith("description: Plan.\ndisable-model-invocation: true"),
   ).toEqual([draft]);
+});
+
+it("loads a Recipe from a folder with a # in its path, with or without an agent", async () => {
+  folder = mkdtempSync(join(tmpdir(), "roam-loader-#1-"));
+  cpSync(join(import.meta.dirname, "../roam/test/demo-recipe"), folder, {
+    recursive: true,
+  });
+  expect((await loadRecipe(folder)).agent.name).toBe("agent");
+  expect((await loadRecipe(`${folder}#reviewer`)).agent.name).toBe("reviewer");
+});
+
+it("keeps links out of what a failed CLI run says", () => {
+  expect(
+    introspectionCliError(
+      "Opening https://a.example/connect?state=once\nWaiting…\nError: timed out at https://a.example/x?state=once\n",
+    ),
+  ).toBe("timed out at <link>");
+  expect(introspectionCliError("https://a.example/connect?state=once")).toBe(
+    "<link>",
+  );
 });
