@@ -1,10 +1,12 @@
 import { it } from "node:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { openPage, owner as machineOwner, TEST_MODEL_PROVIDER, SHOTS, BROWSER_SKIP } from "@earendil-works/pi-roam/v1/testing";
-import { callAnswer, fakeCli, FOLDER, openRequest, Q, request, results, send, setUp } from "./e2e.ts";
+import { callAnswer, fakeCli, FOLDER, openRequest, Q, request, results, send, setFolder, setUp } from "./e2e.ts";
 
 /** Leaves the conversation for its folder and comes back, which must keep a form as it was. */
 async function awayAndBack(browser: any) {
@@ -244,6 +246,68 @@ it("offers the Recipe's prompts for a new conversation, and puts the one picked 
 		await page.browser.wait(`document.querySelector("[data-coding-session] [data-composer-field]") !== null`);
 		assert.deepEqual(await page.browser.evaluate(prompts), [], "a conversation already begun offers none");
 	} finally {
+		await page.close(context);
+	}
+});
+
+/** The demo Recipe with a check on tool calls, and 11 skills and 11 subagents, one more than its page lists in full. */
+function longRecipe() {
+	const folder = mkdtempSync(join(tmpdir(), "long-recipe-"));
+	cpSync(FOLDER, folder, { recursive: true });
+	const names = (word: string, count: number) => Array.from({ length: count }, (_, i) => `${word}-${i + 1}`);
+	for (const name of names("scan", 9)) {
+		mkdirSync(join(folder, "skills", name));
+		writeFileSync(join(folder, "skills", name, "SKILL.md"), `---\nname: ${name}\ndescription: Scans.\n---\nScan.\n`);
+	}
+	const reviewer = readFileSync(join(folder, "agents/reviewer.yaml"), "utf8");
+	for (const name of names("helper", 10)) writeFileSync(join(folder, "agents", `${name}.yaml`), reviewer.replace("name: reviewer", `name: ${name}`));
+	writeFileSync(join(folder, "extensions/gate.mjs"), `export default (pi) => pi.on("tool_call", () => {});\n`);
+	const manifest = readFileSync(join(folder, "package.json"), "utf8");
+	writeFileSync(join(folder, "package.json"), manifest.replace('"extensions/word-count.ts"', '"extensions/word-count.ts", "extensions/gate.mjs"'));
+	const items = (of: string[]) => of.map((name) => `  - ${name}\n`).join("");
+	const agent = readFileSync(join(folder, "agents/agent.yaml"), "utf8");
+	writeFileSync(join(folder, "agents/agent.yaml"), agent.replace("  - build-draft\n", `  - build-draft\n${items(names("scan", 9))}`).replace("  - reviewer\n", `  - reviewer\n${items(names("helper", 10))}`));
+	return folder;
+}
+
+it("shows what a Recipe brings on its page, or why it does not load", { skip: BROWSER_SKIP }, async () => {
+	let made: any, server: any, owner: any;
+	const long = longRecipe();
+	const page: any = await openPage({
+		plugins: [ROOT, TEST_MODEL_PROVIDER],
+		viewport: { width: 1280, height: 1100, phone: false },
+		as: async (s: any) => {
+			server = s;
+			owner = await machineOwner(s, context);
+			made = await setUp(s, owner, ["Done."]);
+			return { ...owner, name: "Anna" };
+		},
+	} as any, context);
+	try {
+		await page.open(`/w/${made.path.slice(0, 2).join("/")}/t/${made.recipe.thing}?app=pi.coding.app`);
+		await page.browser.wait(`document.querySelector("[data-recipe-about]") !== null`);
+		await page.browser.screenshot(`${SHOT}/recipe-page.png`);
+		const text = await page.browser.evaluate(`document.querySelector("[data-recipe-about]").textContent`);
+		for (const shown of ["build-outline", "build-draft", "reviewer", "Write a one-page brief", "word_count"]) assert.ok(text.includes(shown), `${shown} in ${text}`);
+		assert.ok(text.indexOf("reviewer") < text.indexOf("Write a one-page brief"), "the subagents come right after the agent");
+		assert.ok(text.startsWith("Agentagent"), `no warning: ${text}`);
+		const shows = (text: string) => page.browser.wait(`document.querySelector("[data-recipe-about]")?.textContent.includes("${text}")`);
+		const choose = (label: string) => page.browser.evaluate(`[...document.querySelectorAll("[data-recipe-about] button")].find((b) => b.textContent.startsWith("${label}")).click()`);
+		await setFolder(server, owner, made.recipe, long);
+		await shows("Skills (11)");
+		await shows("gate.mjs");
+		await page.browser.screenshot(`${SHOT}/recipe-long.png`);
+		const short = await page.browser.evaluate(`document.querySelector("[data-recipe-about]").textContent`);
+		for (const hidden of ["build-outline", "scan-1", "helper-10"]) assert.ok(!short.includes(hidden), `${hidden} in ${short}`);
+		await choose("build");
+		await shows("build-outline");
+		await choose("Show all");
+		await shows("helper-10");
+		await setFolder(server, owner, made.recipe, "/not/there");
+		await page.browser.wait(`document.querySelector("[data-recipe-error]") !== null`);
+		await page.browser.screenshot(`${SHOT}/recipe-error.png`);
+	} finally {
+		rmSync(long, { recursive: true, force: true });
 		await page.close(context);
 	}
 });

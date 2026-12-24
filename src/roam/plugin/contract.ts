@@ -109,3 +109,16 @@ export const RecipeLaunch = recipesPlugin.remote("launch", {
 	/** The page to go to, for the first that asks; null for the others and for an old launch. */
 	methods: { take: method(obj({}), union([nul(), str()])) },
 });
+
+const Named = arr(obj({ name: str(), description: str() }));
+
+export const About = obj({ agent: str(), description: str(), skills: Named, prompts: arr(str()), subagents: Named, tools: arr(str()), servers: arr(str()), skipped: arr(str()), unchecked: arr(str()) });
+
+/** What the Recipe at `recipe` brings, or why it does not load. The owner's only, as `RecipePrompts`. */
+export const RecipeAbout = recipesPlugin.remote("about", {
+	version: 1,
+	params: { recipe: str() },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: { about: union([obj({ error: str() }), About]) },
+});

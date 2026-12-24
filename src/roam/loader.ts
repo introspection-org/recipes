@@ -7,8 +7,9 @@
  * may use top-level await. Node caches a Recipe's tools, so an edited one needs
  * `pi-roam restart`.
  */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
+import { relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import type {
@@ -155,6 +156,50 @@ export function recipePrompts(
       text: fillSuggestion(expandWithoutArguments(text), { today }),
     }),
   );
+}
+
+export type RecipeAbout = {
+  agent: string;
+  description: string;
+  skills: { name: string; description: string }[];
+  prompts: string[];
+  subagents: { name: string; description: string }[];
+  tools: string[];
+  servers: string[];
+  /** The MCP servers Roam cannot connect, and why. */
+  skipped: string[];
+  /** The extensions that check the agent's tool calls, which Roam does not run. */
+  unchecked: string[];
+};
+
+/** An extension that handles `tool_call`, read from its text, so one that asks for it another way is missed. */
+const CHECKS_TOOL_CALLS = /\.on\(\s*["'`]tool_call["'`]/;
+
+/** What the Recipe at `source` is, without running any of its code. */
+export function aboutRecipe(source: string): RecipeAbout {
+  const { folder, agent, children } = select(source);
+  const mcp = recipeMcp(source);
+  const line = (text: unknown) =>
+    typeof text === "string" ? text.trim().replace(/\s+/g, " ") : "";
+  return {
+    agent: agent.name,
+    description: line(agent.definition.description),
+    skills: agent.skillPaths.map((path) => ({
+      name: skillName(path, folder),
+      description: line(skillFrontmatter(path).description),
+    })),
+    prompts: recipePrompts(source).map(({ title }) => title),
+    subagents: children.map(({ name, definition }) => ({
+      name,
+      description: line(definition.description),
+    })),
+    tools: [...agent.tools],
+    servers: [...mcp.servers.keys()],
+    skipped: mcp.skipped,
+    unchecked: agent.extensionPaths
+      .filter((path) => CHECKS_TOOL_CALLS.test(readFileSync(path, "utf8")))
+      .map((path) => relative(agent.recipeDir, path)),
+  };
 }
 
 /** The MCP servers of the Recipe at `source`, without running any of its code. */
