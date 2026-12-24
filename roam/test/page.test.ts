@@ -5,6 +5,15 @@ import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { openPage, owner as machineOwner, TEST_MODEL_PROVIDER, SHOTS, BROWSER_SKIP } from "@earendil-works/pi-roam/v1/testing";
 import { callAnswer, fakeCli, FOLDER, openRequest, Q, request, results, send, setUp } from "./e2e.ts";
+
+/** Leaves the conversation for its folder and comes back, which must keep a form as it was. */
+async function awayAndBack(browser: any) {
+	const form = `document.querySelector("[data-question-tab], [data-review-tab]")`;
+	await browser.evaluate(`[...document.querySelectorAll("a")].find((a) => a.textContent.trim() === "Briefs").click()`);
+	await browser.wait(`${form} === null`);
+	await browser.back();
+	await browser.wait(`${form} !== null`);
+}
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const SHOT = SHOTS;
 it("shows phases and the question form, and continues on the answer", { skip: BROWSER_SKIP }, async () => {
@@ -50,12 +59,13 @@ it("shows phases and the question form, and continues on the answer", { skip: BR
 		await page.browser.evaluate(`document.querySelector('[data-option="Small"] [role]').click()`);
 		await new Promise((r) => setTimeout(r, 300));
 		assert.equal(await page.browser.evaluate(`document.querySelector("[data-question-tab][aria-selected=true]").textContent`), "Readers");
+		await page.browser.type("[data-typed-answer]", "The board");
+		await awayAndBack(page.browser);
+		assert.equal(await page.browser.evaluate(`document.querySelector("[data-typed-answer]").value`), "The board");
 		await page.browser.evaluate(`for (const l of ["Sales","Legal"]) document.querySelector('[data-option="' + l + '"] [role]').click()`);
 		await new Promise((r) => setTimeout(r, 400));
 		await page.browser.screenshot(`${SHOT}/picked.png`);
-		// What was typed is still there after another question arrives, which makes Roam draw this form again.
-		const typed = `[...document.querySelectorAll("textarea")].find((a) => a.closest("[data-typed-answer]") && a.offsetParent !== null)`;
-		await page.browser.evaluate(`(() => { const area = ${typed}; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(area, "The board"); area.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+		// Nor does another question arriving, which makes Roam draw this form again, lose it.
 		const first = await request(server, owner);
 		const other = await setUp(server, owner, [callAnswer("ask_user_question", Q as any)]);
 		send(server, owner, other.session).catch(() => {});
@@ -63,7 +73,7 @@ it("shows phases and the question form, and continues on the answer", { skip: BR
 		await new Promise((r) => setTimeout(r, 1000));
 		await page.browser.evaluate(`document.querySelector("[data-question-tab='1']").click()`);
 		await new Promise((r) => setTimeout(r, 400));
-		assert.equal(await page.browser.evaluate(`${typed}.value`), "The board");
+		assert.equal(await page.browser.evaluate(`document.querySelector("[data-typed-answer]").value`), "The board");
 		await page.browser.evaluate(`document.querySelector("[data-send-answers]").click()`);
 		assert.deepEqual((await results(server, owner, made.session)).slice(2), ["Scope: Small\nReaders: Sales, Legal, The board", "5 words"]);
 		await new Promise((r) => setTimeout(r, 1000));
@@ -119,6 +129,8 @@ it("previews a file in Roam's File pane, then reviews files in tabs", { skip: BR
 		await js(`(() => { const box = document.querySelector("[data-review-comment]"); const area = box.matches("textarea") ? box : box.querySelector("textarea"); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(area, "Name the reader"); area.dispatchEvent(new Event("input", { bubbles: true })); })()`);
 		await pause(300);
 		await press("[data-save-decision]");
+		assert.equal(await shows(), "summary");
+		await awayAndBack(page.browser);
 		assert.equal(await shows(), "summary");
 		assert.equal(await js(`document.querySelector("[data-review-summary]").textContent`), "The briefApprovedC1: a vague readerChanges requestedName the reader");
 		assert.equal(await js(`document.querySelector("[data-approve-rest]")`), null);

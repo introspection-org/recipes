@@ -3,7 +3,7 @@ import { Button, ButtonLink, Checkbox, Field, FileCard, Form, Heading, Input, No
 import { defineFacet, type SessionId, type Static, Translations } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { CheckIcon, DescriptionIcon, EditIcon, ErrorLine, SmartToyIcon, requestForm, type RequestFormProps, thingPage, type ThingSettingsProps, useAction, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { CheckIcon, DescriptionIcon, EditIcon, ErrorLine, SmartToyIcon, requestForm, type RequestFormProps, thingPage, type ThingSettingsProps, useAction, useHeld, useMessages, usePageSlot, plugin } from "@earendil-works/pi-roam/v1/web";
 import { FilePane } from "@earendil-works/pi-roam/v1/web/files";
 import { type ComposerButtonProps, composerPart, type ItemCall, toolCard, useOpenConversation, useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ArtifactReview, tabName } from "../dist/review.js";
@@ -237,32 +237,37 @@ const TABBED: CSSProperties = {
 
 const TABS: CSSProperties = { flexWrap: "wrap", gap: "var(--semantic-dimension-space-gap-x-small)" };
 
+const web = plugin("introspection.recipes");
+type Drafted = { readonly tab: number; readonly answers: { readonly [header: string]: readonly string[] }; readonly typed: { readonly [header: string]: string } };
+/** Each question form so far, by request: Roam drops a form's own `draft` when the person leaves the conversation. */
+const QuestionsDraft = web.pageSlot<Drafted>("questions-draft", { initial: { tab: 0, answers: {}, typed: {} } });
+
 /** One question at a time, as the CLI asks them: a pick goes on to the next, and a tab goes back to one. */
-function QuestionsForm({ input, draft, setDraft, canAnswer, pending, answer, decline }: Props) {
+function QuestionsForm({ request, input, canAnswer, pending, answer, decline }: Props) {
 	const { t } = useMessages(messages);
-	const [tab, setTab] = useState(0);
-	const [typed, setTyped] = useState<Record<string, string>>({});
+	const [{ tab, answers, typed }, setDraft] = usePageSlot(QuestionsDraft, request);
+	const setTab = (tab: number) => setDraft((now) => ({ ...now, tab }));
 	// Arrow keys pick as they move through the options, so only a press goes on.
 	const keys = useRef(false);
 	if (!canAnswer) return null;
 	const { questions } = input;
-	const now = draft ?? { answers: {} };
 	const last = tab === questions.length - 1;
-	type Question = (typeof questions)[number];
-	const given = ({ header }: Question) => now.answers[header] ?? [];
-	// The draft holds what was typed too, after the picks, so it is there when the form opens again.
-	const said = (q: Question) => typed[q.header] ?? given(q).find((g) => !q.options.some((o) => o.label === g)) ?? "";
-	const picks = (q: Question) => (said(q).trim() ? given(q).slice(0, -1) : given(q));
-	const save = (q: Question, labels: readonly string[], text: string) => {
-		setTyped({ ...typed, [q.header]: text });
-		setDraft({ answers: { ...now.answers, [q.header]: [...labels, text.trim()].filter(Boolean) } });
+	const pick = (q: (typeof questions)[number], label: string) => {
+		const had = answers[q.header] ?? [];
+		const next = q.multiSelect ? (had.includes(label) ? had.filter((l) => l !== label) : [...had, label]) : [label];
+		setDraft((now) => ({
+			tab: q.multiSelect || last || keys.current ? now.tab : tab + 1,
+			answers: { ...now.answers, [q.header]: next },
+			typed: q.multiSelect ? now.typed : { ...now.typed, [q.header]: "" },
+		}));
 	};
-	const pick = (q: Question, label: string) => {
-		if (q.multiSelect) return save(q, picks(q).includes(label) ? picks(q).filter((l) => l !== label) : [...picks(q), label], said(q));
-		save(q, [label], "");
-		if (!last && !keys.current) setTab(tab + 1);
-	};
-	const type = (q: Question, text: string) => save(q, q.multiSelect || !text.trim() ? picks(q) : [], text);
+	const type = (q: (typeof questions)[number], said: string) =>
+		setDraft((now) => ({
+			...now,
+			answers: q.multiSelect || !said.trim() ? now.answers : { ...now.answers, [q.header]: [] },
+			typed: { ...now.typed, [q.header]: said },
+		}));
+	const given = ({ header }: (typeof questions)[number]) => [...(answers[header] ?? []), typed[header]?.trim() ?? ""].filter(Boolean);
 	const send = () => answer({ answers: Object.fromEntries(questions.map((q) => [q.header, given(q)])) });
 	return (
 		<Form onFormSubmit={() => (last ? void send() : setTab(tab + 1))}>
@@ -281,7 +286,7 @@ function QuestionsForm({ input, draft, setDraft, canAnswer, pending, answer, dec
 				)}
 				<Stack align="stretch" gap="large" style={questions.length === 1 ? undefined : TABBED}>
 					{questions.map((q, index) => {
-						const picked = picks(q);
+						const picked = answers[q.header] ?? [];
 						const options = q.options.map((o) => (
 							<SelectionControlAndLabel
 								key={o.label}
@@ -326,7 +331,7 @@ function QuestionsForm({ input, draft, setDraft, canAnswer, pending, answer, dec
 										</Radio.Group>
 									)}
 									<Field.Root>
-										<TextArea aria-label={t("reply")} data-typed-answer disabled={pending} placeholder={t("reply")} rows={1} value={said(q)} onValueChange={(text) => type(q, text)} />
+										<TextArea aria-label={t("reply")} data-typed-answer disabled={pending} placeholder={t("reply")} rows={1} value={typed[q.header] ?? ""} onValueChange={(said) => type(q, said)} />
 									</Field.Root>
 								</Stack>
 							</Tabs.Panel>
@@ -388,20 +393,19 @@ const FILE: Partial<MarkdownComponents> = {
 	heading: ({ depth, children }: MarkdownHeadingProps) => <Heading level={depth === 1 ? 3 : 4} size={depth === 1 ? 4 : depth === 2 ? 5 : 6}>{children}</Heading>,
 };
 
+type Reviewed = { readonly tab: number; readonly reviews?: Static<typeof ReviewArtifacts.answer>["reviews"]; readonly writing?: { decision: Decision; comment: string; checked?: boolean } };
+const ReviewDraft = web.pageSlot<Reviewed>("review-draft", { initial: { tab: 0 } });
+
 /** The CLI's review: a tab per file, where a decision goes on to the next file without one, then a summary to submit. */
-function ReviewForm({ input, draft, setDraft, canAnswer, pending, answer, decline }: ReviewProps) {
+function ReviewForm({ request, input, canAnswer, pending, answer, decline }: ReviewProps) {
 	const { t } = useMessages(messages);
-	const [tab, setTab] = useState(0);
-	const [writing, setWriting] = useState<{ decision: Decision; comment: string; checked?: boolean }>();
+	const [{ tab, writing, ...draft }, setDraft] = usePageSlot(ReviewDraft, request);
+	const setWriting = (writing: Reviewed["writing"]) => setDraft((now) => ({ ...now, writing }));
 	if (!canAnswer) return null;
 	const { items } = input;
 	const reviews: readonly ArtifactReview[] =
-		draft?.reviews ?? items.map(({ path }, index) => ({ path, decision: "not_reviewed", opened: index === 0 }));
-	const show = (at: number, now = reviews) => {
-		setTab(at);
-		setWriting(undefined);
-		setDraft({ reviews: now.map((it, i) => (i === at ? { ...it, opened: true } : it)) });
-	};
+		draft.reviews ?? items.map(({ path }, index) => ({ path, decision: "not_reviewed", opened: index === 0 }));
+	const show = (at: number, now = reviews) => setDraft({ tab: at, reviews: now.map((it, i) => (i === at ? { ...it, opened: true } : it)) });
 	const submit = (now = reviews) => void answer({ reviews: [...now] });
 	const decide = (decision: Decision, comment?: string) => {
 		const now = reviews.map((it, i) => (i === tab ? { path: it.path, opened: true, decision, ...(comment ? { comment } : {}) } : it));
