@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.80.0](https://github.com/introspection-org/recipes/compare/v0.79.0...v0.80.0) (2026-12-24)
+
+
+### Features
+
+* **browser:** add the browser tool and drive a project's Browserbase browser ([#713](https://github.com/introspection-org/recipes/issues/713)) ([d2679b3](https://github.com/introspection-org/recipes/commit/d2679b3710f1a69b8ce0d73c9d5d2b1850a27c2f))
+* **browser:** let an agent choose the decision model behind run ([#716](https://github.com/introspection-org/recipes/issues/716)) ([a7ed05f](https://github.com/introspection-org/recipes/commit/a7ed05fb30a0ae1cdc85981bebde9ab4fb83498e))
+* **browser:** record the task's browser for a host that keeps it ([#714](https://github.com/introspection-org/recipes/issues/714)) ([0c4b67f](https://github.com/introspection-org/recipes/commit/0c4b67fe7d849e60c0b065ae3434ea8cfee2db91))
+* **browser:** run a project's browser at Kernel ([#727](https://github.com/introspection-org/recipes/issues/727)) ([ab6ee6d](https://github.com/introspection-org/recipes/commit/ab6ee6d74858e58cca142750d33ed0fb115c0ca9))
+* **browser:** start a browser when it is first used ([#726](https://github.com/introspection-org/recipes/issues/726)) ([2ac91c1](https://github.com/introspection-org/recipes/commit/2ac91c1e15f5ed23fba105bcf0573266ae82b6f4))
+* **browser:** use a browser that runs apart from the agent ([#723](https://github.com/introspection-org/recipes/issues/723)) ([bb94a29](https://github.com/introspection-org/recipes/commit/bb94a2994882de4dc5db86b4353f9928afd1f09e))
+
 ## [0.79.0](https://github.com/introspection-org/recipes/compare/v0.78.0...v0.79.0) (2026-12-24)
 
 
