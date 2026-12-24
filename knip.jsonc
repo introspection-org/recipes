@@ -37,6 +37,8 @@
         "test/**/*.test.ts",
         // Imported by path from the provider package a fixture writes.
         "test/helpers/in-memory-google.ts",
+        // Bundled by path into scripts/record-browser-task.mjs.
+        "test/helpers/browser-task-recorder.ts",
       ],
       "project": [
         "src/**/*.ts!",

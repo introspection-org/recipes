@@ -26,6 +26,7 @@ import {
   resolveDecisionModels,
   type DecisionRegistry,
 } from "../src/browser/decision.js";
+import { IntrospectionBrowser } from "../src/browser/introspection.js";
 import { loadRecipeBrowser } from "../src/browser/module.js";
 import { browserRecordingsDir } from "../src/browser/recording.js";
 import { loadRecipeConnectors } from "../src/connector-tools.js";
@@ -33,6 +34,7 @@ import {
   readPiPackageManifest,
   validatePiPackageManifest,
 } from "../src/recipe/package.js";
+import type { Exchange } from "./helpers/browser-task-recording.js";
 import { createMockExtensionAPI } from "./helpers/mock-extension.js";
 
 const ENV = {
@@ -185,11 +187,12 @@ const exec = (
   pi: ReturnType<typeof createMockExtensionAPI>,
   input: Record<string, unknown>,
   modelRegistry = registry(),
+  signal?: AbortSignal,
 ) =>
   tool(pi).execute(
     "call-1",
     input as never,
-    undefined as never,
+    signal as never,
     undefined as never,
     { modelRegistry } as never,
   );
@@ -1136,6 +1139,244 @@ describe("a project's Browserbase browser", () => {
       });
     },
   );
+
+  describe("a browser task, started on demand", () => {
+    const service = "http://browser.introspection.internal/v1/browser/commands";
+    const ON_DEMAND = {
+      INTROSPECTION_TASK_BROWSER_SERVICE_URL: service,
+      INTROSPECTION_TASK_BROWSER_ON_DEMAND: "true",
+      INTROSPECTION_TASK_BROWSER_ALLOWED_DOMAINS: "app.example.com",
+      INTROSPECTION_BASE_API_URL: "https://dp.example/",
+      INTROSPECTION_TOKEN: "locator",
+    };
+
+    function platform({ status = "running", error = "" } = {}) {
+      const requests: string[] = [];
+      const state = { status, error, up: true };
+      let created = 0;
+      const impl = (async (url: string, init: RequestInit) => {
+        expect(new Headers(init.headers).get("authorization")).toBe(
+          "Bearer locator",
+        );
+        if (url === service)
+          return new Response("{}", { status: state.up ? 200 : 503 });
+        requests.push(
+          `${init.method} ${url}${init.body ? ` ${init.body as string}` : ""}`,
+        );
+        if (url.endsWith("/archive"))
+          return new Response(null, { status: 204 });
+        const task = {
+          id: `b-${init.method === "GET" ? created : ++created}`,
+          status: state.status,
+          metadata: { error: state.error },
+        };
+        return Response.json(init.method === "GET" ? task : { task });
+      }) as unknown as typeof fetch;
+      return { requests, state, impl };
+    }
+
+    function onDemand(dp = platform(), agent = agentModule()) {
+      const pi = createMockExtensionAPI();
+      const module = {
+        ...agent.module,
+        RemoteBrowserSession: agent.module.BrowserSession,
+      };
+      registerBrowserTool(pi, {
+        env: ON_DEMAND,
+        loadAgent: async () => module,
+        fetch: dp.impl,
+      });
+      return { pi, dp, agent, module };
+    }
+
+    it("names the recording a browser task makes of itself", async () => {
+      const pi = createMockExtensionAPI();
+      const agent = agentModule();
+      registerBrowserTool(pi, {
+        env: ON_DEMAND,
+        loadAgent: async () => ({
+          ...agent.module,
+          RemoteBrowserSession: agent.module.BrowserSession,
+        }),
+        fetch: platform().impl,
+        recording: { dir: "/unused" },
+      });
+      const result = (await exec(pi, { command: "observe" })) as {
+        details: { browser_session: string };
+      };
+      expect(result.details.browser_session).toBe("b-1");
+    });
+
+    it("starts on the first command, names itself to the host, and is archived at the end", async () => {
+      const { pi, dp, agent } = onDemand();
+      expect(dp.requests).toEqual([]);
+
+      const first = (await exec(pi, { command: "observe" })) as {
+        content: Array<{ text: string }>;
+        details: { browser: { provider: string; id: string } };
+      };
+      await exec(pi, { command: "tabs" });
+      await pi.emitExtensionEvent({ type: "session_shutdown" } as never, {});
+
+      expect(first.details.browser).toEqual({
+        provider: "introspection",
+        id: "b-1",
+      });
+      expect(JSON.stringify(first.content)).not.toContain("b-1");
+      expect(dp.requests).toEqual([
+        'POST https://dp.example/v1/tasks {"kind":"browser"}',
+        "POST https://dp.example/v1/tasks/b-1/archive {}",
+      ]);
+      expect(agent.connects).toEqual([
+        {
+          endpoint: service,
+          options: {
+            allowedDomains: ["app.example.com"],
+            headers: { Authorization: "Bearer locator" },
+          },
+        },
+      ]);
+    });
+
+    it("starts none for a site the Recipe does not allow", async () => {
+      const { pi, dp } = onDemand();
+      await expect(
+        exec(pi, { command: "navigate", url: "https://elsewhere.test/" }),
+      ).rejects.toThrow("outside this Recipe's allowed domains");
+      expect(dp.requests).toEqual([]);
+    });
+
+    it("says why a browser did not start", async () => {
+      const dp = platform({ status: "failed", error: "Browserbase is full" });
+      dp.state.up = false;
+      await expect(exec(onDemand(dp).pi, { command: "tabs" })).rejects.toThrow(
+        "The browser did not start: Browserbase is full",
+      );
+    });
+
+    it("archives a browser still starting when the turn is cancelled", async () => {
+      const { pi, dp } = onDemand();
+      dp.state.up = false;
+      const turn = new AbortController();
+      const waiting = exec(pi, { command: "tabs" }, undefined, turn.signal);
+      await vi.waitFor(() =>
+        expect(dp.requests.at(-1)).toBe("GET https://dp.example/v1/tasks/b-1"),
+      );
+      turn.abort();
+      await expect(waiting).rejects.toThrow(/abort/i);
+      expect(dp.requests.at(-1)).toBe(
+        "POST https://dp.example/v1/tasks/b-1/archive {}",
+      );
+
+      dp.state.up = true;
+      const next = (await exec(pi, { command: "tabs" })) as {
+        details: { browser: { id: string } };
+      };
+      expect(next.details.browser.id).toBe("b-2");
+    });
+
+    it("gives up at once while the platform is creating a browser, and archives it before the next", async () => {
+      const dp = platform();
+      let created = () => {};
+      const creating = new Promise<void>((resolve) => (created = resolve));
+      const pi = onDemand({
+        ...dp,
+        impl: (async (url: string, init: RequestInit) => {
+          const response = await dp.impl(url, init);
+          if (init.body === '{"kind":"browser"}') await creating;
+          return response;
+        }) as unknown as typeof fetch,
+      }).pi;
+      const turn = new AbortController();
+      const waiting = exec(pi, { command: "tabs" }, undefined, turn.signal);
+      await vi.waitFor(() => expect(dp.requests).toHaveLength(1));
+      turn.abort();
+      await expect(waiting).rejects.toThrow(/abort/i);
+      expect(dp.requests).toHaveLength(1);
+
+      const next = exec(pi, { command: "tabs" });
+      created();
+      expect(
+        ((await next) as { details: { browser: { id: string } } }).details
+          .browser.id,
+      ).toBe("b-2");
+      expect(dp.requests).toEqual([
+        'POST https://dp.example/v1/tasks {"kind":"browser"}',
+        "POST https://dp.example/v1/tasks/b-1/archive {}",
+        'POST https://dp.example/v1/tasks {"kind":"browser"}',
+      ]);
+    });
+
+    // Recorded by scripts/record-browser-task.mjs.
+    it("starts, reads and archives a browser as the platform really answers", async () => {
+      const left = JSON.parse(
+        readFileSync(
+          join(import.meta.dirname, "recordings/browser-task.json"),
+          "utf8",
+        ),
+      ) as Exchange[];
+      const id = (left[0]!.response as { task: { id: string } }).task.id;
+      vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 1_000 });
+      const browser = new IntrospectionBrowser(ON_DEMAND, (async (
+        input: string,
+        init: RequestInit,
+      ) => {
+        const url = input === service ? "browser" : new URL(input).pathname;
+        // Nothing listens until the recording has it answer.
+        if (url === "browser" && left[0]?.url !== url)
+          throw new TypeError("fetch failed");
+        const { status, response, ...sent } = left.shift()!;
+        expect({
+          method: init.method,
+          url,
+          ...(init.body ? { body: JSON.parse(init.body as string) } : {}),
+        }).toEqual(sent);
+        return new Response(response ? JSON.stringify(response) : null, {
+          status,
+        });
+      }) as unknown as typeof fetch);
+      try {
+        await expect(browser.start()).resolves.toMatchObject({
+          id,
+          endpoint: service,
+        });
+        await expect(browser.ended(id)).resolves.toBe(false);
+        await browser.stop(id);
+        await expect(browser.ended(id)).resolves.toBe(true);
+        expect(left).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("starts another once the last one idled out", async () => {
+      const { pi, dp, module } = onDemand();
+      const create = module.createBrowserTool;
+      let gone = false;
+      module.createBrowserTool = (options) => {
+        const real = create(options);
+        return {
+          ...real,
+          async call(input) {
+            if (gone) throw new Error("the browser service answered 503");
+            return real.call(input);
+          },
+        };
+      };
+      await exec(pi, { command: "tabs" });
+      gone = true;
+      dp.state.status = "completed";
+      await expect(exec(pi, { command: "tabs" })).rejects.toThrow(
+        /session ended, and its pages with it/,
+      );
+      gone = false;
+      dp.state.status = "running";
+      const next = (await exec(pi, { command: "tabs" })) as {
+        details: { browser: { provider: string; id: string } };
+      };
+      expect(next.details.browser.id).toBe("b-2");
+    });
+  });
 
   it("refuses a provider it does not know", () => {
     expect(() =>
