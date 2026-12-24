@@ -40,7 +40,6 @@ export interface DecisionModel {
   provider: string;
   model: string;
   url?: string;
-  attributes?: () => Record<string, string | number | boolean>;
   ask(request: DecisionRequest): Promise<{
     answers?: Record<string, unknown>;
     usage?: Record<string, unknown>;
@@ -158,13 +157,12 @@ function questionsFor(
 export function decisionModels(
   registry: DecisionRegistry,
   models: readonly ClassifierModel<ClassifierApi>[],
-  options: { byok: (provider: string) => boolean; signal?: AbortSignal },
+  signal?: AbortSignal,
 ): DecisionModel[] {
   return models.map((model) => ({
     provider: model.provider,
     model: model.id,
     url: model.baseUrl,
-    attributes: () => ({ "introspection.byok": options.byok(model.provider) }),
     async ask(request) {
       const result = await registry.classify(
         model,
@@ -174,7 +172,7 @@ export function decisionModels(
         },
         {
           maxRetries: 2,
-          ...(options.signal ? { signal: options.signal } : {}),
+          ...(signal ? { signal } : {}),
         },
       );
       if (result.stopReason !== "stop")
