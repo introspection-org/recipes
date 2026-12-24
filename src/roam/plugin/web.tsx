@@ -120,8 +120,8 @@ function WhatItBrings({ about }: { readonly about: Static<typeof About> }) {
 		);
 	return (
 		<div data-recipe-about={about.agent}>
-			<RowNote><Strong>{about.agent}</Strong></RowNote>
-			{about.description === "" ? null : <RowNote>{about.description}</RowNote>}
+			<RowHeading>{t("agent")}</RowHeading>
+			<RowList><ValueRow label={about.agent} description={about.description === "" ? undefined : about.description} /></RowList>
 			{list(t("subagents"), about.subagents)}
 			{list(t("cannotRun"), about.skipped.map((name) => ({ name })))}
 			{list(t("prompts"), about.prompts.map((name) => ({ name })))}
