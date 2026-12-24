@@ -137,8 +137,8 @@ function PhaseLine({ step }: { readonly step: NonNullable<Static<typeof StepValu
 		return () => follow.disconnect();
 	}, [at, step.steps.length]);
 	return (
-		// Roam hides the row unless it holds this mark or Share.
-		<ScrollArea.Root data-subagents-bar="" style={{ order: -1, flex: "1 1 8rem", minWidth: 0 }}>
+		// Roam hides the row unless it holds this mark or Share. It stands over the conversation, so it is filled.
+		<ScrollArea.Root data-subagents-bar="" style={{ order: -1, flex: "1 1 8rem", minWidth: 0, background: "var(--semantic-color-background-canvas)" }}>
 			<ScrollArea.Viewport ref={view} aria-label={step.phase ?? step.brand} data-recipe-step fade>
 				<ScrollArea.Content style={{ padding: 0 }}>
 					<Text style={{ font: "var(--semantic-typography-ui-secondary)", whiteSpace: "nowrap" }}>
@@ -334,6 +334,29 @@ const FILE: Partial<MarkdownComponents> = {
 	heading: ({ depth, children }: MarkdownHeadingProps) => <Heading level={depth === 1 ? 3 : 4} size={depth === 1 ? 4 : depth === 2 ? 5 : 6}>{children}</Heading>,
 };
 
+const EDGE = "var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary)";
+
+/** Roam's tab in an outline instead of its underline; the one in use covers the line below, open to what it shows. */
+const outlined = (shown: boolean): CSSProperties => ({
+	background: `var(--semantic-color-background-${shown ? "canvas" : "surface"})`,
+	border: EDGE,
+	borderBlockEndColor: shown ? "transparent" : undefined,
+	borderRadius: "var(--semantic-dimension-radius-small) var(--semantic-dimension-radius-small) 0 0",
+	color: shown ? undefined : "var(--semantic-color-text-secondary)",
+	marginBlockEnd: "calc(-1 * var(--semantic-dimension-border-width-default))",
+	marginInline: 0,
+	paddingBlock: "var(--semantic-dimension-space-padding-x-small)",
+	paddingInline: "var(--semantic-dimension-space-padding-large)",
+});
+
+/** What a tab shows, framed as Roam frames the card around it; the line under the tabs is its top edge. */
+const TABBED: CSSProperties = {
+	border: EDGE,
+	borderBlockStart: 0,
+	borderRadius: "0 0 var(--semantic-dimension-radius-small) var(--semantic-dimension-radius-small)",
+	padding: "0 var(--semantic-dimension-space-padding-large) var(--semantic-dimension-space-padding-large)",
+};
+
 /** The CLI's review: a tab per file, where a decision goes on to the next file without one, then a summary to submit. */
 function ReviewForm({ input, draft, setDraft, canAnswer, pending, answer, decline }: ReviewProps) {
 	const { t } = useMessages(messages);
@@ -384,100 +407,101 @@ function ReviewForm({ input, draft, setDraft, canAnswer, pending, answer, declin
 			<Stack align="stretch" gap="large">
 				<Tabs.Root onValueChange={(value) => show(Number(value))} value={tab}>
 					{items.length === 1 ? null : (
-						<Tabs.List aria-label={input.title}>
+						<Tabs.List aria-label={input.title} style={{ flexWrap: "wrap", gap: "var(--semantic-dimension-space-gap-x-small)" }}>
 							{items.map((it, index) => (
-								<Tabs.Tab key={index} data-review-tab={index} value={index}>
+								<Tabs.Tab key={index} data-review-tab={index} style={outlined(tab === index)} value={index}>
 									<Stack align="center" direction="row" gap="xxSmall">
 										{tabName(it.label, it.path, index)}
 										{DECIDED[reviews[index]!.decision].icon}
 									</Stack>
 								</Tabs.Tab>
 							))}
-							<Tabs.Tab data-review-tab="summary" value={items.length}>{t("summary")}</Tabs.Tab>
-							<Tabs.Indicator />
+							<Tabs.Tab data-review-tab="summary" style={outlined(item === undefined)} value={items.length}>{t("summary")}</Tabs.Tab>
 						</Tabs.List>
 					)}
-					{items.map((it, index) => (
-						<Tabs.Panel key={index} value={index}>
-							<Stack align="stretch" gap="small">
-								<Text style={{ color: "var(--semantic-color-text-secondary)" }}>{it.path}</Text>
-								<ScrollArea.Root style={CHAT_TYPE}>
-									<ScrollArea.Viewport aria-label={it.path} data-review-file fade style={{ maxHeight: "45vh" }}>
-										<ScrollArea.Content>
-											<Markdown components={FILE} text={it.content} />
-										</ScrollArea.Content>
-									</ScrollArea.Viewport>
-									<ScrollArea.Scrollbar><ScrollArea.Thumb /></ScrollArea.Scrollbar>
-								</ScrollArea.Root>
-								{it.truncated ? (
-									<Notice.Root live={false}><Notice.Icon /><Notice.Title>{t("tooLong")}</Notice.Title></Notice.Root>
-								) : null}
+					<Stack align="stretch" gap="large" style={items.length === 1 ? undefined : TABBED}>
+						{items.map((it, index) => (
+							<Tabs.Panel key={index} value={index}>
+								<Stack align="stretch" gap="small">
+									<Text style={{ color: "var(--semantic-color-text-secondary)" }}>{it.path}</Text>
+									<ScrollArea.Root style={CHAT_TYPE}>
+										<ScrollArea.Viewport aria-label={it.path} data-review-file fade style={{ maxHeight: "45vh" }}>
+											<ScrollArea.Content>
+												<Markdown components={FILE} text={it.content} />
+											</ScrollArea.Content>
+										</ScrollArea.Viewport>
+										<ScrollArea.Scrollbar><ScrollArea.Thumb /></ScrollArea.Scrollbar>
+									</ScrollArea.Root>
+									{it.truncated ? (
+										<Notice.Root live={false}><Notice.Icon /><Notice.Title>{t("tooLong")}</Notice.Title></Notice.Root>
+									) : null}
+								</Stack>
+							</Tabs.Panel>
+						))}
+						<Tabs.Panel value={items.length}>
+							<Stack align="stretch" data-review-summary="" gap="medium">
+								{items.map((it, index) => {
+									const { decision, comment: said } = reviews[index]!;
+									return (
+										<Stack key={index} align="stretch" gap="xxSmall">
+											<Stack direction="row" gap="medium" style={{ justifyContent: "space-between" }}>
+												<Strong>{it.label}</Strong>
+												<Stack align="center" direction="row" gap="xxSmall">{DECIDED[decision].icon}<Text>{t(DECIDED[decision].text)}</Text></Stack>
+											</Stack>
+											{said ? <Text style={{ color: "var(--semantic-color-text-secondary)" }}>{said}</Text> : null}
+										</Stack>
+									);
+								})}
 							</Stack>
 						</Tabs.Panel>
-					))}
-					<Tabs.Panel value={items.length}>
-						<Stack align="stretch" data-review-summary="" gap="medium">
-							{items.map((it, index) => {
-								const { decision, comment: said } = reviews[index]!;
-								return (
-									<Stack key={index} align="stretch" gap="xxSmall">
-										<Stack direction="row" gap="medium" style={{ justifyContent: "space-between" }}>
-											<Strong>{it.label}</Strong>
-											<Stack align="center" direction="row" gap="xxSmall">{DECIDED[decision].icon}<Text>{t(DECIDED[decision].text)}</Text></Stack>
-										</Stack>
-										{said ? <Text style={{ color: "var(--semantic-color-text-secondary)" }}>{said}</Text> : null}
-									</Stack>
-								);
-							})}
-						</Stack>
-					</Tabs.Panel>
-				</Tabs.Root>
-				{item === undefined ? (
-					<Stack direction="row" gap="small">
-						<Button data-submit-review pending={pending} onClick={() => submit()}>{t("submit")}</Button>
-						{left === 0 ? null : (
-							<Button
-								data-approve-rest
-								disabled={pending}
-								hierarchy="secondary"
-								onClick={() => submit(reviews.map((it, i) => (it.decision === "not_reviewed" && !items[i]!.truncated ? { ...it, decision: "approved" } : it)))}
-							>
-								{t("approveRest")}
-							</Button>
+						{item === undefined ? (
+							<Stack direction="row" gap="small">
+								<Button data-submit-review pending={pending} onClick={() => submit()}>{t("submit")}</Button>
+								{left === 0 ? null : (
+									<Button
+										data-approve-rest
+										disabled={pending}
+										hierarchy="secondary"
+										onClick={() => submit(reviews.map((it, i) => (it.decision === "not_reviewed" && !items[i]!.truncated ? { ...it, decision: "approved" } : it)))}
+									>
+										{t("approveRest")}
+									</Button>
+								)}
+								{skip}
+							</Stack>
+						) : writing ? (
+							<Stack align="stretch" gap="small">
+								<Field.Root invalid={wrong}>
+									<TextArea
+										aria-label={t(writing.decision === "approved" ? "comment" : "whatChange")}
+										autoFocus
+										data-review-comment
+										disabled={pending}
+										placeholder={t(writing.decision === "approved" ? "comment" : "whatChange")}
+										rows={2}
+										value={writing.comment}
+										onValueChange={(value) => setWriting({ ...writing, comment: value })}
+									/>
+									<Field.Error match={wrong}>{t("needsComment")}</Field.Error>
+								</Field.Root>
+								<Stack direction="row" gap="small">
+									<Button data-save-decision pending={pending} type="submit">{t(writing.decision === "approved" ? "approve" : "change")}</Button>
+									<Button disabled={pending} hierarchy="tertiary" onClick={() => setWriting(undefined)}>{t("back")}</Button>
+								</Stack>
+							</Stack>
+						) : (
+							<Stack align="stretch" gap="small">
+								{at?.comment ? <Text>{at.comment}</Text> : null}
+								<Stack direction="row" gap="small" style={{ flexWrap: "wrap" }}>
+									{choice("approved", "approve", at?.decision === "approved" && !at.comment, () => decide("approved"))}
+									{choice("approved_with", "approveWith", at?.decision === "approved" && !!at.comment, () => write("approved"))}
+									{choice("changes_requested", "change", at?.decision === "changes_requested", () => write("changes_requested"))}
+									{skip}
+								</Stack>
+							</Stack>
 						)}
-						{skip}
 					</Stack>
-				) : writing ? (
-					<Stack align="stretch" gap="small">
-						<Field.Root invalid={wrong}>
-							<TextArea
-								aria-label={t(writing.decision === "approved" ? "comment" : "whatChange")}
-								autoFocus
-								data-review-comment
-								disabled={pending}
-								placeholder={t(writing.decision === "approved" ? "comment" : "whatChange")}
-								rows={2}
-								value={writing.comment}
-								onValueChange={(value) => setWriting({ ...writing, comment: value })}
-							/>
-							<Field.Error match={wrong}>{t("needsComment")}</Field.Error>
-						</Field.Root>
-						<Stack direction="row" gap="small">
-							<Button data-save-decision pending={pending} type="submit">{t(writing.decision === "approved" ? "approve" : "change")}</Button>
-							<Button disabled={pending} hierarchy="tertiary" onClick={() => setWriting(undefined)}>{t("back")}</Button>
-						</Stack>
-					</Stack>
-				) : (
-					<Stack align="stretch" gap="small">
-						{at?.comment ? <Text>{at.comment}</Text> : null}
-						<Stack direction="row" gap="small" style={{ flexWrap: "wrap" }}>
-							{choice("approved", "approve", at?.decision === "approved" && !at.comment, () => decide("approved"))}
-							{choice("approved_with", "approveWith", at?.decision === "approved" && !!at.comment, () => write("approved"))}
-							{choice("changes_requested", "change", at?.decision === "changes_requested", () => write("changes_requested"))}
-							{skip}
-						</Stack>
-					</Stack>
-				)}
+				</Tabs.Root>
 			</Stack>
 		</Form>
 	);
