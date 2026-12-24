@@ -775,6 +775,30 @@ describe("a project's Browserbase browser", () => {
     },
   );
 
+  it("starts again when the session ended before its tabs could be read", async () => {
+    const agent = agentModule();
+    const connect = agent.module.BrowserSession.connect;
+    let gone = true;
+    agent.module.BrowserSession.connect = async (...args) => {
+      const session = await connect(...args);
+      const tabList = session.tabList!;
+      return {
+        ...session,
+        tabList: async () => {
+          if (gone) throw new Error("connection closed");
+          return tabList();
+        },
+      };
+    };
+    const { pi } = hostedTool(HOSTED, account({ status: "TIMED_OUT" }), agent);
+    await expect(exec(pi, { command: "observe" })).rejects.toThrow(
+      /session ended/,
+    );
+    gone = false;
+    await exec(pi, { command: "navigate", url: "https://app.example.com/" });
+    expect(agent.connects).toHaveLength(2);
+  });
+
   it("refuses a provider it does not know", () => {
     expect(() =>
       resolveBrowserConfig({ INTROSPECTION_TASK_BROWSER_PROVIDER: "other" }),
