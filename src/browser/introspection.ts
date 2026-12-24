@@ -19,15 +19,20 @@ interface BrowserTask {
 export class IntrospectionBrowser implements BrowserProvider {
   readonly name = "introspection";
   readonly label = "Introspection";
+  private readonly serviceUrl: string;
 
   constructor(
     private readonly env: NodeJS.ProcessEnv,
-    private readonly serviceUrl: string,
     private readonly fetchImpl: typeof fetch = (...args) =>
       globalThis.fetch(...args),
     private readonly wait: (ms: number) => Promise<void> = (ms) =>
       new Promise((resolve) => setTimeout(resolve, ms)),
-  ) {}
+  ) {
+    const url = env.INTROSPECTION_TASK_BROWSER_SERVICE_URL?.trim();
+    if (!url)
+      throw new Error("INTROSPECTION_TASK_BROWSER_SERVICE_URL is not set");
+    this.serviceUrl = url;
+  }
 
   /** The platform holds the browser to the allowed sites, from the Recipe it runs. */
   async start() {

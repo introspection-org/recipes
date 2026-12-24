@@ -1,12 +1,15 @@
 import type { BrowserProviderSession } from "./index.js";
 
+/** Ours, or one the project bound in its place. */
+export type BrowserProviderName = "introspection" | "browserbase";
+
 /**
  * Starts a browser when the agent first needs one, and stops it. What bills by
  * the minute, or holds a person's sign-ins, runs no longer than it is used.
  */
 export interface BrowserProvider {
   /** With a browser's id, what tells a viewer which browser to show. */
-  readonly name: "introspection" | "browserbase";
+  readonly name: BrowserProviderName;
   /** Named to the agent, in errors. */
   readonly label: string;
   start(options: {
