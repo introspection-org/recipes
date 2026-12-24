@@ -27,12 +27,6 @@ export class Kernel implements BrowserProvider {
 
   /** Kernel holds all of the browser's traffic to these, not only its navigations. */
   async start({ allowedDomains }: { allowedDomains: readonly string[] }) {
-    // Its `*.example.com` leaves out example.com itself.
-    const hosts = [
-      ...new Set(
-        allowedDomains.flatMap((entry) => [entry, entry.replace(/^\*\./, "")]),
-      ),
-    ];
     const browser = (await this.account.request(
       "creating a browser",
       "POST",
@@ -42,7 +36,10 @@ export class Kernel implements BrowserProvider {
           headless: false,
           timeout_seconds: IDLE_TIMEOUT_SECONDS,
           viewport: { width: 1280, height: 800 },
-          ...(hosts.length > 0 ? { network: { allowed_hosts: hosts } } : {}),
+          // Its `*.example.com` leaves out example.com itself, as ours does.
+          ...(allowedDomains.length > 0
+            ? { network: { allowed_hosts: allowedDomains } }
+            : {}),
         },
       },
     )) as { session_id?: string; cdp_ws_url?: string };

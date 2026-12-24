@@ -28,6 +28,7 @@ import {
 } from "../src/browser/decision.js";
 import { IntrospectionBrowser } from "../src/browser/introspection.js";
 import { loadRecipeBrowser } from "../src/browser/module.js";
+import { Kernel } from "../src/browser/kernel.js";
 import { browserRecordingsDir } from "../src/browser/recording.js";
 import { loadRecipeConnectors } from "../src/connector-tools.js";
 import {
@@ -940,9 +941,7 @@ describe("a project's Kernel browser", () => {
         headless: false,
         timeout_seconds: 60,
         viewport: { width: 1280, height: 800 },
-        network: {
-          allowed_hosts: ["app.example.com", "*.shop.test", "shop.test"],
-        },
+        network: { allowed_hosts: ["app.example.com", "*.shop.test"] },
       },
     });
     expect(calls.slice(1).map(({ call }) => call)).toEqual([
@@ -951,6 +950,38 @@ describe("a project's Kernel browser", () => {
       "DELETE /browsers/k-1",
       "GET /browsers/k-1",
     ]);
+  });
+
+  // Recorded by scripts/record-kernel-browser.mjs.
+  it("creates, reads and deletes a browser as Kernel really answers", async () => {
+    const left = JSON.parse(
+      readFileSync(
+        join(import.meta.dirname, "recordings/kernel-browser.json"),
+        "utf8",
+      ),
+    ) as Exchange[];
+    const { session_id: id } = left[0]!.response as { session_id: string };
+    const kernel = new Kernel(
+      HOSTED,
+      (async (input: string, init: RequestInit) => {
+        const { status, response, ...sent } = left.shift()!;
+        expect({
+          method: init.method,
+          url: new URL(input).pathname,
+          ...(init.body ? { body: JSON.parse(init.body as string) } : {}),
+        }).toEqual(sent);
+        return new Response(response ? JSON.stringify(response) : null, {
+          status,
+        });
+      }) as unknown as typeof fetch,
+      0,
+    );
+    await expect(
+      kernel.start({ allowedDomains: ["example.com", "*.example.com"] }),
+    ).resolves.toMatchObject({ id });
+    await expect(kernel.ended(id)).resolves.toBe(false);
+    await kernel.stop(id);
+    expect(left).toEqual([]);
   });
 });
 
