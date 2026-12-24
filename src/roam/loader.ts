@@ -27,6 +27,11 @@ import {
 import type { RecipeMcpToolSelection } from "../recipe/package.js";
 import { type ResolvedRecipeAgent, resolveRecipe } from "../recipe/resolve.js";
 import { skillFrontmatter, skillName } from "../recipe/skills.js";
+import {
+  expandWithoutArguments,
+  fillSuggestion,
+  readRecipeSuggestions,
+} from "../recipe/suggestions.js";
 import { footerSkills } from "../skill-progress.js";
 
 export {
@@ -133,6 +138,22 @@ function select(source: string) {
     recipe.selectAgent(child),
   );
   return { folder, agent, children };
+}
+
+/** The prompts the Recipe at `source` suggests a conversation starts with. */
+export function recipePrompts(
+  source: string,
+): { name: string; title: string; text: string }[] {
+  const { agent } = select(source);
+  // Swedish writes a date as YYYY-MM-DD.
+  const today = new Date().toLocaleDateString("sv");
+  return readRecipeSuggestions(agent.promptPaths, { agent: agent.name }).map(
+    ({ name, description, text }) => ({
+      name,
+      title: description || `/${name}`,
+      text: fillSuggestion(expandWithoutArguments(text), { today }),
+    }),
+  );
 }
 
 /** The MCP servers of the Recipe at `source`, without running any of its code. */

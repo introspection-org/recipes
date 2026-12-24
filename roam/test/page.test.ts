@@ -219,3 +219,31 @@ it("asks the person to open an Introspection page, and goes on when they come ba
 		await page.browser.screenshot(`${SHOT}/introspection-opened.png`);
 	} finally { await page.close(context); await cli.remove(); }
 });
+
+it("offers the Recipe's prompts for a new conversation, and puts the one picked in the message box", { skip: BROWSER_SKIP }, async () => {
+	let made: any;
+	const page: any = await openPage({
+		plugins: [ROOT, TEST_MODEL_PROVIDER],
+		viewport: { width: 1280, height: 900, phone: false },
+		as: async (s: any) => {
+			const owner = await machineOwner(s, context);
+			made = await setUp(s, owner, ["Done."]);
+			return { ...owner, name: "Anna" };
+		},
+	} as any, context);
+	const prompts = `[...document.querySelectorAll("[data-recipe-prompt]")].map((b) => b.textContent)`;
+	try {
+		await page.open(`/w/${made.path.slice(0, 2).join("/")}?app=pi.coding.app`);
+		await page.browser.wait(`document.querySelector("[data-recipe-prompt]") !== null`);
+		assert.deepEqual(await page.browser.evaluate(prompts), ["Write a one-page brief"]);
+		await page.browser.screenshot(`${SHOT}/prompts.png`);
+		await page.browser.evaluate(`document.querySelector("[data-recipe-prompt]").click()`);
+		await page.browser.wait(`document.querySelector("[data-composer-field]").textContent.includes("Write a one-page brief about our new release.")`);
+		await page.browser.screenshot(`${SHOT}/prompt-picked.png`);
+		await page.open(`/w/${made.path.join("/")}?app=pi.coding.app`);
+		await page.browser.wait(`document.querySelector("[data-coding-session] [data-composer-field]") !== null`);
+		assert.deepEqual(await page.browser.evaluate(prompts), [], "a conversation already begun offers none");
+	} finally {
+		await page.close(context);
+	}
+});
