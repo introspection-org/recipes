@@ -33,7 +33,8 @@ it("shows phases and the question form, and continues on the answer", { skip: BR
 		await page.browser.wait(`document.querySelector("[data-option]") !== null`);
 		await new Promise((r) => setTimeout(r, 1200));
 		await page.browser.screenshot(`${SHOT}/asked.png`);
-		assert.equal(await page.browser.evaluate(`document.querySelector("[data-recipe-step]")?.textContent`), "⧈ Introspection build ✓ outline ▸ draft");
+		assert.equal(await page.browser.evaluate(`document.querySelector("[data-recipe-step]")?.textContent`), "Introspection build ✓ outline ▸ draft");
+		assert.ok(await page.browser.evaluate(`document.querySelector("[data-recipe-step] [data-introspection-mark]") !== null`));
 		// One line above the message box, with the current step in sight however little room there is.
 		const line = (width: string) => page.browser.evaluate(`(async () => {
 			const line = document.querySelector("[data-recipe-step]"); const root = line.parentElement;

@@ -3,7 +3,7 @@ import { Button, ButtonLink, Checkbox, Field, FileCard, Form, Heading, Input, No
 import { defineFacet, type SessionId, type Static, Translations } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { CheckIcon, DescriptionIcon, EditIcon, ErrorLine, PlugConnectIcon, SmartToyIcon, requestForm, type RequestFormProps, thingPage, type ThingSettingsProps, useAction, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { CheckIcon, DescriptionIcon, EditIcon, ErrorLine, SmartToyIcon, requestForm, type RequestFormProps, thingPage, type ThingSettingsProps, useAction, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { FilePane } from "@earendil-works/pi-roam/v1/web/files";
 import { type ComposerButtonProps, composerPart, type ItemCall, toolCard, useOpenConversation, useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ArtifactReview, tabName } from "../dist/review.js";
@@ -16,7 +16,7 @@ import { recipesPlugin } from "./plugin.ts";
 type Props = RequestFormProps<Static<typeof AskQuestions.input>, Static<typeof AskQuestions.answer>>;
 
 export default defineFacet((_host, self) => {
-	thingPage(self, RecipeKind, { title: messages.message("kindTitle"), icon: PlugConnectIcon, views: [], configuration: true, settings: { component: FolderSetting, read: ["folder"] } });
+	thingPage(self, RecipeKind, { title: messages.message("kindTitle"), icon: IntrospectionMark, views: [], configuration: true, settings: { component: FolderSetting, read: ["folder"] } });
 	requestForm(self, AskQuestions, QuestionsForm);
 	requestForm(self, ReviewArtifacts, ReviewForm);
 	toolCard(self, "show_artifact", {
@@ -58,6 +58,27 @@ function FolderSetting({ held, readOnly }: ThingSettingsProps<typeof RecipeKind,
 			<Button pending={action.pending} onClick={() => action.run((ctx) => edit.setFolder({ folder: (draft ?? held.data.folder).trim() }, ctx))}>{t("save")}</Button>
 			<ErrorLine text={action.error} />
 		</Stack>
+	);
+}
+
+/** Introspection's mark: the package's `icon.svg`, drawn here so it takes the text's colour. */
+function IntrospectionMark() {
+	return (
+		<svg aria-hidden="true" data-introspection-mark="" fill="none" height="1em" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24" width="1em">
+			<rect x="3" y="3" width="18" height="18" rx="2" />
+			<rect x="8" y="8" width="8" height="8" rx="1" />
+		</svg>
+	);
+}
+
+/** The agent's own brand as written, or Introspection's with its mark drawn: a terminal has only a character for it. */
+function Brand({ name }: { readonly name: string }) {
+	const own = name.replace(/^⧈ /, "");
+	return (
+		<span style={{ color: "var(--semantic-color-text-secondary)" }}>
+			{own === name ? null : <span style={{ marginInlineEnd: "0.35em", verticalAlign: "-0.125em", display: "inline-block", lineHeight: 0 }}><IntrospectionMark /></span>}
+			{own}
+		</span>
 	);
 }
 
@@ -121,7 +142,7 @@ function PhaseLine({ step }: { readonly step: NonNullable<Static<typeof StepValu
 			<ScrollArea.Viewport ref={view} aria-label={step.phase ?? step.brand} data-recipe-step fade>
 				<ScrollArea.Content style={{ padding: 0 }}>
 					<Text style={{ font: "var(--semantic-typography-ui-secondary)", whiteSpace: "nowrap" }}>
-						<span style={{ color: "var(--semantic-color-text-secondary)" }}>{step.brand}</span>
+						<Brand name={step.brand} />
 						{step.phase ? ` ${step.phase}` : null}
 						{step.steps.map((s) => <span key={s.name} data-current={s.state === "current" ? "" : undefined}>{` ${MARK[s.state]} ${s.name}`}</span>)}
 					</Text>

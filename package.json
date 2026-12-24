@@ -11,6 +11,7 @@
   "files": [
     "dist",
     "skills",
+    "icon.svg",
     "roam/*.ts",
     "roam/*.tsx",
     "roam/plugin.json",
@@ -136,6 +137,7 @@
       "types": "./dist/recipe/suggestions.d.ts",
       "import": "./dist/recipe/suggestions.js"
     },
+    "./icon.svg": "./icon.svg",
     "./roam": {
       "types": "./dist/roam/loader.d.ts",
       "import": "./dist/roam/loader.js",
