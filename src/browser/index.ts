@@ -131,7 +131,7 @@ export interface BrowserAgentModule {
   BrowserSession: {
     connect(
       endpoint: string,
-      options: { allowedDomains?: string[] },
+      options: { allowedDomains?: string[]; headers?: Record<string, string> },
     ): Promise<BrowserSessionHandle>;
   };
   /** Absent from a browser-agent that predates browser services. */
@@ -340,8 +340,14 @@ export function registerBrowserTool(
         ...(session ? { headers: { Authorization: `Bearer ${session}` } } : {}),
       });
     }
-    if (!browserbase)
-      return agent.BrowserSession.connect(config!.cdpUrl!, allowed);
+    if (!browserbase) {
+      // The developer's own Chrome, reached through the platform.
+      const token = env.INTROSPECTION_TASK_BROWSER_TOKEN?.trim();
+      return agent.BrowserSession.connect(config!.cdpUrl!, {
+        ...allowed,
+        ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+      });
+    }
     hosted = await browserbase.create(allowed.allowedDomains);
     try {
       return await agent.BrowserSession.connect(hosted.connectUrl, allowed);

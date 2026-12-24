@@ -1143,6 +1143,30 @@ describe("a project's Browserbase browser", () => {
     );
   });
 
+  it.each([
+    ["browser-token", { Authorization: "Bearer browser-token" }],
+    [undefined, undefined],
+  ])(
+    "sends the browser's own token when it has one",
+    async (token, headers) => {
+      const pi = createMockExtensionAPI();
+      const agent = agentModule();
+      registerBrowserTool(pi as never, {
+        env: {
+          ...ENV,
+          INTROSPECTION_TOKEN: "locator",
+          INTROSPECTION_TASK_BROWSER_TOKEN: token,
+        },
+        loadAgent: async () => agent.module,
+      });
+      await exec(pi, { command: "navigate", url: "https://app.example.com/" });
+      expect(agent.connects[0]!.options).toEqual({
+        allowedDomains: ["app.example.com", "*.shop.test"],
+        ...(headers ? { headers } : {}),
+      });
+    },
+  );
+
   it("refuses a provider it does not know", () => {
     expect(() =>
       resolveBrowserConfig({ INTROSPECTION_TASK_BROWSER_PROVIDER: "other" }),
