@@ -806,6 +806,48 @@ describe("browser tool", () => {
     expect(seen).toEqual(["https://app.example.com/a"]);
   });
 
+  it("stops a run, and the decision it waits on, when the turn is cancelled", async () => {
+    const agent = agentModule();
+    const signals: Array<AbortSignal | undefined> = [];
+    const create = agent.module.createBrowserTool;
+    agent.module.createBrowserTool = (options) => ({
+      ...create(options),
+      async call(input, callOptions) {
+        signals.push(callOptions?.signal);
+        options.drivers?.(input);
+        await agent.drivers[0]!.models[0]!.ask({ state: {}, questions: {} });
+      },
+    });
+    const pi = createMockExtensionAPI();
+    registerBrowserTool(pi, {
+      env: ENV,
+      decision: JEV,
+      loadAgent: async () => agent.module,
+    });
+    const aborter = new AbortController();
+    const pending = tool(pi).execute(
+      "call-1",
+      { command: "run", goal: "g" } as never,
+      aborter.signal,
+      undefined as never,
+      {
+        modelRegistry: registry(
+          ["typesafe"],
+          (_model, _context, options) =>
+            new Promise((_resolve, reject) => {
+              signals.push(options?.signal);
+              options?.signal?.addEventListener("abort", () =>
+                reject(new Error("cancelled")),
+              );
+              aborter.abort();
+            }),
+        ),
+      } as never,
+    );
+    await expect(pending).rejects.toThrow("cancelled");
+    expect(signals).toEqual([aborter.signal, aborter.signal]);
+  });
+
   it("marks only TypeSafe usage as managed, and only when the platform says the gateway pays", async () => {
     const byok = async (env: NodeJS.ProcessEnv) => {
       const agent = agentModule();

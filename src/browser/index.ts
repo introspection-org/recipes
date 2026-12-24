@@ -134,7 +134,10 @@ export interface BrowserAgentModule {
     validateTarget?: (url: string) => void | Promise<void>;
   }): {
     commands: readonly string[];
-    call(input: Record<string, unknown>): Promise<unknown>;
+    call(
+      input: Record<string, unknown>,
+      options?: { signal?: AbortSignal },
+    ): Promise<unknown>;
   };
   DecisionDriver: new (options: {
     models: readonly DecisionModel[];
@@ -298,8 +301,7 @@ export function registerBrowserTool(
   const loadAgent = options.loadAgent ?? loadBrowserAgent;
 
   let tool:
-    | Promise<{ call(input: Record<string, unknown>): Promise<unknown> }>
-    | undefined;
+    Promise<ReturnType<BrowserAgentModule["createBrowserTool"]>> | undefined;
   const browserbase =
     config?.provider === "browserbase"
       ? new Browserbase(env, options.fetch)
@@ -527,7 +529,9 @@ export function registerBrowserTool(
         );
       }
       leaving.clear();
-      const result = await browser.call(params).catch(recovering);
+      const result = await browser
+        .call(params, signal ? { signal } : undefined)
+        .catch(recovering);
       const [left] = leaving;
       if (left) throw fenced(...left);
       const shown = toolResult(result);
