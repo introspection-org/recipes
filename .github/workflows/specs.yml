@@ -41,7 +41,7 @@ concurrency:
 
 env:
   TLA_VERSION: v1.8.0
-  TLA_SHA256: df7cef5d37bcca879817424c001696e07fd094d68a72690449af3045fd972469
+  TLA_SHA256: 146093074e502bcb04763af8c32bb70d29f7ce7bc1a0f1107b139725385dcf89
   TRACES: ${{ github.event_name == 'workflow_dispatch' && inputs.traces || 50000 }}
   DEPTH: ${{ github.event_name == 'workflow_dispatch' && inputs.depth || 30 }}
   CHECK: ${{ github.event_name == 'workflow_dispatch' && inputs.check || 'all' }}
