@@ -1924,21 +1924,21 @@ fn validate_browser_config(value: &JsonValue, ctx: &mut CheckContext) {
             "pi.browser_invalid",
             PACKAGE_JSON,
             "package.json#pi.browser must be an object",
-            Some("use an object with optional commands, allowedDomains, profile and recording"),
+            Some("use an object with optional commands, allowedDomains, profile, recording and resources"),
         );
         return;
     };
     for key in browser.keys().filter(|key| {
         !matches!(
             key.as_str(),
-            "commands" | "allowedDomains" | "profile" | "recording"
+            "commands" | "allowedDomains" | "profile" | "recording" | "resources"
         )
     }) {
         ctx.error(
             "pi.browser_invalid",
             PACKAGE_JSON,
             format!("package.json#pi.browser contains unknown field '{key}'"),
-            Some("use optional commands, allowedDomains, profile and recording"),
+            Some("use optional commands, allowedDomains, profile, recording and resources"),
         );
     }
     let unique_strings = |value: &JsonValue| {
@@ -2016,6 +2016,16 @@ fn validate_browser_config(value: &JsonValue, ctx: &mut CheckContext) {
                     format!("package.json#pi.browser.allowedDomains entries must be a host name or *.host name, without a scheme, port or path: {}", malformed.join(", ")),
                     Some("list host names, or *.host for subdomains"));
             }
+        }
+    }
+    if let Some(resources) = browser.get("resources") {
+        for diagnostic in resources::validate_browser_resources(resources, PACKAGE_JSON) {
+            ctx.error(
+                "pi.browser_invalid",
+                PACKAGE_JSON,
+                format!("package.json#pi.browser.{}", diagnostic.message),
+                diagnostic.help,
+            );
         }
     }
     for (key, modes) in [
@@ -7930,6 +7940,28 @@ mod tests {
             (json!({ "recording": "masked" }), true),
             (json!({ "recording": "video" }), false),
             (json!({ "backend": "sidecar" }), false),
+            (
+                json!({ "resources": { "requests": { "cpu": "2", "memory": "6Gi" } } }),
+                true,
+            ),
+            (
+                json!({ "resources": { "requests": { "cpu": "2500m" } } }),
+                true,
+            ),
+            (json!({ "resources": {} }), false),
+            (json!({ "resources": { "requests": {} } }), false),
+            (
+                json!({ "resources": { "requests": { "cpu": "lots" } } }),
+                false,
+            ),
+            (
+                json!({ "resources": { "requests": { "storage": "10Gi" } } }),
+                false,
+            ),
+            (
+                json!({ "resources": { "requests": { "cpu": "2" }, "limits": { "cpu": "2" } } }),
+                false,
+            ),
         ] {
             let mut files = connector_recipe(&["browser"]);
             let package_file = files
