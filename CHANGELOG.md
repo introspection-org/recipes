@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.81.0](https://github.com/introspection-org/recipes/compare/v0.80.0...v0.81.0) (2026-12-25)
+
+
+### Features
+
+* let a Recipe ask for a bigger browser ([#728](https://github.com/introspection-org/recipes/issues/728)) ([a3efed3](https://github.com/introspection-org/recipes/commit/a3efed342c2a1ed0de5b44ab807aebdd6d824bb8))
+
 ## [0.80.0](https://github.com/introspection-org/recipes/compare/v0.79.0...v0.80.0) (2026-12-24)
 
 
