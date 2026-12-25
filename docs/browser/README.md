@@ -28,6 +28,19 @@ An agent selects it with `tools: [browser]`. The host fails when an agent names
 | `allowedDomains` | Hosts the browser may reach, matched case-insensitively. The platform admits them on the task's egress; the tool works only within the hosts both this list and the platform's allow. `*.example.com` admits subdomains only; list `example.com` too for the apex. Omitted: only the platform's default egress hosts. An empty list is invalid. |
 | `profile`        | `none` (the default) or `optional`: whether a task may name a stored browser profile (signed-in cookies). Reserved: no profile can be stored yet, so both start signed out, and `required` is refused.                                                                                                                                          |
 | `recording`      | `none`, `full` or `masked`: whether to record what the pages show, [to disk](#recordings); `masked` hides their text. Form fields are always masked. Defaults to `none`.                                                                                                                                                                        |
+| `resources`      | A bigger browser than the host's usual one: `requests.cpu` and `requests.memory`, as Kubernetes quantities. The host never gives less than its usual size, may cap a request, and may charge by size. A hosted provider's browser ignores it.                                                                                                   |
+
+A page that needs more room, such as a large web app, asks for it:
+
+```json
+{
+  "pi": {
+    "browser": {
+      "resources": { "requests": { "cpu": "2", "memory": "6Gi" } }
+    }
+  }
+}
+```
 
 The session is configured with the hosts both lists allow, and `navigate`
 refuses any other. A link, form, redirect or `run` that lands outside them is
