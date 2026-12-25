@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "introspection.recipes",
-	"version": "0.80.0",
+	"version": "0.81.0",
 	"title": "Recipes",
 	"description": "Run a Recipe: its skills, tools, subagents, questions, file reviews and phases."
 }
