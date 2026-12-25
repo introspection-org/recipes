@@ -110,6 +110,26 @@ pub fn validate_resources(value: &JsonValue, path: &str) -> Vec<Diagnostic> {
     diagnostics
 }
 
+/// Validate a browser's `resources`: `requests` for `cpu` and `memory` alone.
+/// It has no scratch volume, and the platform derives its limits.
+pub fn validate_browser_resources(value: &JsonValue, path: &str) -> Vec<Diagnostic> {
+    let mut diagnostics = validate_resources(value, path);
+    let extra = value.get("limits").is_some()
+        || value
+            .get("requests")
+            .is_some_and(|requests| requests.get("storage").is_some());
+    if diagnostics.is_empty() && extra {
+        push(
+            &mut diagnostics,
+            "resources.unknown_key",
+            path,
+            "resources takes only requests.cpu and requests.memory",
+            Some("remove limits and storage"),
+        );
+    }
+    diagnostics
+}
+
 fn validate_section(
     value: Option<&JsonValue>,
     section: &str,

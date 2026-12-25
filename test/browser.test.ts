@@ -1513,6 +1513,14 @@ describe("pi.browser declaration", () => {
         recipe({ allowedDomains: [" APP.Example.com ", "*.Shop.TEST."] }),
       ).browser,
     ).toEqual({ allowedDomains: ["app.example.com", "*.shop.test"] });
+    const resources = { requests: { cpu: "2", memory: "6Gi" } };
+    const sized = readPiPackageManifest(recipe({ resources }));
+    expect(sized.browser).toEqual({ resources });
+    expect(
+      validatePiPackageManifest(sized).findings.filter(
+        (f) => f.code === "pi.browser_invalid",
+      ),
+    ).toEqual([]);
     expect(readPiPackageManifest(recipe({})).browser).toEqual({});
     expect(readPiPackageManifest(recipe(undefined)).browser).toBeUndefined();
   });
@@ -1547,6 +1555,13 @@ describe("pi.browser declaration", () => {
       [{ profile: "sometimes" }, "profile must be one of"],
       [{ profile: "required" }, "profile must be one of"],
       [{ recording: "always" }, "recording must be one of"],
+      [{ resources: {} }, "resources must be"],
+      [{ resources: { requests: { cpu: "lots" } } }, "resources must be"],
+      [{ resources: { requests: { storage: "10Gi" } } }, "resources must be"],
+      [
+        { resources: { requests: { cpu: "2" }, limits: { cpu: "2" } } },
+        "resources must be",
+      ],
       [{ backend: "sidecar" }, "unknown field(s): backend"],
     ] as const) {
       const report = validatePiPackageManifest(

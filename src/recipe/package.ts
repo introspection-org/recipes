@@ -141,6 +141,8 @@ export interface RecipePackageBrowser {
   profile?: "none" | "optional";
   /** Whether the host may record what the pages show; `masked` hides their text. */
   recording?: "none" | "full" | "masked";
+  /** A bigger browser than the host's usual one, as Kubernetes quantities. */
+  resources?: { requests: { cpu?: string; memory?: string } };
 }
 
 const BROWSER_COMMAND_NAMES = [
@@ -542,7 +544,13 @@ function browserSourceShapeFindings(
   const findings: RecipeValidationFinding[] = [];
   const unknown = Object.keys(browser).filter(
     (key) =>
-      !["commands", "allowedDomains", "profile", "recording"].includes(key),
+      ![
+        "commands",
+        "allowedDomains",
+        "profile",
+        "recording",
+        "resources",
+      ].includes(key),
   );
   if (unknown.length > 0) {
     findings.push(
@@ -621,6 +629,16 @@ function browserSourceShapeFindings(
     findings.push(
       invalid(
         `package.json#pi.browser.recording must be one of: ${BROWSER_RECORDING_MODES.join(", ")}`,
+      ),
+    );
+  }
+  if (
+    browser.resources !== undefined &&
+    !parseBrowserResources(browser.resources)
+  ) {
+    findings.push(
+      invalid(
+        'package.json#pi.browser.resources must be { "requests": { "cpu", "memory" } } with one or both quantities, such as "2" and "6Gi"',
       ),
     );
   }
@@ -1733,12 +1751,36 @@ function parseProductivity(value: unknown): RecipePackageProductivity[] {
   return declarations;
 }
 
+const CPU_QUANTITY = /^(?=.*[1-9])(\d+m|\d+(\.\d+)?)$/;
+const MEMORY_QUANTITY = /^(?=.*[1-9])(\d+|\d+(\.\d+)?([KMGT]i|[kMGT]))$/;
+
+/** The declared size, or undefined when it is not one a browser takes. */
+function parseBrowserResources(
+  value: unknown,
+): RecipePackageBrowser["resources"] {
+  const { requests, ...rest } = asRecord(value);
+  const { cpu, memory, ...unknown } = asRecord(requests);
+  if (Object.keys(rest).length > 0 || Object.keys(unknown).length > 0)
+    return undefined;
+  if (cpu === undefined && memory === undefined) return undefined;
+  if (cpu !== undefined && !CPU_QUANTITY.test(String(cpu))) return undefined;
+  if (memory !== undefined && !MEMORY_QUANTITY.test(String(memory)))
+    return undefined;
+  return {
+    requests: {
+      ...(cpu !== undefined ? { cpu: String(cpu) } : {}),
+      ...(memory !== undefined ? { memory: String(memory) } : {}),
+    },
+  };
+}
+
 function parseBrowser(value: unknown): RecipePackageBrowser | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value))
     return undefined;
   const browser = asRecord(value);
   const profile = stringValue(browser.profile);
   const recording = stringValue(browser.recording);
+  const resources = parseBrowserResources(browser.resources);
   return {
     ...(Array.isArray(browser.commands)
       ? { commands: stringArray(browser.commands) }
@@ -1760,6 +1802,7 @@ function parseBrowser(value: unknown): RecipePackageBrowser | undefined {
     ...(recording && BROWSER_RECORDING_MODES.includes(recording)
       ? { recording: recording as RecipePackageBrowser["recording"] }
       : {}),
+    ...(resources ? { resources } : {}),
   };
 }
 
