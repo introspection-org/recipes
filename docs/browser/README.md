@@ -164,9 +164,7 @@ The host reads the browser from the task environment, beside
 The page work lives in `@introspection-sdk/browser-agent`, which the runtime
 supplies; the Recipe does not depend on it. Hosts register the tool with
 `registerBrowserTool(pi, { commands, allowedDomains })` from
-`@introspection-ai/recipes/browser`. Outside a Recipe, the same commands are
-`introspection browser observe|act|navigate|scroll|tabs|screenshot` in the
-`introspection` CLI.
+`@introspection-ai/recipes/browser`.
 
 ## Recordings
 
