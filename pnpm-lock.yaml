@@ -21,7 +21,7 @@ importers:
         specifier: ^8.20.0
         version: 8.20.0
       mcporter:
-        specifier: 0.18.1
+        specifier: '>=0.18.1'
         version: 0.18.1
       minimatch:
         specifier: ^11.0.8

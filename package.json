@@ -186,7 +186,7 @@
     "@earendil-works/pi-mcp": ">=1.10.0 <2.0.0",
     "@introspection-sdk/introspection-pi": ">=0.60.0",
     "ajv": "^8.20.0",
-    "mcporter": "0.18.1",
+    "mcporter": ">=0.18.1",
     "minimatch": "^11.0.8",
     "semver": "^7.8.5",
     "typebox": ">=1.0.56",
