@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.81.1](https://github.com/introspection-org/recipes/compare/v0.81.0...v0.81.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **browser:** start an agent without run when no decision model has a key ([#732](https://github.com/introspection-org/recipes/issues/732)) ([11fcda0](https://github.com/introspection-org/recipes/commit/11fcda0bfebd361ddfe958a9f115e6e9f1f9e5d5))
+
 ## [0.81.0](https://github.com/introspection-org/recipes/compare/v0.80.0...v0.81.0) (2026-12-25)
 
 
