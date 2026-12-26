@@ -60,18 +60,25 @@ export function offersBrowserRun(
   );
 }
 
+const decisionSpecs = (decision: RecipeAgentDecisionConfig) => [
+  decision.model,
+  ...(decision.fallbacks ?? []),
+];
+
+export const noDecisionModel = (decision: RecipeAgentDecisionConfig) =>
+  `No model in ai.decision is connected: add an API key for ${decisionSpecs(decision).join(" or ")}`;
+
 /**
- * The models of `ai.decision` this host has a credential for, in order. A chat
- * model cannot stand in for a decision model, so one Pi does not list as a
- * classifier fails, as does a list with no model that can run.
+ * The models of `ai.decision` this host has a credential for, in order; none
+ * when it has no key. A chat model cannot stand in for a decision model, so one
+ * Pi does not list as a classifier fails.
  */
-export async function resolveDecisionModels(
+export async function connectedDecisionModels(
   registry: DecisionRegistry,
   decision: RecipeAgentDecisionConfig,
 ): Promise<ClassifierModel<ClassifierApi>[]> {
-  const specs = [decision.model, ...(decision.fallbacks ?? [])];
   const usable: ClassifierModel<ClassifierApi>[] = [];
-  for (const spec of specs) {
+  for (const spec of decisionSpecs(decision)) {
     const slash = spec.indexOf("/");
     const provider = spec.slice(0, slash);
     const id = spec.slice(slash + 1);
@@ -84,14 +91,23 @@ export async function resolveDecisionModels(
     const model = available.find(named);
     if (model) usable.push(model);
   }
-  if (usable.length === 0)
-    throw new Error(
-      `No model in ai.decision is connected: add an API key for ${specs.join(" or ")}`,
-    );
   return usable;
 }
 
-/** Fails an agent's start when its browser's `run` has no decision model to call. */
+/** `connectedDecisionModels`, failing when there is none to call. */
+export async function resolveDecisionModels(
+  registry: DecisionRegistry,
+  decision: RecipeAgentDecisionConfig,
+): Promise<ClassifierModel<ClassifierApi>[]> {
+  const usable = await connectedDecisionModels(registry, decision);
+  if (usable.length === 0) throw new Error(noDecisionModel(decision));
+  return usable;
+}
+
+/**
+ * Fails an agent's start when `ai.decision` names something that is not a
+ * decision model. A missing key only takes `run` away (`registerBrowserTool`).
+ */
 export async function assertBrowserDecision(
   registry: DecisionRegistry,
   agent: DecisionAgent,
@@ -101,7 +117,7 @@ export async function assertBrowserDecision(
   if (mcpDiscovery === "defer") return;
   const decision = agent.modelConfig?.decision;
   if (offersBrowserRun(agent.manifest.browser, agent.tools, decision))
-    await resolveDecisionModels(registry, decision);
+    await connectedDecisionModels(registry, decision);
 }
 
 /**
@@ -116,8 +132,8 @@ export async function connectBrowserDecision(
 ): Promise<void> {
   const decision = agent.modelConfig?.decision;
   if (!offersBrowserRun(agent.manifest.browser, agent.tools, decision)) return;
-  const providers = [decision.model, ...(decision.fallbacks ?? [])].map(
-    (spec) => spec.slice(0, spec.indexOf("/")),
+  const providers = decisionSpecs(decision).map((spec) =>
+    spec.slice(0, spec.indexOf("/")),
   );
   for (const provider of new Set(providers)) {
     const key = getEnvApiKey(provider, env as Record<string, string>);

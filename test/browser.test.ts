@@ -21,6 +21,7 @@ import {
   type BrowserSessionEvent,
 } from "../src/browser/index.js";
 import {
+  assertBrowserDecision,
   decisionModels,
   offersBrowserRun,
   resolveDecisionModels,
@@ -805,6 +806,50 @@ describe("browser tool", () => {
       reason: expect.stringContaining("outside this Recipe's allowed domains"),
     });
     expect(seen).toEqual(["https://app.example.com/a"]);
+  });
+
+  it("starts without run when no decision model has a key, and says so", async () => {
+    const start = async (keyed: string[], commands?: string[]) => {
+      const pi = createMockExtensionAPI();
+      registerBrowserTool(pi, {
+        env: ENV,
+        decision: JEV,
+        ...(commands ? { commands } : {}),
+      });
+      const notify = vi.fn();
+      await pi.emitExtensionEvent({ type: "session_start" } as never, {
+        modelRegistry: registry(keyed),
+        ui: { notify },
+      });
+      return { description: tool(pi).description, notify };
+    };
+    const keyed = await start(["typesafe"]);
+    expect(keyed.description).toContain("run {");
+    expect(keyed.notify).not.toHaveBeenCalled();
+
+    const unkeyed = await start([]);
+    expect(unkeyed.description).toContain("observe {");
+    expect(unkeyed.description).not.toContain("run {");
+    expect(unkeyed.notify).toHaveBeenCalledWith(
+      expect.stringContaining("add an API key for typesafe/jev-latest"),
+      "warning",
+    );
+
+    // With nothing else to offer, the call itself names the missing key.
+    expect((await start([], ["run"])).description).toContain("run {");
+  });
+
+  it("checks an agent's decision models at start, and lets a missing key pass", async () => {
+    const agent = (model: string) =>
+      ({
+        manifest: { browser: {} },
+        tools: ["browser"],
+        modelConfig: { decision: { model } },
+      }) as never;
+    await assertBrowserDecision(registry([]), agent("typesafe/jev-latest"));
+    await expect(
+      assertBrowserDecision(registry([]), agent("anthropic/claude-sonnet-5-5")),
+    ).rejects.toThrow(/not a decision model/);
   });
 
   it("stops a run, and the decision it waits on, when the turn is cancelled", async () => {

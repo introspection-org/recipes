@@ -100,7 +100,7 @@ describe("ai.decision", () => {
     });
   });
 
-  it("fails the session's start when no decision model is connected", async () => {
+  it("starts a session without run when no decision model is connected", async () => {
     const fixture = writeFixtureRecipe();
     cleanups.push(fixture.cleanup);
     const file = join(fixture.recipeDir, "package.json");
@@ -148,9 +148,12 @@ describe("ai.decision", () => {
     };
     vi.stubEnv("TYPESAFE_API_KEY", "");
     cleanups.push(() => void vi.unstubAllEnvs());
-    await expect(start("typesafe/jev-latest")).rejects.toThrow(
-      /add an API key for typesafe\/jev-latest/,
-    );
+    const browser = (handle: Awaited<ReturnType<typeof start>>) =>
+      handle.session.getAllTools().find((tool) => tool.name === "browser")!
+        .description;
+    const unkeyed = browser(await start("typesafe/jev-latest"));
+    expect(unkeyed).toContain("observe {");
+    expect(unkeyed).not.toContain("run {");
     // An image build starts the agent without the project's keys.
     await start("typesafe/jev-latest", "defer");
     // A host that embeds the session passes its keys in `env`.
@@ -165,9 +168,7 @@ describe("ai.decision", () => {
       /not a decision model/,
     );
     const handle = await start("typesafe/jev-latest");
-    expect(handle.session.getAllTools().map((tool) => tool.name)).toContain(
-      "browser",
-    );
+    expect(browser(handle)).toContain("run {");
   });
 });
 
