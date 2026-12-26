@@ -629,6 +629,7 @@ export function registerBrowserTool(
 
   const withoutRun = selected.filter((command) => command !== "run");
   if (withoutRun.length === selected.length || withoutRun.length === 0) return;
+  let offering = selected;
   // Extensions load before the session's credentials, so a missing key shows only here.
   pi.on?.(
     "session_start" as never,
@@ -643,9 +644,14 @@ export function registerBrowserTool(
         ctx.modelRegistry,
         decision!,
       );
+      // Both ways: a host keeps the extension across sessions, and a key may come or go.
+      const commands = connected.length > 0 ? selected : withoutRun;
+      if (commands !== offering) {
+        offering = commands;
+        offered = describe(commands);
+        pi.registerTool({ ...definition, ...offered } as never);
+      }
       if (connected.length > 0) return;
-      offered = describe(withoutRun);
-      pi.registerTool({ ...definition, ...offered } as never);
       ctx.ui?.notify(
         `The browser starts without run. ${noDecisionModel(decision!)}`,
         "warning",

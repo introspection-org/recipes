@@ -821,7 +821,7 @@ describe("browser tool", () => {
         modelRegistry: registry(keyed),
         ui: { notify },
       });
-      return { description: tool(pi).description, notify };
+      return { pi, description: tool(pi).description, notify };
     };
     const keyed = await start(["typesafe"]);
     expect(keyed.description).toContain("run {");
@@ -834,6 +834,12 @@ describe("browser tool", () => {
       expect.stringContaining("add an API key for typesafe/jev-latest"),
       "warning",
     );
+
+    // The host reuses the extension when it restarts the session with a key.
+    await unkeyed.pi.emitExtensionEvent({ type: "session_start" } as never, {
+      modelRegistry: registry(["typesafe"]),
+    });
+    expect(tool(unkeyed.pi).description).toContain("run {");
 
     // With nothing else to offer, the call itself names the missing key.
     expect((await start([], ["run"])).description).toContain("run {");
