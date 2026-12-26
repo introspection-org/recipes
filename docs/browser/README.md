@@ -93,9 +93,12 @@ ai:
 ```
 
 Any classifier model Pi lists will do, called with that provider's own key
-(`TYPESAFE_API_KEY` for TypeSafe). A failed request moves to the next model,
-which keeps the rest of that `run`. The agent does not start when none of them
-has a key, or when one is not a decision model. An image build skips this check.
+(`TYPESAFE_API_KEY` for TypeSafe). A model with no key is skipped, and a failed
+request moves to the next model, which keeps the rest of that `run`. When none
+has a key, the agent is not offered `run` and works with the other commands. If
+`commands` allows only `run`, it stays, and calling it names the missing key.
+The agent does not start when one is not a decision model. An image build skips
+that check.
 
 There is no mode to choose. The agent picks a command each turn, and `run`'s
 description tells it to try `run` first for these flows:
