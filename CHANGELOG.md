@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.82.0](https://github.com/introspection-org/recipes/compare/v0.81.1...v0.82.0) (2026-12-28)
+
+
+### Features
+
+* let a Recipe declare how its output files are stored ([#743](https://github.com/introspection-org/recipes/issues/743)) ([b3f6d51](https://github.com/introspection-org/recipes/commit/b3f6d5104381350f815b0ef239f057b41bcd9cab))
+
 ## [0.81.1](https://github.com/introspection-org/recipes/compare/v0.81.0...v0.81.1) (2026-12-26)
 
 
