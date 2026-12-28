@@ -586,6 +586,44 @@ platform allow; `*.example.com` admits subdomains only. `profile` is `none`
 `browser` in its `tools`; the host fails when an agent names it and the Recipe
 does not declare `pi.browser`. See [Browser tool](browser/README.md).
 
+### Output files
+
+An agent delivers a file by writing it to the
+outputs folder (`INTROSPECTION_RUNTIME_OUTPUTS_DIR`, or else `outputs/` in the
+session's working directory); a host that persists the folder stores
+every file in it. `pi.outputs` declares how it stores them. An agent needs no
+instructions about it.
+
+```json
+{
+  "pi": {
+    "outputs": {
+      "rules": [
+        { "match": "scratch/**", "ignore": true },
+        { "match": "*.tar.zst", "encryption": false, "ttlSeconds": 604800 },
+        { "agent": "reviewer", "match": "**/*.log", "ttlSeconds": 86400 }
+      ]
+    }
+  }
+}
+```
+
+The first rule that matches a file applies, and only that one. A file no rule
+matches is stored the host's usual way.
+
+| Field        | Meaning                                                                                                                                                                                                                  |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `match`      | A glob over the path within the outputs folder; omitted, `**`. `*.md` matches only the top folder and `**/*.md` every folder. A wildcard never matches a name starting with a dot, so name such a file or folder itself. |
+| `agent`      | Applies only when this agent runs the task; omitted, every agent. Files its subagents write count as the task's agent's.                                                                                                 |
+| `ignore`     | `true` leaves the file in the workspace and never stores it, so a resumed task does not get it back. It takes no other setting. `false` stores it the usual way, to except it from a later rule.                         |
+| `ttlSeconds` | The stored file is deleted this long after it is created, at most 30 days. A later version of the file does not extend it.                                                                                               |
+| `encryption` | `false` stores the file without the host's per-file encryption. Use it only for files that hold nothing sensitive.                                                                                                       |
+| `mimeType`   | Recorded in place of the type guessed from the file's name.                                                                                                                                                              |
+
+`ttlSeconds` and `encryption` apply when a file is first stored. A host whose
+Recipes library predates `pi.outputs` refuses the Recipe, as for any `pi` key
+it does not know, so update the host first.
+
 ## Judges
 
 A Recipe MAY include portable grading definitions as direct `.yaml` or

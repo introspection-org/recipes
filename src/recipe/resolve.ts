@@ -26,6 +26,8 @@ import {
 } from "./package.js";
 
 export type { RecipePackageManifest } from "./package.js";
+export { outputRuleFor } from "./output-rules.js";
+export type { RecipeOutputRule, RecipePackageOutputs } from "./output-rules.js";
 export type { RecipeAgentMcp, RecipeAgentToolPolicy } from "./agent.js";
 export { RECIPES_PACKAGE_DIR_ENV } from "./companions.js";
 export {

@@ -39,6 +39,11 @@ import {
 } from "../signature/types.js";
 import { isCompanionPackage, isHostPeerPackage } from "./companions.js";
 import { type RecipeProviderDeclaration } from "./providers.js";
+import {
+  outputsProblems,
+  parseOutputs,
+  type RecipePackageOutputs,
+} from "./output-rules.js";
 
 export interface RecipePackageResources {
   agents: string[];
@@ -283,6 +288,8 @@ export interface RecipePackageManifest {
   /** Absent without `pi.signature`: then nothing about signature loads. */
   signature?: RecipePackageSignature[];
   browser?: RecipePackageBrowser;
+  /** Absent without `pi.outputs`: every output is then stored the host's usual way. */
+  outputs?: RecipePackageOutputs;
   mcp: RecipePackageMcpConfig;
   runtime?: RecipeRuntimeRequirements;
 }
@@ -338,6 +345,7 @@ const PI_KEYS = new Set([
   "signature",
   "evals",
   "browser",
+  "outputs",
   "mcp",
   "runtime",
 ]);
@@ -524,6 +532,11 @@ function sourceShapeFindings(
     ),
   );
   findings.push(...browserSourceShapeFindings(pi.browser, packageName));
+  findings.push(
+    ...outputsProblems(pi.outputs).map((message) =>
+      finding("pi.outputs_invalid", message, packageName),
+    ),
+  );
   findings.push(...mcpSourceShapeFindings(pi.mcp, packageName));
   findings.push(...runtimeSourceShapeFindings(pi.runtime, packageName));
   findings.push(...peerFindings(dependencies, packageName));
@@ -1871,6 +1884,7 @@ export function readPiPackageManifest(
     resources[key] = stringArray(pi[key]).map(normalizeResourcePath);
   }
 
+  const outputs = parseOutputs(pi.outputs);
   const manifest: ParsedRecipePackageManifest = {
     name: stringValue(raw.name) ?? "",
     version: stringValue(raw.version) ?? "0.0.0",
@@ -1889,6 +1903,7 @@ export function readPiPackageManifest(
       ? { signature: parseSignature(pi.signature) }
       : {}),
     ...(parseBrowser(pi.browser) ? { browser: parseBrowser(pi.browser) } : {}),
+    ...(outputs ? { outputs } : {}),
     mcp: parseMcpConfig(pi.mcp),
     runtime: parseRuntimeRequirements(pi.runtime),
   };
