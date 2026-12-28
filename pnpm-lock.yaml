@@ -10,7 +10,7 @@ importers:
     dependencies:
       '@ag-ui/core':
         specifier: '>=1.0.5'
-        version: 1.0.5(zod@4.6.7)
+        version: 1.0.8(zod@4.6.7)
       '@earendil-works/pi-mcp':
         specifier: '>=1.10.0 <2.0.0'
         version: 1.11.0
@@ -354,6 +354,14 @@ packages:
 
   '@ag-ui/core@1.0.5':
     resolution: {integrity: sha512-W7xg7E/bVco3svYxZCp3CMqJ6/fB15U7yAaMS3mhLCwwlJXFzZJ/bGwMqnNrx6Afmj1WmnjFKzliYds+KFXMMQ==}
+    peerDependencies:
+      zod: ^3.25.18 || ^4.0.0
+    peerDependenciesMeta:
+      zod:
+        optional: true
+
+  '@ag-ui/core@1.0.8':
+    resolution: {integrity: sha512-B9iVSPxklKeTU7Pp712Gk1ZJdwSlAg3fRSvxLEuUArLwpbbO5sZVPwT+eudiUBqJTnZLqiMBe7QSQ4th+iSBdQ==}
     peerDependencies:
       zod: ^3.25.18 || ^4.0.0
     peerDependenciesMeta:
@@ -3852,6 +3860,10 @@ packages:
 snapshots:
 
   '@ag-ui/core@1.0.5(zod@4.6.7)':
+    optionalDependencies:
+      zod: 4.6.7
+
+  '@ag-ui/core@1.0.8(zod@4.6.7)':
     optionalDependencies:
       zod: 4.6.7
 
