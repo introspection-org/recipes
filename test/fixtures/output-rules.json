@@ -1,0 +1,309 @@
+[
+  {
+    "outputs": {
+      "rules": []
+    },
+    "valid": true
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "match": "*.tar.zst",
+          "encryption": false,
+          "ttlSeconds": 604800
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "match": "scratch/**",
+          "agent": "agent",
+          "ignore": true
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "ttlSeconds": 1
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "ttlSeconds": 2592000
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "ttlSeconds": 60.0
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "match": "**/*.md",
+          "mimeType": "text/markdown"
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "match": "keep.txt",
+          "ignore": false
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "encryption": true
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "outputs": null,
+    "valid": false
+  },
+  {
+    "outputs": [],
+    "valid": false
+  },
+  {
+    "outputs": {},
+    "valid": false
+  },
+  {
+    "outputs": {
+      "rules": {}
+    },
+    "valid": false
+  },
+  {
+    "outputs": {
+      "rules": [],
+      "extra": 1
+    },
+    "valid": false
+  },
+  {
+    "outputs": {
+      "rules": ["x"]
+    },
+    "valid": false
+  },
+  {
+    "outputs": {
+      "rules": [{}]
+    },
+    "valid": false
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "match": "*"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "ignore": true,
+          "ttlSeconds": 5
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "ttl_seconds": 5,
+          "ignore": true
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "ttlSeconds": 0
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "ttlSeconds": 2592001
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "ttlSeconds": 1.5
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "ttlSeconds": "7d"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "encryption": "false"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "ignore": "yes"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "match": "",
+          "ignore": true
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "match": " a",
+          "ignore": true
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "match": "/etc/*",
+          "ignore": true
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "match": "../x",
+          "ignore": true
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "match": "a\\b",
+          "ignore": true
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "agent": "",
+          "ignore": true
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "mimeType": "markdown"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "outputs": {
+      "rules": [
+        {
+          "mimeType": "text/a b"
+        }
+      ]
+    },
+    "valid": false
+  }
+]

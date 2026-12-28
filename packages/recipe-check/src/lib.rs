@@ -369,6 +369,9 @@ pub fn check_recipe_files(input: &RecipeFiles) -> Report {
             uninstalled: uninstalled.clone(),
         });
         validate_browser_decisions(&agent_paths, &package, uninstalled.is_empty(), &mut ctx);
+        if uninstalled.is_empty() {
+            validate_output_agents(&agent_paths, &package, &mut ctx);
+        }
         validate_agents(
             &agent_paths,
             &resources,
@@ -1013,6 +1016,7 @@ fn validate_pi_config(
         "issues",
         "signature",
         "browser",
+        "outputs",
         "mcp",
         "runtime",
         "evals",
@@ -1081,6 +1085,9 @@ fn validate_pi_config(
     }
     if let Some(browser) = pi.get("browser") {
         validate_browser_config(browser, ctx);
+    }
+    if let Some(outputs) = pi.get("outputs") {
+        validate_outputs_config(outputs, ctx);
     }
     validate_mcp_config(pi.get("mcp"), ctx);
     validate_runtime_config(pi.get("runtime"), ctx);
@@ -2044,6 +2051,136 @@ fn validate_browser_config(value: &JsonValue, ctx: &mut CheckContext) {
                     modes.join(", ")
                 ),
                 None::<String>,
+            );
+        }
+    }
+}
+
+/// The longest a stored output may live (`MAX_OUTPUT_TTL_SECONDS` in
+/// `src/recipe/output-rules.ts`, which this mirrors).
+const MAX_OUTPUT_TTL_SECONDS: u64 = 30 * 24 * 60 * 60;
+
+fn is_mime_type(value: &str) -> bool {
+    let part = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"_.+-".contains(&byte))
+    };
+    value
+        .split_once('/')
+        .is_some_and(|(kind, subtype)| part(kind) && part(subtype))
+}
+
+fn validate_outputs_config(value: &JsonValue, ctx: &mut CheckContext) {
+    const HELP: &str = "use { \"rules\": [...] }, each rule with optional match and agent, and either ignore or any of ttlSeconds, encryption, mimeType";
+    let mut invalid = |message: String| {
+        ctx.error("pi.outputs_invalid", PACKAGE_JSON, message, Some(HELP));
+    };
+    let at = "package.json#pi.outputs";
+    let Some(outputs) = value.as_object() else {
+        invalid(format!("{at} must be an object"));
+        return;
+    };
+    for key in outputs.keys().filter(|key| *key != "rules") {
+        invalid(format!("{at} contains unknown field '{key}'"));
+    }
+    let Some(rules) = outputs.get("rules").and_then(JsonValue::as_array) else {
+        invalid(format!("{at}.rules must be an array"));
+        return;
+    };
+    let is_text = |text: &str| !text.is_empty() && text.trim() == text;
+    for (index, rule) in rules.iter().enumerate() {
+        let here = format!("{at}.rules[{index}]");
+        let Some(rule) = rule.as_object() else {
+            invalid(format!("{here} must be an object"));
+            continue;
+        };
+        for key in rule.keys().filter(|key| {
+            !matches!(
+                key.as_str(),
+                "match" | "agent" | "ignore" | "ttlSeconds" | "encryption" | "mimeType"
+            )
+        }) {
+            invalid(format!("{here} contains unknown field '{key}'"));
+        }
+        if rule.get("match").is_some_and(|value| {
+            !value.as_str().is_some_and(|glob| {
+                is_text(glob)
+                    && !glob.starts_with('/')
+                    && !glob.contains('\\')
+                    && !glob.split('/').any(|segment| segment == "..")
+            })
+        }) {
+            invalid(format!(
+                "{here}.match must be a relative glob within the outputs folder, with / separators"
+            ));
+        }
+        if rule
+            .get("agent")
+            .is_some_and(|value| !value.as_str().is_some_and(is_text))
+        {
+            invalid(format!("{here}.agent must be an agent name"));
+        }
+        for key in ["ignore", "encryption"] {
+            if rule.get(key).is_some_and(|value| !value.is_boolean()) {
+                invalid(format!("{here}.{key} must be true or false"));
+            }
+        }
+        if rule.get("ttlSeconds").is_some_and(|value| {
+            // JSON has one number type: 60.0 is the whole number the loader reads.
+            !value.as_f64().is_some_and(|ttl| {
+                ttl.fract() == 0.0 && (1.0..=MAX_OUTPUT_TTL_SECONDS as f64).contains(&ttl)
+            })
+        }) {
+            invalid(format!(
+                "{here}.ttlSeconds must be a whole number between 1 and {MAX_OUTPUT_TTL_SECONDS}"
+            ));
+        }
+        if rule
+            .get("mimeType")
+            .is_some_and(|value| !value.as_str().is_some_and(is_mime_type))
+        {
+            invalid(format!(
+                "{here}.mimeType must be a type such as text/markdown"
+            ));
+        }
+        let stores = ["ttlSeconds", "encryption", "mimeType"]
+            .iter()
+            .any(|key| rule.contains_key(*key));
+        if stores && rule.get("ignore").and_then(JsonValue::as_bool) == Some(true) {
+            invalid(format!(
+                "{here} ignores its files, so it cannot also set ttlSeconds, encryption, mimeType"
+            ));
+        } else if !stores && !rule.contains_key("ignore") {
+            invalid(format!(
+                "{here} must set ignore, ttlSeconds, encryption or mimeType"
+            ));
+        }
+    }
+}
+
+/// A rule for an agent the Recipe does not define never applies, so its files
+/// would be stored the usual way without a word.
+fn validate_output_agents(agent_paths: &[String], package: &Package, ctx: &mut CheckContext) {
+    let names = declared_agent_names(agent_paths, ctx);
+    let rules = package
+        .pi
+        .as_ref()
+        .and_then(|pi| pi.pointer("/outputs/rules"))
+        .and_then(JsonValue::as_array);
+    for (index, rule) in rules.into_iter().flatten().enumerate() {
+        let Some(agent) = rule.get("agent").and_then(JsonValue::as_str) else {
+            continue;
+        };
+        if !names.contains_key(agent) {
+            ctx.error(
+                "pi.outputs_agent_unknown",
+                PACKAGE_JSON,
+                format!(
+                    "package.json#pi.outputs.rules[{index}].agent names '{agent}', which the Recipe does not define"
+                ),
+                Some("use the name an agents/*.yaml declares, or omit agent to apply to every agent"),
             );
         }
     }
@@ -7984,6 +8121,54 @@ mod tests {
                 .iter()
                 .any(|d| d.code == "pi.unknown_key"));
         }
+    }
+
+    fn outputs_recipe(outputs: &JsonValue) -> RecipeFiles {
+        let mut files = connector_recipe(&["browser"]);
+        let package_file = files
+            .files
+            .iter_mut()
+            .find(|file| file.path == PACKAGE_JSON)
+            .unwrap();
+        let mut package: JsonValue =
+            serde_json::from_str(package_file.content.as_deref().unwrap()).unwrap();
+        package["pi"]["browser"] = json!({});
+        package["pi"]["outputs"] = outputs.clone();
+        package_file.content = Some(package.to_string());
+        files
+    }
+
+    // The loader reads the same cases in test/output-rules.test.ts.
+    #[test]
+    fn outputs_config_matches_the_loader() {
+        let cases: JsonValue =
+            serde_json::from_str(include_str!("../../../test/fixtures/output-rules.json")).unwrap();
+        for case in cases.as_array().unwrap() {
+            let report = check_recipe_files(&outputs_recipe(&case["outputs"]));
+            let flagged = report
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "pi.outputs_invalid");
+            assert_eq!(!flagged, case["valid"].as_bool().unwrap(), "{case}");
+            assert!(!report
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "pi.unknown_key"));
+        }
+    }
+
+    #[test]
+    fn outputs_rule_names_a_defined_agent() {
+        let flagged = |agent: &str| {
+            check_recipe_files(&outputs_recipe(
+                &json!({ "rules": [{ "agent": agent, "ignore": true }] }),
+            ))
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "pi.outputs_agent_unknown")
+        };
+        assert!(!flagged("agent"));
+        assert!(flagged("reviewer"));
     }
 
     #[test]
