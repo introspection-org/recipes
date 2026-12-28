@@ -22,7 +22,7 @@ importers:
         version: 8.20.0
       mcporter:
         specifier: '>=0.18.1'
-        version: 0.18.1
+        version: 0.20.1
       minimatch:
         specifier: ^11.0.8
         version: 11.0.23
@@ -2953,8 +2953,8 @@ packages:
     resolution: {integrity: sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==}
     engines: {node: '>= 0.4'}
 
-  mcporter@0.18.1:
-    resolution: {integrity: sha512-Olx3TTfGk8T5hnS3BELCgQz9B5UAGbDBeesu78v1ujf3Gic1rW9xmr5Su2uBiyKD4zBW6n9UJmAl9qMRz5832Q==}
+  mcporter@0.20.1:
+    resolution: {integrity: sha512-/IkZ1KO2NFknedxeNMLKJ/qUfi4BwaO2BySDAdY1T7wg4MsNuWp0TXAyvpTRtKf+EHhhYGY7O+gkKS1jIRR/cg==}
     engines: {node: '>=24'}
     hasBin: true
     bundledDependencies:
@@ -6632,7 +6632,7 @@ snapshots:
 
   math-intrinsics@1.1.0: {}
 
-  mcporter@0.18.1:
+  mcporter@0.20.1:
     dependencies:
       '@iarna/toml': 2.2.5
       '@modelcontextprotocol/server': 2.6.0
