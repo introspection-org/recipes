@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.43.0](https://github.com/introspection-org/recipes/compare/introspection-recipe-check-python-v0.42.0...introspection-recipe-check-python-v0.43.0) (2026-12-28)
+
+
+### Miscellaneous Chores
+
+* **introspection-recipe-check-python:** Synchronize introspection-recipe-check versions
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * introspection-recipe-check bumped from 0.42.0 to 0.43.0
+
 ## [0.42.0](https://github.com/introspection-org/recipes/compare/introspection-recipe-check-python-v0.41.0...introspection-recipe-check-python-v0.42.0) (2026-12-25)
 
 
