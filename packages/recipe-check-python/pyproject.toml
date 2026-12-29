@@ -32,7 +32,7 @@ Issues = "https://github.com/introspection-org/recipes/issues"
 
 [dependency-groups]
 dev = [
-  "maturin==1.11.5",
+  "maturin==1.17.3",
   "mypy==2.3.0",
   "deptry==0.25.1",
   "pytest>=9,<10",

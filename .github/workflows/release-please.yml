@@ -464,7 +464,7 @@ jobs:
 
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
-          maturin-version: v1.11.5
+          maturin-version: v1.17.3
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
           args: --release --locked --compatibility pypi --out dist --manifest-path packages/recipe-check-python/Cargo.toml
@@ -502,7 +502,7 @@ jobs:
         with:
           version: "0.11.21"
 
-      - run: uvx --from maturin==1.11.5 maturin sdist --out dist --manifest-path packages/recipe-check-python/Cargo.toml
+      - run: uv run --project packages/recipe-check-python --locked maturin sdist --out dist --manifest-path packages/recipe-check-python/Cargo.toml
 
       - uses: actions/download-artifact@v8
         with:
