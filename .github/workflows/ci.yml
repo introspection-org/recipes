@@ -172,6 +172,15 @@ jobs:
 
       - run: uv run --project packages/recipe-check-python --locked maturin build --release --out dist --manifest-path packages/recipe-check-python/Cargo.toml
 
+      # PyPI is dropping source archives with GNU tar headers.
+      - name: Source archive uses pax headers
+        run: |
+          uv run --project packages/recipe-check-python --locked maturin sdist --out sdist --manifest-path packages/recipe-check-python/Cargo.toml
+          if gzip -dc sdist/*.tar.gz | LC_ALL=C grep -aq 'ustar  '; then
+            echo "::error::the source archive has GNU tar headers; PyPI needs pax"
+            exit 1
+          fi
+
       - run: uv pip install --python packages/recipe-check-python/.venv/bin/python --reinstall dist/*.whl
 
       - run: uv run --project packages/recipe-check-python --no-sync pytest packages/recipe-check-python/tests
