@@ -11,7 +11,7 @@ import {
 } from "./recipe-session-entry.js";
 import { loadMemoryIndex } from "./memory.js";
 import { registerMemoryContext } from "./memory-context.js";
-import { DEFAULT_SUBAGENT_CONCURRENCY } from "./run-controller.js";
+import { createSubagentSlots } from "./child/slots.js";
 import {
   createAgentBatches,
   type AgentBatches,
@@ -198,7 +198,11 @@ export interface RecipesExtensionOptions {
   onAgentRunEvent?: AgentRunEventObserver;
   /** The clock behind the `today` tool. Default: the host's. */
   clock?: RecipeClockOptions;
-  /** Subagent runs at once; later starts queue until a run ends. Default 4. */
+  /**
+   * Subagent runs at once; later starts queue until a run ends. Default 4,
+   * or a running batch's own `concurrency` when that is higher. Set, it also
+   * caps every batch.
+   */
   subagentConcurrency?: number;
   /** The clock, in epoch ms, a batch times its rows by. Default `Date.now`. */
   batchNow?: () => number;
@@ -742,43 +746,17 @@ export function createRecipesExtension(
   // Labels a batch is about to start a row under: the run started under one is the batch's.
   const quietLabels = new Set<string>();
   let agentBatches: AgentBatches | undefined;
-  const subagentConcurrency = Math.max(
-    1,
-    opts.subagentConcurrency ?? DEFAULT_SUBAGENT_CONCURRENCY,
-  );
-  let activeChildren = 0;
-  const waitingChildren: Array<{
-    run: ChildRun;
-    resolve(held: boolean): void;
-  }> = [];
-  /** A slot for `run`, at once or once a running run ends; false when it left the queue without one. */
-  const takeChildSlot = (run: ChildRun): Promise<boolean> => {
-    if (activeChildren < subagentConcurrency) {
-      activeChildren += 1;
-      return Promise.resolve(true);
-    }
-    run.queued = true;
-    return new Promise((resolve) => waitingChildren.push({ run, resolve }));
-  };
-  const freeChildSlot = () => {
-    const next = waitingChildren.shift();
-    if (!next) {
-      activeChildren -= 1;
-      return;
-    }
-    next.run.queued = false;
-    next.resolve(true);
-  };
+  const childSlots = createSubagentSlots<ChildRun>(opts.subagentConcurrency);
   /** A slot for `run` once it is also admitted; false when it left the queue without one. */
   const takeAdmittedSlot = async (run: ChildRun): Promise<boolean> => {
     for (;;) {
-      if (!(await takeChildSlot(run))) return false;
+      if (!(await childSlots.take(run))) return false;
       const ready = run.admit?.() ?? true;
       if (ready === true) {
         run.queued = false;
         return true;
       }
-      freeChildSlot();
+      childSlots.free();
       // Not announced: an update wakes `ready`, which would ask again at once.
       run.queued = true;
       const left = await Promise.race([
@@ -796,11 +774,7 @@ export function createRecipesExtension(
   };
   const leaveChildQueue = (run: ChildRun) => {
     run.leaveAdmission?.();
-    const index = waitingChildren.findIndex((waiting) => waiting.run === run);
-    if (index < 0) return;
-    const [waiting] = waitingChildren.splice(index, 1);
-    run.queued = false;
-    waiting!.resolve(false);
+    childSlots.leave(run);
   };
   // The session's agents by name, for `send_message`. Root takes a message in
   // its current wait, or as a steer or follow-up, starting a turn when idle.
@@ -2010,7 +1984,7 @@ export function createRecipesExtension(
           run.error = err instanceof Error ? err.message : String(err);
         }
       } finally {
-        if (held) freeChildSlot();
+        if (held) childSlots.free();
         run.completedAt = new Date().toISOString();
         // A message cut off before its end has no real total to replace its estimate.
         run.streaming.clear();
@@ -2252,6 +2226,7 @@ export function createRecipesExtension(
         quietLabels.add(label);
         return () => quietLabels.delete(label);
       },
+      allow: childSlots.raise,
     });
     const agentTool = createAgentTool(
       localRunController,

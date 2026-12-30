@@ -116,7 +116,7 @@ function runners() {
 async function startSession(
   createChildAgentRunner: (opts?: any) => any,
   root: string,
-  subagentConcurrency: number,
+  subagentConcurrency?: number,
 ): Promise<{ pi: MockExtensionAPI; ctx: any }> {
   const recipeDir = writeRecipe(root);
   const projectDir = join(root, "project");
@@ -127,7 +127,7 @@ async function startSession(
   const ctx = extensionContext(projectDir);
   createRecipesExtension({
     createChildAgentRunner: createChildAgentRunner as any,
-    subagentConcurrency,
+    ...(subagentConcurrency !== undefined ? { subagentConcurrency } : {}),
   })(pi);
   await pi.emitExtensionEvent(
     { type: "session_start", reason: "startup" } as any,
@@ -260,4 +260,56 @@ describe("subagent concurrency", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it.each([
+    { asked: 6, host: undefined, atOnce: 6 },
+    { asked: undefined, host: undefined, atOnce: 4 },
+    { asked: 2, host: undefined, atOnce: 2 },
+    { asked: 6, host: 3, atOnce: 3 },
+  ])(
+    "runs $atOnce rows at once when the batch asks for $asked and the host sets $host",
+    async ({ asked, host, atOnce }) => {
+      const root = mkdtempSync(join(tmpdir(), "pi-recipe-concurrency-"));
+      try {
+        const fleet = runners();
+        const { pi, ctx } = await startSession(
+          fleet.createChildAgentRunner,
+          root,
+          host,
+        );
+        const agent = (args: object) =>
+          pi.tools.get("agent")!.execute("b", args, undefined, undefined, ctx);
+        const started = await agent({
+          action: "batch",
+          name: "explorer",
+          input: Array.from({ length: 7 }, (_, i) => ({
+            custom_id: `r${i}`,
+            prompt: "go",
+          })),
+          ...(asked !== undefined ? { concurrency: asked } : {}),
+        });
+        await vi.waitFor(() => expect(fleet.started).toHaveLength(atOnce));
+        await settle();
+        expect(fleet.started).toHaveLength(atOnce);
+        for (let i = 0; i < 7; i++) {
+          await vi.waitFor(() => expect(fleet.started).toContain(i));
+          fleet.finish(i);
+        }
+        await agent({
+          action: "wait",
+          id: started?.details?.batch?.batch_id,
+        });
+
+        // The batch's limit ends with it.
+        await startRuns(pi, ctx, 7);
+        expect(fleet.started).toHaveLength(7 + (host ?? 4));
+        for (let i = 7; i < 14; i++) {
+          await vi.waitFor(() => expect(fleet.started).toContain(i));
+          fleet.finish(i);
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 });
