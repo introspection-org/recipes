@@ -4729,6 +4729,7 @@ fn validate_agent_session(map: &JsonMap, path: &str, ctx: &mut CheckContext) {
         "steering_mode",
         "follow_up_mode",
         "tool_execution",
+        "max_concurrency",
         "retry",
         "cache",
         "compaction",
@@ -4770,6 +4771,19 @@ fn validate_agent_session(map: &JsonMap, path: &str, ctx: &mut CheckContext) {
                 "agent.session.tool_execution_invalid",
                 path,
                 "Agent session.tool_execution must be parallel or sequential",
+                None::<String>,
+            );
+        }
+    }
+    if let Some(value) = session.get("max_concurrency") {
+        if !value
+            .as_u64()
+            .is_some_and(|limit| (1..=32).contains(&limit))
+        {
+            ctx.error(
+                "agent.session.max_concurrency_invalid",
+                path,
+                "Agent session.max_concurrency must be an integer from 1 to 32",
                 None::<String>,
             );
         }
@@ -9216,6 +9230,28 @@ mod tests {
                 Severity::Error
             )]
         );
+    }
+
+    #[test]
+    fn checks_session_max_concurrency() {
+        let codes = |limit: &str| {
+            session_codes(&format!(
+                "ai:\n  model: openai/gpt-5\nsession:\n  max_concurrency: {limit}\n"
+            ))
+        };
+        for limit in ["1", "32"] {
+            assert_eq!(codes(limit), [], "{limit}");
+        }
+        for limit in ["0", "33", "2.5", "many"] {
+            assert_eq!(
+                codes(limit),
+                [(
+                    "agent.session.max_concurrency_invalid".to_owned(),
+                    Severity::Error
+                )],
+                "{limit}"
+            );
+        }
     }
 
     #[test]

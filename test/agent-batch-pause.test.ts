@@ -36,7 +36,7 @@ async function piSession(first: Answer) {
     projectDir,
     (opts, prompt) => answers.current(opts, prompt),
     [],
-    { batchNow: () => clock.ms, subagentConcurrency: 4 },
+    { batchNow: () => clock.ms },
   );
   return { ...session, answers };
 }

@@ -118,7 +118,6 @@ async function startSession(
   const ctx = extensionContext(projectDir);
   createRecipesExtension({
     createChildAgentRunner: createChildAgentRunner as any,
-    subagentConcurrency: 4,
   })(pi);
   await pi.emitExtensionEvent(
     { type: "session_start", reason: "startup" } as any,

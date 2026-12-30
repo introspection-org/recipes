@@ -479,10 +479,24 @@ describe("parseRecipeAgentSessionConfig", () => {
     }
   });
 
+  it("reads max_concurrency from 1 to 32", () => {
+    const parse = (max_concurrency: unknown) =>
+      parseRecipeAgentSessionConfig("test", { max_concurrency });
+    expect(parse(1)).toEqual({ maxConcurrency: 1 });
+    expect(parse(32)).toEqual({ maxConcurrency: 32 });
+    for (const limit of [0, 33, 2.5, "8", null]) {
+      expect(() => parse(limit)).toThrow(/session\.max_concurrency/);
+    }
+  });
+
   it("merges inherited session policy", () => {
     expect(
       mergeRecipeAgentSessionConfig(
-        { steeringMode: "all", settings: { retry: { maxRetries: 2 } } },
+        {
+          steeringMode: "all",
+          maxConcurrency: 8,
+          settings: { retry: { maxRetries: 2 } },
+        },
         {
           toolExecution: "sequential",
           settings: { images: { autoResize: false } },
@@ -491,6 +505,7 @@ describe("parseRecipeAgentSessionConfig", () => {
     ).toEqual({
       steeringMode: "all",
       toolExecution: "sequential",
+      maxConcurrency: 8,
       settings: {
         retry: { maxRetries: 2 },
         images: { autoResize: false },

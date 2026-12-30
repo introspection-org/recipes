@@ -124,9 +124,8 @@ the batch how it is going:
 
 ## Concurrency
 
-`concurrency` is how many of a batch's rows run at once: 8 by default, at most
-32. A session otherwise runs 4 subagents at once, and a batch with a higher
-number raises that limit to its own while it runs. A host that sets a
-limit itself caps every batch at it. Rows beyond the limit wait, shown as
-`queued`, and start as others finish. A message to a queued row is held and given to it with its
+Two limits apply. `concurrency` caps this batch's rows at once (default 8,
+at most 32), and the session runs at most 4 subagents at once whatever
+started them, or as many as the agent's `session.max_concurrency` says. Rows beyond either wait, shown as `queued`, and start as
+others finish. A message to a queued row is held and given to it with its
 first prompt.

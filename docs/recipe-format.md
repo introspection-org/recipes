@@ -104,6 +104,7 @@ session:
   steering_mode: one-at-a-time
   follow_up_mode: one-at-a-time
   tool_execution: parallel
+  max_concurrency: 8
 tools: [read, bash]
 skills: [research]
 subagents: [reviewer]
@@ -209,7 +210,10 @@ capabilities of currently available endpoints. Recipes preserves the authored
 value; endpoint compatibility must be verified against the provider.
 
 `session` owns portable Pi session behavior. Queue modes accept `all` or
-`one-at-a-time`; `tool_execution` accepts `parallel` or `sequential`. The
+`one-at-a-time`; `tool_execution` accepts `parallel` or `sequential`.
+`max_concurrency`, an integer from 1 to 32, is how many subagents the session
+runs at once, however they were started; without it the limit is 4, and a limit
+the host sets wins. The
 `retry`, `compaction`, and `images` use the managed runtime's corresponding Pi
 settings with snake_case keys. `compaction` accepts `enabled`,
 `reserve_tokens`, `keep_recent_tokens`, `model_overrides` and `instructions`:

@@ -38,7 +38,7 @@ export interface AgentArguments {
   /** With batch: the rows ({ custom_id, prompt, metadata?, cwd? }), or a .jsonl file of them; a row's cwd overrides the call's. */
   input?: string | unknown[];
   /**
-   * With batch: rows at once, up to 32. Default 8.
+   * With batch: rows at once, within the session's limit.
    * @minimum 1
    */
   concurrency?: number;

@@ -1289,6 +1289,7 @@ async function createSessionForAgent(
             ...(opts.settingsManager
               ? { settingsManager: opts.settingsManager }
               : {}),
+            sessionConfig: recipe.sessionConfig,
             // Its concurrency, and the session's message bus when it has one.
             ...opts.inProcessRunController,
             depth: (opts.agentRun?.depth ?? 0) + 1,
