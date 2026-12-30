@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveRecipe } from "../src/recipe/resolve.js";
+import { createInProcessRunController } from "../src/run-controller.js";
 import {
   createAgentSessionInternal,
   type RecipeSessionHandle,
@@ -75,6 +76,55 @@ describe("session.max_concurrency in an embedded session", () => {
         runs.map((run) => handle.agentRuns.wait(run.agent_run_id)),
       );
       expect(prompted).toHaveBeenCalledTimes(8);
+    },
+  );
+
+  it.each([
+    { host: undefined, passed: undefined },
+    { host: 2, passed: 2 },
+  ])(
+    "passes a subagent the host's limit ($host), never its parent's own",
+    async ({ host, passed }) => {
+      const root = mkdtempSync(join(tmpdir(), "pi-recipe-max-concurrency-"));
+      cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+      const recipeDir = writeAgentRecipe(root);
+      const agent = (name: string, subagent: string, limit: number) =>
+        writeFileSync(
+          join(recipeDir, "defs", `${name}.yaml`),
+          `name: ${name}\nmodel:\n  name: openai/gpt-4.1\nsubagents: [${subagent}]\nsession:\n  max_concurrency: ${limit}\n`,
+        );
+      agent("main", "explorer", 6);
+      agent("explorer", "main", 3);
+      const recipe = resolveRecipe({ recipeDir });
+      const child = vi.fn(
+        async (_options: { inProcessRunController?: object }) =>
+          ({
+            session: {
+              messages: [{ role: "assistant", content: "done" }],
+              prompt: async () => {},
+              steer: async () => {},
+              abort: async () => {},
+            },
+            dispose: async () => {},
+          }) as unknown as RecipeSessionHandle,
+      );
+      const runs = createInProcessRunController({
+        recipe,
+        cwd: root,
+        env: cleanEnv(),
+        sessionConfig: recipe.selectAgent("main").sessionConfig,
+        ...(host ? { concurrency: host } : {}),
+        sessionFactory: child as never,
+      });
+      const run = await runs.start({ name: "explorer", prompt: "go" });
+      await runs.wait(run.agent_run_id);
+      expect(child).toHaveBeenCalledOnce();
+      expect(child.mock.calls[0]![0]).toMatchObject({
+        agentRun: { depth: 1 },
+      });
+      expect(child.mock.calls[0]![0].inProcessRunController ?? {}).toEqual(
+        passed === undefined ? {} : { concurrency: passed },
+      );
     },
   );
 });

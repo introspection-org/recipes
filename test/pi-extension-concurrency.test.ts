@@ -282,7 +282,7 @@ describe("subagent concurrency", () => {
           host,
           agent,
         );
-        await pi.tools.get("agent")!.execute(
+        const started = await pi.tools.get("agent")!.execute(
           "batch",
           {
             action: "batch",
@@ -304,6 +304,16 @@ describe("subagent concurrency", () => {
           await vi.waitFor(() => expect(fleet.started).toContain(i));
           fleet.finish(i);
         }
+        // Its last results are written before the folder goes.
+        await pi.tools
+          .get("agent")!
+          .execute(
+            "wait",
+            { action: "wait", id: started?.details?.batch?.batch_id },
+            undefined,
+            undefined,
+            ctx,
+          );
       } finally {
         rmSync(root, { recursive: true, force: true });
       }

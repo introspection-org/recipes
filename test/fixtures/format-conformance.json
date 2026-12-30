@@ -391,6 +391,38 @@
     }
   },
   {
+    "name": "session max concurrency",
+    "valid": true,
+    "files": {
+      "package.json": "{\"name\":\"session-cache\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: openai/gpt-5\nsession:\n  max_concurrency: 32\n"
+    }
+  },
+  {
+    "name": "session max concurrency over the limit",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"session-cache\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: openai/gpt-5\nsession:\n  max_concurrency: 33\n"
+    }
+  },
+  {
+    "name": "session max concurrency not an integer",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"session-cache\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: openai/gpt-5\nsession:\n  max_concurrency: 2.5\n"
+    }
+  },
+  {
+    "name": "session max concurrency as text",
+    "valid": false,
+    "files": {
+      "package.json": "{\"name\":\"session-cache\",\"pi\":{}}",
+      "agents/agent.yaml": "name: agent\nai:\n  model: openai/gpt-5\nsession:\n  max_concurrency: \"8\"\n"
+    }
+  },
+  {
     "name": "session cache retention declared twice",
     "valid": false,
     "files": {
