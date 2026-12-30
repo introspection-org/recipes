@@ -34,6 +34,7 @@ import type { ApiLocalConfig } from "./api-bindings.js";
 import type { RecipeClockOptions } from "./clock.js";
 import type { MemoryContextOverride, MemoryContextSource } from "./memory.js";
 import type { ResolvedRecipe } from "./recipe/resolve.js";
+import type { RecipeAgentSessionConfig } from "./recipe/session.js";
 
 /** How many subagent runs of one session run at once, unless the host sets another limit. */
 export const DEFAULT_SUBAGENT_CONCURRENCY = 4;
@@ -76,8 +77,10 @@ export interface InProcessRunControllerOptions {
   memoryOverride?: MemoryContextOverride;
   /** The root's clock options, so every child reads the same clock. */
   clock?: RecipeClockOptions;
-  /** Concurrent child runs; excess starts queue. Default 4. */
+  /** Concurrent child runs; excess starts queue. Default the agent's `session.max_concurrency`, then 4. */
   concurrency?: number;
+  /** The delegating agent's `session` block; its children use their own. */
+  sessionConfig?: RecipeAgentSessionConfig | undefined;
   /** Root session instrumentation inherited by in-process child sessions. */
   otel?: RecipeSessionOtelOptions;
   /** Observe canonical Pi events from every child run, at every depth. */
@@ -138,7 +141,9 @@ export function createInProcessRunController(
   const env = opts.env ?? process.env;
   const concurrency = Math.max(
     1,
-    opts.concurrency ?? DEFAULT_SUBAGENT_CONCURRENCY,
+    opts.concurrency ??
+      opts.sessionConfig?.maxConcurrency ??
+      DEFAULT_SUBAGENT_CONCURRENCY,
   );
   const runs = new Map<string, ChildRun>();
   const depth = opts.depth ?? 1;

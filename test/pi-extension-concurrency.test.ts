@@ -21,7 +21,7 @@ function extensionContext(cwd: string) {
   } as any;
 }
 
-function writeRecipe(root: string) {
+function writeRecipe(root: string, maxConcurrency?: number) {
   const recipeDir = join(root, "recipe");
   mkdirSync(join(recipeDir, "defs"), { recursive: true });
   writeFileSync(
@@ -49,6 +49,9 @@ function writeRecipe(root: string) {
       "skills: []",
       "subagents:",
       "  - explorer",
+      ...(maxConcurrency
+        ? ["session:", `  max_concurrency: ${maxConcurrency}`]
+        : []),
       "system_instructions:",
       "  mode: append",
       "  content: Agent-specific prompt",
@@ -116,9 +119,10 @@ function runners() {
 async function startSession(
   createChildAgentRunner: (opts?: any) => any,
   root: string,
-  subagentConcurrency: number,
+  subagentConcurrency?: number,
+  maxConcurrency?: number,
 ): Promise<{ pi: MockExtensionAPI; ctx: any }> {
-  const recipeDir = writeRecipe(root);
+  const recipeDir = writeRecipe(root, maxConcurrency);
   const projectDir = join(root, "project");
   mkdirSync(projectDir, { recursive: true });
   const pi = createMockExtensionAPI();
@@ -127,7 +131,7 @@ async function startSession(
   const ctx = extensionContext(projectDir);
   createRecipesExtension({
     createChildAgentRunner: createChildAgentRunner as any,
-    subagentConcurrency,
+    ...(subagentConcurrency !== undefined ? { subagentConcurrency } : {}),
   })(pi);
   await pi.emitExtensionEvent(
     { type: "session_start", reason: "startup" } as any,
@@ -260,4 +264,59 @@ describe("subagent concurrency", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it.each([
+    { agent: 10, host: undefined, atOnce: 10 },
+    { agent: undefined, host: undefined, atOnce: 4 },
+    { agent: 2, host: undefined, atOnce: 2 },
+    { agent: 10, host: 3, atOnce: 3 },
+  ])(
+    "runs $atOnce at once when the agent allows $agent and the host sets $host",
+    async ({ agent, host, atOnce }) => {
+      const root = mkdtempSync(join(tmpdir(), "pi-recipe-concurrency-"));
+      try {
+        const fleet = runners();
+        const { pi, ctx } = await startSession(
+          fleet.createChildAgentRunner,
+          root,
+          host,
+          agent,
+        );
+        const started = await pi.tools.get("agent")!.execute(
+          "batch",
+          {
+            action: "batch",
+            name: "explorer",
+            input: Array.from({ length: 11 }, (_, i) => ({
+              custom_id: `row-${i}`,
+              prompt: "go",
+            })),
+            concurrency: 11,
+          },
+          undefined,
+          undefined,
+          ctx,
+        );
+        await vi.waitFor(() => expect(fleet.started).toHaveLength(atOnce));
+        await settle();
+        expect(fleet.started).toHaveLength(atOnce);
+        for (let i = 0; i < 11; i++) {
+          await vi.waitFor(() => expect(fleet.started).toContain(i));
+          fleet.finish(i);
+        }
+        // Its last results are written before the folder goes.
+        await pi.tools
+          .get("agent")!
+          .execute(
+            "wait",
+            { action: "wait", id: started?.details?.batch?.batch_id },
+            undefined,
+            undefined,
+            ctx,
+          );
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 });

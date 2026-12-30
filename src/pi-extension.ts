@@ -198,7 +198,7 @@ export interface RecipesExtensionOptions {
   onAgentRunEvent?: AgentRunEventObserver;
   /** The clock behind the `today` tool. Default: the host's. */
   clock?: RecipeClockOptions;
-  /** Subagent runs at once; later starts queue until a run ends. Default 4. */
+  /** Subagent runs at once; later starts queue until a run ends. Default the agent's `session.max_concurrency`, then 4. */
   subagentConcurrency?: number;
   /** The clock, in epoch ms, a batch times its rows by. Default `Date.now`. */
   batchNow?: () => number;
@@ -742,10 +742,13 @@ export function createRecipesExtension(
   // Labels a batch is about to start a row under: the run started under one is the batch's.
   const quietLabels = new Set<string>();
   let agentBatches: AgentBatches | undefined;
-  const subagentConcurrency = Math.max(
-    1,
-    opts.subagentConcurrency ?? DEFAULT_SUBAGENT_CONCURRENCY,
-  );
+  const subagentConcurrency = () =>
+    Math.max(
+      1,
+      opts.subagentConcurrency ??
+        state?.resolved.sessionConfig?.maxConcurrency ??
+        DEFAULT_SUBAGENT_CONCURRENCY,
+    );
   let activeChildren = 0;
   const waitingChildren: Array<{
     run: ChildRun;
@@ -753,7 +756,7 @@ export function createRecipesExtension(
   }> = [];
   /** A slot for `run`, at once or once a running run ends; false when it left the queue without one. */
   const takeChildSlot = (run: ChildRun): Promise<boolean> => {
-    if (activeChildren < subagentConcurrency) {
+    if (activeChildren < subagentConcurrency()) {
       activeChildren += 1;
       return Promise.resolve(true);
     }

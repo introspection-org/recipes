@@ -126,6 +126,6 @@ the batch how it is going:
 
 Two limits apply. `concurrency` caps this batch's rows at once (default 8,
 at most 32), and the session runs at most 4 subagents at once whatever
-started them. Rows beyond either wait, shown as `queued`, and start as
+started them, or as many as the agent's `session.max_concurrency` says. Rows beyond either wait, shown as `queued`, and start as
 others finish. A message to a queued row is held and given to it with its
 first prompt.

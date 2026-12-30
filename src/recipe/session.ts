@@ -2,12 +2,15 @@ const SESSION_KEYS = new Set([
   "steering_mode",
   "follow_up_mode",
   "tool_execution",
+  "max_concurrency",
   "retry",
   "cache",
   "compaction",
   "context",
   "images",
 ]);
+
+const MAX_SESSION_CONCURRENCY = 32;
 
 const SNAKE_CASE_KEY = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
 
@@ -94,6 +97,8 @@ export interface RecipeAgentSessionConfig {
   steeringMode?: RecipeQueueMode;
   followUpMode?: RecipeQueueMode;
   toolExecution?: RecipeToolExecutionMode;
+  /** `session.max_concurrency`: how many subagents the session runs at once. A host's own limit wins. */
+  maxConcurrency?: number;
   settings?: Record<string, unknown>;
   /** `session.compaction.instructions`, for every compaction of the session. */
   compactionInstructions?: string;
@@ -559,6 +564,19 @@ export function parseRecipeAgentSessionConfig(
   }
   const parsedToolExecution = toolExecution as
     RecipeToolExecutionMode | undefined;
+  const maxConcurrency = value.max_concurrency;
+  if (
+    maxConcurrency !== undefined &&
+    !(
+      Number.isInteger(maxConcurrency) &&
+      (maxConcurrency as number) >= 1 &&
+      (maxConcurrency as number) <= MAX_SESSION_CONCURRENCY
+    )
+  ) {
+    throw new RecipeSessionConfigError(
+      `${context} has invalid session.max_concurrency: expected an integer from 1 to ${MAX_SESSION_CONCURRENCY}`,
+    );
+  }
 
   const settings: Record<string, unknown> = {
     ...(steeringMode ? { steeringMode } : {}),
@@ -594,6 +612,9 @@ export function parseRecipeAgentSessionConfig(
     ...(steeringMode ? { steeringMode } : {}),
     ...(followUpMode ? { followUpMode } : {}),
     ...(parsedToolExecution ? { toolExecution: parsedToolExecution } : {}),
+    ...(maxConcurrency !== undefined
+      ? { maxConcurrency: maxConcurrency as number }
+      : {}),
     ...(Object.keys(settings).length > 0 ? { settings } : {}),
     ...(compaction?.instructions
       ? { compactionInstructions: compaction.instructions }
