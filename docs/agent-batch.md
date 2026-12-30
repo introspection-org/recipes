@@ -124,7 +124,7 @@ the batch how it is going:
 
 ## Concurrency
 
-A session runs 4 subagents at once by default, whatever started them. A batch
+A session runs 8 subagents at once by default, whatever started them. A batch
 with a higher `concurrency`, at most 32, raises that limit to its own number
 while it runs, and a lower one caps only its own rows. A host that sets a
 limit itself caps every batch at it. Rows beyond the limit wait, shown as

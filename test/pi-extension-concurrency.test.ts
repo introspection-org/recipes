@@ -262,8 +262,8 @@ describe("subagent concurrency", () => {
   });
 
   it.each([
-    { asked: 6, host: undefined, atOnce: 6 },
-    { asked: undefined, host: undefined, atOnce: 4 },
+    { asked: 10, host: undefined, atOnce: 10 },
+    { asked: undefined, host: undefined, atOnce: 8 },
     { asked: 2, host: undefined, atOnce: 2 },
     { asked: 6, host: 3, atOnce: 3 },
   ])(
@@ -282,7 +282,7 @@ describe("subagent concurrency", () => {
         const started = await agent({
           action: "batch",
           name: "explorer",
-          input: Array.from({ length: 7 }, (_, i) => ({
+          input: Array.from({ length: 11 }, (_, i) => ({
             custom_id: `r${i}`,
             prompt: "go",
           })),
@@ -291,7 +291,7 @@ describe("subagent concurrency", () => {
         await vi.waitFor(() => expect(fleet.started).toHaveLength(atOnce));
         await settle();
         expect(fleet.started).toHaveLength(atOnce);
-        for (let i = 0; i < 7; i++) {
+        for (let i = 0; i < 11; i++) {
           await vi.waitFor(() => expect(fleet.started).toContain(i));
           fleet.finish(i);
         }
@@ -301,9 +301,9 @@ describe("subagent concurrency", () => {
         });
 
         // The batch's limit ends with it.
-        await startRuns(pi, ctx, 7);
-        expect(fleet.started).toHaveLength(7 + (host ?? 4));
-        for (let i = 7; i < 14; i++) {
+        await startRuns(pi, ctx, 11);
+        expect(fleet.started).toHaveLength(11 + (host ?? 8));
+        for (let i = 11; i < 22; i++) {
           await vi.waitFor(() => expect(fleet.started).toContain(i));
           fleet.finish(i);
         }

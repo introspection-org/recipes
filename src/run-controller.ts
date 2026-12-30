@@ -36,7 +36,7 @@ import type { MemoryContextOverride, MemoryContextSource } from "./memory.js";
 import type { ResolvedRecipe } from "./recipe/resolve.js";
 
 /** How many subagent runs of one session run at once, unless the host sets another limit. */
-export const DEFAULT_SUBAGENT_CONCURRENCY = 4;
+export const DEFAULT_SUBAGENT_CONCURRENCY = 8;
 
 interface MessageUsage {
   input?: number;
@@ -76,7 +76,7 @@ export interface InProcessRunControllerOptions {
   memoryOverride?: MemoryContextOverride;
   /** The root's clock options, so every child reads the same clock. */
   clock?: RecipeClockOptions;
-  /** Concurrent child runs; excess starts queue. Default 4. */
+  /** Concurrent child runs; excess starts queue. Default 8. */
   concurrency?: number;
   /** Root session instrumentation inherited by in-process child sessions. */
   otel?: RecipeSessionOtelOptions;
