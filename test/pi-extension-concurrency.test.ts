@@ -302,7 +302,7 @@ describe("subagent concurrency", () => {
 
         // The batch's limit ends with it.
         await startRuns(pi, ctx, 11);
-        expect(fleet.started).toHaveLength(11 + (host ?? 8));
+        expect(fleet.started).toHaveLength(11 + (host ?? 4));
         for (let i = 11; i < 22; i++) {
           await vi.waitFor(() => expect(fleet.started).toContain(i));
           fleet.finish(i);

@@ -199,7 +199,7 @@ export interface RecipesExtensionOptions {
   /** The clock behind the `today` tool. Default: the host's. */
   clock?: RecipeClockOptions;
   /**
-   * Subagent runs at once; later starts queue until a run ends. Default 8,
+   * Subagent runs at once; later starts queue until a run ends. Default 4,
    * or a running batch's own `concurrency` when that is higher. Set, it also
    * caps every batch.
    */

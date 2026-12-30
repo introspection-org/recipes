@@ -6,7 +6,7 @@ import type { AgentRunController, AgentRunSummary } from "../agents.js";
 import { combinedUsage } from "../child/agent-completions.js";
 import { resolveRunCwd } from "../agent-tool/run-cwd.js";
 import type { BatchOutcome, RunBatchOptions } from "./index.js";
-import { MAX_BATCH_CONCURRENCY } from "./params.js";
+import { DEFAULT_BATCH_CONCURRENCY, MAX_BATCH_CONCURRENCY } from "./params.js";
 import {
   parseInputLine,
   parseInputLines,
@@ -90,7 +90,7 @@ export interface AgentBatchDeps {
    * announced on its own. Returns what lifts the mark when the start fails.
    */
   quiet?(label: string): () => void;
-  /** Lets the session run this many subagents at once, for a batch that asked for them. Returns what ends it. */
+  /** Lets the session run this many subagents at once, while a batch runs. Returns what ends it. */
   allow?(concurrency: number): () => void;
   /** The clock, in epoch ms, that tells a row's fast failure from a slow one. Default `Date.now`. */
   now?: () => number;
@@ -298,10 +298,12 @@ export function createAgentBatches(deps: AgentBatchDeps): AgentBatches {
         usage: { input_tokens: 0, output_tokens: 0, cost_usd: 0 },
         results_path: join(directory, "results.jsonl"),
       };
-      const release =
-        request.concurrency !== undefined
-          ? deps.allow?.(Math.min(request.concurrency, MAX_BATCH_CONCURRENCY))
-          : undefined;
+      const release = deps.allow?.(
+        Math.min(
+          request.concurrency ?? DEFAULT_BATCH_CONCURRENCY,
+          MAX_BATCH_CONCURRENCY,
+        ),
+      );
       const batch: Batch = {
         summary,
         async untilBlocked(signal) {
