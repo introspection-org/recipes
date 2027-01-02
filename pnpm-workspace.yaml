@@ -4,3 +4,10 @@ packages:
   - packages/documents/*
   - packages/productivity/*
   - examples
+
+overrides:
+  # Packages that pin or stop below a version with a known vulnerability fixed.
+  # Drop a line once nothing asks for the older one.
+  "domutils@<4.1.0": ">=4.1.0 <5"
+  "js-yaml@>=4 <4.3.3": ">=4.3.3 <5"
+  "ws@>=8 <8.23.4": ">=8.23.4 <9"
